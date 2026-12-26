@@ -6,16 +6,13 @@ Both are derived from the ledger on each call; nothing here is stored.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
 
 from paa.api.schemas import OpenGateView, TaskSummaryView
 from paa.core.types import EventType
 from paa.ledger.recovery import open_task_correlations
 from paa.ledger.replay import TaskPhase, project
+from paa.ledger.store import LedgerStore
 from paa.models.base import redact
-
-if TYPE_CHECKING:
-    from paa.ledger.store import LedgerStore
 
 
 async def list_open_tasks(
