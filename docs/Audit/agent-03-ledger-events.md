@@ -57,7 +57,7 @@ Emitter sites read (with 40–90 lines of context each):
 - src/paa/models/router.py:778-889 (MODEL_ESCALATED)
 - src/paa/memory/creator.py:2513-2591 (DRAIN_THROTTLED)
 - src/paa/memory/tier.py:175-254 (TIER_* → row UPDATE)
-- src/paa/mcp/server.py:667-826 (auth refusal, `_handle_call_tool`)
+- src/paa/mcp/server.py:690-750 (auth refusal, `_handle_call_tool`)
 - src/paa/coder/journal.py:478-661 (before/denied/after + `_blobbed`)
 - src/paa/pipelines/journal.py:214-363 (CallJournal)
 - src/paa/pipelines/packages.py:354-423 (_PackageJournal)
