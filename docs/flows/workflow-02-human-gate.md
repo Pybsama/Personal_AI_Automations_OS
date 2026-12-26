@@ -73,7 +73,7 @@ re-queues — `BLOCKED` has no work left to drive.
 Callers (all three gain the auto-resume at once, because the re-queue lives in
 the orchestrator, not in the caller):
 - CLI `paa gate <id> --approve/--reject` (`cli/main.py:712`)
-- API `POST /tasks/{id}/gate` (`api/app.py:258`)
+- API `POST /tasks/{id}/gate` (`api/app.py:280`)
 - TUI dashboard `gate` command (`tui/runner.py:760`)
 
 ## Replay semantics
@@ -138,7 +138,7 @@ sequenceDiagram
 
 | Condition | Behavior | Source |
 |---|---|---|
-| Gate cleared on non-parked task | `PaaError` "task is not awaiting human attestation" → API 409 | `src/paa/agents/orchestrator.py:1241`, `api/app.py:271` |
+| Gate cleared on non-parked task | `PaaError` "task is not awaiting human attestation" → API 409 | `src/paa/agents/orchestrator.py:1241`, `api/app.py:293` |
 | Recovery encounters AWAITING_HUMAN | `PARKED_HUMAN`; left across restart | `recovery.py:1157` |
 | Automated path tries to clear | Not possible — no internal caller | `src/paa/agents/orchestrator.py:1182` |
 | Re-queue after a clear fails | Logged (`orchestrator.gate_requeue_failed`), non-fatal; the release is durable and the next boot sweep re-derives the message | `src/paa/agents/orchestrator.py:1361` |

@@ -33,7 +33,7 @@ The 10 deliberate non-fixes — each closed with its rationale in the ledger row
 
 ```text
 src/paa/agents/reasoning.py:435 — WorkerCell fabricates a success result when no sandbox is configured; the `dry_run` flag it emits is consumed nowhere — intentional+documented (in-code warning, dry_run+telemetry; fail-closed flip owned by pipelines/builtin.py)
-src/paa/api/app.py:217 — `duplicate` flag is a TOCTOU race and redundant with `record()`'s own dedupe — documented known-limit (app.py:353-365): advisory pre-check under the concurrent window; honest fix needs record()'s incumbent seam (storage/coldlake/signals.py)
+src/paa/api/app.py:221 — `duplicate` flag is a TOCTOU race and redundant with `record()`'s own dedupe — documented known-limit (app.py:375-387): advisory pre-check under the concurrent window; honest fix needs record()'s incumbent seam (storage/coldlake/signals.py)
 src/paa/coder/hooks.py:39 — four declared hook events are never fired anywhere in the codebase — intentional+documented: HookEvent docstring declares the four unwired events so the surface does not churn
 src/paa/memory/curator.py:435 — reconcile phase is skipped in dry-run (no preview count) and, as shipped, never does any work in production — documented deviation: retain_only is a write hook (no read-only preview possible); the prod no-op is visible via curator.vector_reconcile_unsupported
 src/paa/memory/facts.py:1055 — `search_facts_by_text` binds the raw, unfolded term, so recall differs per substrate with no fold and no recorded limitation — recorded limitation (facts.py:1102-1108): the unfolded raw binding needs a folded search column (schema change, beyond LOW)

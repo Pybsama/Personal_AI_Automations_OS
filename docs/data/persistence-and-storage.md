@@ -71,7 +71,7 @@ Write-once intake for raw external events:
 - Idempotent on `(channel, external_id)`; `record()` returns a
   `SignalRecordResult` whose `created` flag reports insert-winner vs
   incumbent atomically — the API derives its `duplicate` flag as
-  `not created` (`api/app.py:358`), so racing redeliveries cannot both
+  `not created` (`api/app.py:380`), so racing redeliveries cannot both
   answer "new" (#292).
 - Oversized payloads (> `DEFAULT_INLINE_THRESHOLD_BYTES = 65536`) offloaded to
   CAS with a `cas://` stub in `raw_payload`.
@@ -82,7 +82,7 @@ Write-once intake for raw external events:
 - Status transitions: `mark_processed`, `mark_malformed`, `mark_quarantined`,
   `release` (back to `unprocessed` only if currently `processing`).
 
-Consumers: API `POST /signals` (`api/app.py:327`), daemon ingestion loop
+Consumers: API `POST /signals` (`api/app.py:349`), daemon ingestion loop
 (`daemon.py:239` → `MemoryCreator`).
 
 ## 3. Vector — `src/paa/storage/vector/`
@@ -136,7 +136,7 @@ SHEDDING decision on queue depth; control-plane streams always accepted.
 Consumers: `Runtime` (`src/paa/runtime.py:662`), `ChiefOrchestrator.submit` enqueues
 (`src/paa/agents/orchestrator.py:334`), daemon dispatch claims (`daemon.py:159`),
 recovery requeue (`recovery.py:1333`), API backpressure gate
-(`api/app.py:200`).
+(`api/app.py:204`).
 
 ## 6. Writes, transactions, and durability
 
