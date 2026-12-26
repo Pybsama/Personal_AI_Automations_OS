@@ -39,17 +39,21 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from paa import __version__
+from paa.api.listing import list_open_gates, list_open_tasks
 from paa.api.schemas import (
     GateRequest,
     HealthResponse,
     LedgerEventView,
+    OpenGateView,
     SignalRequest,
     SignalResponse,
     TaskRequestBody,
     TaskStatusResponse,
     TaskSubmitResponse,
+    TaskSummaryView,
 )
 from paa.core.errors import PaaError
+from paa.ledger.replay import TaskPhase
 from paa.memory.touch import touch_recalled
 from paa.models.base import redact
 
@@ -119,7 +123,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     share one runtime (one database, one ledger) and so tests can pass a
     runtime wired with fakes.
     """
-    from fastapi import Depends, FastAPI, Header, HTTPException
+    from fastapi import Depends, FastAPI, Header, HTTPException, Query
 
     app = FastAPI(
         title="PAA Ingestion API",
@@ -232,6 +236,24 @@ def create_app(runtime: Runtime) -> FastAPI:
                 correlation_id=str(cid), phase=outcome.phase.value, queued=False
             )
         return TaskSubmitResponse(correlation_id=str(cid), phase="QUEUED", queued=True)
+
+    # Unlike the by-id reads, these enumerate every open task and its goal,
+    # so they require the token.
+    @app.get("/tasks", response_model=list[TaskSummaryView], dependencies=_auth)
+    async def list_tasks(
+        phase: TaskPhase | None = None,
+        requester: str | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[TaskSummaryView]:
+        return await list_open_tasks(
+            runtime.ledger, phase=phase, requester=requester, limit=limit
+        )
+
+    @app.get("/gates", response_model=list[OpenGateView], dependencies=_auth)
+    async def list_gates(
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[OpenGateView]:
+        return await list_open_gates(runtime.ledger, limit=limit)
 
     @app.get("/tasks/{correlation_id}", response_model=TaskStatusResponse)
     async def task_status(correlation_id: str) -> TaskStatusResponse:
