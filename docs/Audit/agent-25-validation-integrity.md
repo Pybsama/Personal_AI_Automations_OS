@@ -365,7 +365,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: correctness
 - Component: validation/engine + coder/fs_write_tools + pipelines/builtin
-- Location: src/paa/pipelines/builtin.py:1014-1088 (retry loop re-executes against the mutated
+- Location: src/paa/pipelines/builtin.py:1119-1088 (retry loop re-executes against the mutated
   tree; `VALIDATION_FAILED` at :1057-1082 carries no revert), src/paa/coder/fs_write_tools.py:723-774
   (tools apply immediately), :138-145 (`FsWriteSession.rollback_all` — no caller in `src/`)
 - Root cause: the coder write tools commit bytes to the workspace during execution, but the
@@ -582,7 +582,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security (fail-open posture)
 - Component: runtime
-- Location: src/paa/runtime.py:1628-1629 (`except Exception: log.warning("runtime.validator_unavailable")`
+- Location: src/paa/runtime.py:1641-1629 (`except Exception: log.warning("runtime.validator_unavailable")`
   — the critic then runs with `validation_engine=None`; reasoning.py:280-281 treats a None
   validator as "pass deterministic stage")
 - Root cause: import/construction failure of first-party validation code is absorbed as a

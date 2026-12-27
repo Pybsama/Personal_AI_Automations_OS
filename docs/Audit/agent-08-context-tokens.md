@@ -100,7 +100,7 @@ Tests inspected: see "Tests inspected" below.
 - Confidence: confirmed
 - Category: correctness / consistency (roadmap gap shape)
 - Component: src/paa/context/gatherer.py + src/paa/pipelines/builtin.py
-- Location: src/paa/context/gatherer.py:607-618 (`_route` returns the directive); src/paa/pipelines/builtin.py:773-800 (`_hydrate` branches only on `HARD_STOP_ESCALATE_TO_USER`; every other directive falls through to `_plan`); grep of `TRIGGER_BACKGROUND_HYDRATION` in src shows only the definition and the emit.
+- Location: src/paa/context/gatherer.py:607-618 (`_route` returns the directive); src/paa/pipelines/builtin.py:878-800 (`_hydrate` branches only on `HARD_STOP_ESCALATE_TO_USER`; every other directive falls through to `_plan`); grep of `TRIGGER_BACKGROUND_HYDRATION` in src shows only the definition and the emit.
 - Root cause: Only two of the three RFC §5.2 directives are honored. No background-hydration machinery exists (cold-lake re-hydrate + recompile loop is not implemented), and no code consumes the middle band.
 - Trigger: Any task with density in [density_hydrate=0.40, density_proceed=0.85) — a packet that fills some but not most declared slots.
 - Expected: Per the module's own contract (src/paa/context/budget.py:4-7: "whether the task may plan, must hydrate more context first, or has to stop and ask a human"), the task should hydrate more context before planning.
@@ -142,7 +142,7 @@ Tests inspected: see "Tests inspected" below.
 - Confidence: confirmed
 - Category: correctness / honesty
 - Component: src/paa/agents/reasoning.py, src/paa/context/budget.py
-- Location: src/paa/agents/reasoning.py:184-185 (`elements[:40]`); src/paa/context/budget.py:372-380 (`estimate_total` has no production caller — grep confirms definition+export only); src/paa/pipelines/builtin.py:722-729 (ledger records the full packet as `context_packet`).
+- Location: src/paa/agents/reasoning.py:184-185 (`elements[:40]`); src/paa/context/budget.py:372-380 (`estimate_total` has no production caller — grep confirms definition+export only); src/paa/pipelines/builtin.py:827-729 (ledger records the full packet as `context_packet`).
 - Root cause: The ceiling governs packet assembly only; the prompt render then silently truncates to 40 elements, and there is no pre-flight measurement of the actual prompt string (goal + template + rendered elements) against anything.
 - Trigger: A dense packet with >40 small elements (possible: the gatherer test itself packs 1500 single-token elements, tests/context/test_gatherer.py:369-377).
 - Expected: The model should see what the ledger says was served, or the record should say what was actually rendered.
@@ -268,7 +268,7 @@ Tests inspected: see "Tests inspected" below.
 - Confidence: confirmed (behavior)
 - Category: roadmap gap
 - Component: src/paa/agents/orchestrator.py, src/paa/daemon.py, docs/adr/0034, 0036
-- Location: src/paa/ledger/replay.py:65-66 (AWAITING_HUMAN excluded from resumable — parks persist across restarts, correctly); src/paa/agents/orchestrator.py:657-683 (`open_gate` is the only ask path; release only via `clear_human_gate` from CLI/TUI/API); src/paa/daemon.py:266-311 (the allocation loop is the designed "what needs attention" ranker, but it is operator-fed and scores only what an operator enqueues — nothing enqueues parked tasks); cli/main.py:261-264 (parked tasks visible only if the operator lists them).
+- Location: src/paa/ledger/replay.py:65-66 (AWAITING_HUMAN excluded from resumable — parks persist across restarts, correctly); src/paa/agents/orchestrator.py:667-683 (`open_gate` is the only ask path; release only via `clear_human_gate` from CLI/TUI/API); src/paa/daemon.py:266-311 (the allocation loop is the designed "what needs attention" ranker, but it is operator-fed and scores only what an operator enqueues — nothing enqueues parked tasks); cli/main.py:261-264 (parked tasks visible only if the operator lists them).
 - Root cause: ADR-0034 deliberately made the park sticky ("a crash is never read as consent"), and ADR-0036 deliberately made the allocator operator-fed. The composition is that no component ever proactively re-surfaces a lineage parked longer than, say, a day.
 - Trigger: Operator submits a task that escalates, then never lists tasks again.
 - Expected (roadmap): A reminder/TTL sweep that enqueues long-parked lineages onto `workers:alloc` (the exact payload shape the allocator already accepts) or surfaces them in the TUI attention rail.

@@ -1531,6 +1531,18 @@ class Runtime:
                 embedder=embedder,
                 ledger=ledger,
             )
+            # The memory hub behind the facade's recall/remember doors
+            # (#407): the runtime's creator and database behind the same
+            # doors the coder tools use, threaded into the orchestrator so
+            # every facade it mints serves them. Degrades to None — the
+            # doors then refuse by grant and nothing else changes.
+            memory_hub = _build_memory_hub(
+                db,
+                memory_creator,
+                settings,
+                vector_store=vector_store,
+                embedder=embedder,
+            )
 
             recovery = RecoveryEngine(
                 ledger,
@@ -1596,6 +1608,7 @@ class Runtime:
                 tracer=tracer,
                 subagent_registry=specialist_rows,
                 package_trust_boundary=specialist_boundary,
+                memory_hub=memory_hub,
             )
 
             runtime = cls(
@@ -1908,6 +1921,42 @@ def _build_memory_creator(
         ledger=ledger,
         drain_max_per_second=settings.memory.drain_max_per_second,
     )
+
+
+def _build_memory_hub(
+    db: RelationalBackend,
+    creator: Any,
+    settings: Settings,
+    *,
+    vector_store: Any = None,
+    embedder: Any = None,
+) -> Any:
+    """Compose the memory hub behind the facade's memory doors (#407).
+
+    The hub is the runtime's own substrate — the configured creator, the
+    database, a signal repository over the deployment's blob store, and the
+    vector/embedder pair for recall's fallback tier — so the facade's doors
+    serve the same memory the chat loop and the coder tools read and write,
+    not a parallel store. Degrade-never-raise like every factory here: a
+    hub that cannot be composed is a hub the runtime does not hand out, and
+    the facades then omit the two memory capabilities and refuse them by
+    grant — which is the pre-hub behaviour, not a failed boot.
+    """
+    try:
+        from paa.memory.hub import MemoryHub
+        from paa.storage.coldlake import get_blob_store
+        from paa.storage.coldlake.signals import SignalRepository
+
+        return MemoryHub(
+            db,
+            creator=creator,
+            signals=SignalRepository(db, get_blob_store(settings.storage)),
+            vector_store=vector_store,
+            embedder=embedder,
+        )
+    except Exception as exc:
+        log.warning("runtime.memory_hub_unavailable", error=redact(str(exc)))
+        return None
 
 
 async def _acquire_sandbox(settings: Settings, *, unattended: bool = False) -> Any:

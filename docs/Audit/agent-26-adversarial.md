@@ -63,7 +63,7 @@ Targeted greps verified zero-caller claims (`checkpoint`, `reclaim_expired`, `up
 `MemoryCreator.run_batch` claims signals atomically (creator.py:1365-1393), conflict-quarantines, then commits entities+facts+signal-status in ONE transaction (creator.py:1477-1528) — good. Vector insert runs *after* commit; a sink failure leaves `embedding_status='pending'` (src/paa/memory/creator.py:1708-1734) and `drain_pending_embeddings` (creator.py:1875+) is a durable, non-terminal retry — consistent. The **graph half never runs**: `GraphStore.upsert_edge` (src/paa/storage/graph/base.py:328, kuzu:284, sqlite:185) has zero production callers; `hot_serving_relationships` is written by nothing (only deleted by the curator's prune phase, curator.py:304-308); the MemoryCreator writes entities/facts/vectors only. "Graph update interrupted" cannot occur because graph updates never happen.
 
 **(C) Policy change while task queued.**
-Mandate pins `policy_version` (SHA-256 of mode/thresholds only, mandate.py:295-516) at submit; `Runtime.submit` refuses a stale hash (runtime.py:336-358) **but only at submit**. While queued: `PolicyRiskAgent._load_rules` caches `hot_serving_policy_rules` on first use and never invalidates (policy.py:267-278); the permission mode is frozen at orchestrator construction (orchestrator.py:205, src/paa/runtime.py:742). When the task finally executes, `check_policy` (builtin.py:371-492) evaluates under process-boot mode + first-read DB rules, with no re-validation of the mandate's pinned hash and no event recording which rule-set was applied. A policy change while queued is delivered to *no* executing decision until restart, and the ledger cannot tell.
+Mandate pins `policy_version` (SHA-256 of mode/thresholds only, mandate.py:295-516) at submit; `Runtime.submit` refuses a stale hash (runtime.py:336-358) **but only at submit**. While queued: `PolicyRiskAgent._load_rules` caches `hot_serving_policy_rules` on first use and never invalidates (policy.py:267-278); the permission mode is frozen at orchestrator construction (orchestrator.py:257, src/paa/runtime.py:742). When the task finally executes, `check_policy` (builtin.py:371-492) evaluates under process-boot mode + first-read DB rules, with no re-validation of the mandate's pinned hash and no event recording which rule-set was applied. A policy change while queued is delivered to *no* executing decision until restart, and the ledger cannot tell.
 
 **(D) Vector backend unavailable → brute-force fallback.**
 Boot: `get_vector_store` auto-falls back Qdrant→numpy with `vector.fallback_to_numpy` warning (`src/paa/storage/vector/__init__.py:133-152`). Runtime: `_semantic` catches any search failure, logs `context.vector_search_failed`, returns `[]` (context_agents.py:249-254) — the semantic tier silently empties; the task proceeds with thinner context. Ranking/limit semantics of the numpy backend are shared with Qdrant via one implementation (src/paa/ledger/store.py:302-418) — correct. But neither the boot downgrade nor the runtime search failure reaches the ledger/evidence: no event or run row records that recall ran degraded, violating the stated invariant "cross-subsystem degradation must be recorded truthfully" (contrast: the policy agent fails *closed* when its anti-goal embedding fails, policy.py:319-326).
@@ -97,7 +97,7 @@ Builder/verifier split is careful: observed vs asserted rows, blob-backed citati
 - Confidence: confirmed
 - Category: correctness / audit truthfulness
 - Component: pipelines/builtin + ledger
-- Location: src/paa/pipelines/builtin.py:773-808 (retry loop restarts `attempt` at 0; EXECUTION_STARTED attempt=0/discriminator=`step-{i}` re-emitted), src/paa/ledger/store.py:165-173 (duplicate suppressed), src/paa/ledger/recovery.py:1267 (requeue), src/paa/agents/orchestrator.py:462-520 (re-drive)
+- Location: src/paa/pipelines/builtin.py:878-808 (retry loop restarts `attempt` at 0; EXECUTION_STARTED attempt=0/discriminator=`step-{i}` re-emitted), src/paa/ledger/store.py:165-173 (duplicate suppressed), src/paa/ledger/recovery.py:1267 (requeue), src/paa/agents/orchestrator.py:472-520 (re-drive)
 - Root cause: The step retry loop's `attempt` is loop-local and the resume path re-enters it from 0; recovery treats "EXECUTION_STARTED with no outcome" as "not done" for task steps, while the D-6 unknown-outcome rule (recovery.py:236-259) exists only for coder tool calls.
 - Trigger: Worker/provider call in flight at crash (tokens billed, external effect applied); boot sweep requeues; pipeline re-runs the step.
 - Expected: A repeat of work whose outcome is unknown must be either gated on outcome discovery or recorded as a distinct attempt (`attempt=N`, new idempotency key), so the ledger shows every provider invocation.
@@ -139,7 +139,7 @@ Builder/verifier split is careful: observed vs asserted rows, blob-backed citati
 - Confidence: confirmed
 - Category: correctness / security / audit truthfulness
 - Component: agents/policy + ledger/mandate + orchestrator
-- Location: src/paa/agents/policy.py:267-278 (`_rule_cache` set once, never invalidated), src/paa/agents/orchestrator.py:205 + src/paa/runtime.py:742 (`permission_mode` fixed at construction), src/paa/ledger/mandate.py:295-516 (hash covers mode/thresholds only — not DB rules, not model-escalation settings), src/paa/runtime.py:336-358 (stale-hash refusal runs only at submit; the queue/resume path never re-checks)
+- Location: src/paa/agents/policy.py:267-278 (`_rule_cache` set once, never invalidated), src/paa/agents/orchestrator.py:206 + src/paa/runtime.py:742 (`permission_mode` fixed at construction), src/paa/ledger/mandate.py:295-516 (hash covers mode/thresholds only — not DB rules, not model-escalation settings), src/paa/runtime.py:336-358 (stale-hash refusal runs only at submit; the queue/resume path never re-checks)
 - Root cause: The "effective policy" the mandate pins is not the policy the executing decision actually reads (process-boot mode + first-read DB rules); no mechanism propagates a policy change to queued work or records the applied rule-set on the lineage.
 - Trigger: Task queued under policy v1; operator edits `hot_serving_policy_rules` (or `PAA_POLICY__*` with restart); task dequeues/resumes.
 - Expected: The task either executes under the recorded policy or is refused with the mismatch recorded (`MANDATE_REFUSED`), per the mandate docstring's own promise ("a mandate whose hash no longer matches the effective policy is refused... rather than applied").
@@ -181,7 +181,7 @@ Builder/verifier split is careful: observed vs asserted rows, blob-backed citati
 - Confidence: confirmed
 - Category: audit truthfulness / consistency
 - Component: pipelines/builtin + orchestrator + daemon
-- Location: src/paa/pipelines/builtin.py:806-873 (no CancelledError arm — contrast coder/loop.py:343-352, src/paa/coder/pipeline.py:531-535 which shield a FAILED row), src/paa/agents/orchestrator.py:582-595 (only `PaaError` handled), src/paa/daemon.py:162-170 (`except Exception` misses `CancelledError`; no nack on the unwind)
+- Location: src/paa/pipelines/builtin.py:911-873 (no CancelledError arm — contrast coder/loop.py:343-352, src/paa/coder/pipeline.py:531-535 which shield a FAILED row), src/paa/agents/orchestrator.py:592-595 (only `PaaError` handled), src/paa/daemon.py:162-170 (`except Exception` misses `CancelledError`; no nack on the unwind)
 - Root cause: `asyncio.CancelledError` is a `BaseException`; neither the pipeline nor the host nor the dispatch loop records or closes anything when a run is cancelled mid-step.
 - Trigger: `paa serve` shutdown (daemon.py:104-113 cancels loop tasks) while a worker call is in flight; or Ctrl-C on a foreground run.
 - Expected: A cancelled run records a truthful outcome (cancellation/`FAILED(reason=cancelled)` like the coder/chat surfaces do) and releases the queue claim.
@@ -223,7 +223,7 @@ Builder/verifier split is careful: observed vs asserted rows, blob-backed citati
 - Confidence: confirmed
 - Category: performance / correctness
 - Component: ledger/events + pipelines/builtin
-- Location: src/paa/ledger/events.py:271, 440–463 (`BLOB_THRESHOLD_BYTES`, `maybe_blob_payload` — callers only in coder/journal.py:463 and pipelines/journal.py:242), src/paa/ledger/store.py:247-265 (insert writes `dumps(event.payload)` verbatim), src/paa/pipelines/builtin.py:722-729 (`CONTEXT_HYDRATED` payload = whole context packet)
+- Location: src/paa/ledger/events.py:271, 440–463 (`BLOB_THRESHOLD_BYTES`, `maybe_blob_payload` — callers only in coder/journal.py:463 and pipelines/journal.py:242), src/paa/ledger/store.py:247-265 (insert writes `dumps(event.payload)` verbatim), src/paa/pipelines/builtin.py:827-729 (`CONTEXT_HYDRATED` payload = whole context packet)
 - Root cause: The blobbing subsystem exists but was wired only to the coder/pipeline journals; the orchestrator's `emit` never blobs.
 - Trigger: A large hydrated context (big workspace, wide gatherer packet) or a large plan.
 - Expected: payloads over 8 KB are stubbed to cold-lake blobs (N2.6).
@@ -237,7 +237,7 @@ Builder/verifier split is careful: observed vs asserted rows, blob-backed citati
 - Confidence: confirmed
 - Category: consistency / correctness
 - Component: ledger/recovery + storage/queue + daemon
-- Location: src/paa/ledger/recovery.py:1043-1082 (sweep, no lock), :1401–1434 (`_requeue` — unconditional enqueue), src/paa/storage/queue/sqlite_backend.py:413-503 (`SqliteDistributedLock` — zero production callers), src/paa/agents/orchestrator.py:462-483 (`run` guards only on `is_terminal`), src/paa/cli/main.py:137 (one-shot commands run the sweep beside a live daemon)
+- Location: src/paa/ledger/recovery.py:1043-1082 (sweep, no lock), :1401–1434 (`_requeue` — unconditional enqueue), src/paa/storage/queue/sqlite_backend.py:413-503 (`SqliteDistributedLock` — zero production callers), src/paa/agents/orchestrator.py:472-483 (`run` guards only on `is_terminal`), src/paa/cli/main.py:137 (one-shot commands run the sweep beside a live daemon)
 - Root cause: Task ownership is message-level only; the sweep and the queue can both hand the same correlation to two drivers; the purpose-built lock abstraction is unused.
 - Trigger: Two processes starting simultaneously (or `paa chat`/`paa skills list` while the daemon is up) with an open lineage on disk.
 - Expected: One owner per lineage; one requeue per sweep per lineage.

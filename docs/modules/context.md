@@ -61,7 +61,7 @@ reproducibility (`context_agents.py` module docstring).
 | `PlannerContextBuilder` → `BoundedContextGatherer` | `compile()` | Pack planner packet | `context_agents.py:478` |
 | `WorkerContextBuilder` → `BoundedContextGatherer` | `compile_worker_packet()` | Pack worker packet (builder registered, never dispatched) | `context_agents.py:544` |
 | `Gatherer` → `TokenBudget` | `try_consume` | Enforce ceiling | `gatherer.py` |
-| `ChiefOrchestrator` → planner context builder | `handle()` | Hydrate phase (the worker builder is not dispatched) | `src/paa/pipelines/builtin.py:813` |
+| `ChiefOrchestrator` → planner context builder | `handle()` | Hydrate phase (the worker builder is not dispatched) | `src/paa/pipelines/builtin.py:918` |
 
 ## Runtime behavior
 

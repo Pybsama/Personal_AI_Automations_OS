@@ -59,6 +59,7 @@ from paa.pipelines.base import GateQuestion, PipelineTask
 from paa.pipelines.builtin import (
     BuiltinPipelineFacade,
     BuiltinPlanExecuteCritique,
+    MemoryHub,
     StageAgents,
 )
 
@@ -246,6 +247,7 @@ class ChiefOrchestrator:
         tracer: Tracer | None = None,
         subagent_registry: SubagentRegistry | None = None,
         package_trust_boundary: PackageTrustBoundary | None = None,
+        memory_hub: MemoryHub | None = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue
@@ -281,6 +283,14 @@ class ChiefOrchestrator:
         # dispatches as it always has.
         self._package_trust_boundary = package_trust_boundary
         self._agent_manifest_ids: dict[str, str] = {}
+        # The memory substrate behind the facade's recall/remember doors
+        # (#407): injected rather than reached for, the same discipline as
+        # every other collaborator — the orchestrator does not know what a
+        # MemoryHub is made of, only that the facade it mints serves the
+        # memory hub when one is wired. ``None`` (a hand-wired host, a test)
+        # keeps the mint at the built-in's five and the doors refuse by
+        # grant, exactly as they did before the hub existed.
+        self._memory_hub = memory_hub
 
         self._agents: dict[str, Agent] = {}
         for agent in (
@@ -703,8 +713,15 @@ class ChiefOrchestrator:
             yield
 
     def _facade(self, agent_ctx: AgentContext) -> BuiltinPipelineFacade:
-        """Mint the capability facade for one run — the host grants (ADR-0051)."""
-        return BuiltinPipelineFacade(self, self._pipeline.stages, agent_ctx)
+        """Mint the capability facade for one run — the host grants (ADR-0051).
+
+        The memory hub rides every mint (#407): a run whose host wired the
+        runtime's memory substrate gets the doors served, and the default
+        ask grows the two memory capabilities with it.
+        """
+        return BuiltinPipelineFacade(
+            self, self._pipeline.stages, agent_ctx, memory=self._memory_hub
+        )
 
     async def _context_for(self, state: TaskProjection) -> AgentContext:
         profile = MODALITY_PROFILES[state.modality]

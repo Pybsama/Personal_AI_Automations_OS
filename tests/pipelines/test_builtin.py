@@ -13,34 +13,60 @@ What these tests pin that tests/agents/test_orchestrator.py does not:
   preserves through the per-run task's projection writes;
 * P1.5's exit criterion: swapping a stage slot (the critic) changes
   behaviour, with no code change — the layer-2 overlay, proven before the
-  overlay loader exists.
+  overlay loader exists;
+* #407: the facade serves ``recall``/``remember`` from the runtime's memory
+  hub when the host wires one — the same FactRepository/MemoryCreator doors
+  the coder tools use — and the grant set grows with the substrate, never
+  ahead of it: unwired refuses by grant, a declared grant without the
+  substrate refuses as unserved, a worker step on the door reads and writes
+  the hub, and the chat door reads what the facade remembered.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult, MessageType
 from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
+from paa.chat.loop import ChatTurnFacade
+from paa.chat.session import ChatSessionJournal
+from paa.config import ChatSettings, ContextSettings
 from paa.core.types import AgentRole, EventType, PermissionMode, new_correlation_id
 from paa.ledger.replay import TaskPhase, TaskProjection
 from paa.ledger.store import LedgerStore
+from paa.memory.creator import MemoryCreator, SignalEnvelope
+from paa.memory.facts import FactRepository
+from paa.memory.hub import MemoryHub
 from paa.pipelines.base import (
     Capability,
+    CapabilityFacade,
     CapabilityNotGrantedError,
     GateQuestion,
+    InvalidCallParamsError,
     Pipeline,
+    PipelineResult,
+    PipelineStatus,
+    PipelineTask,
 )
 from paa.pipelines.builtin import (
+    _BUILTIN_CAPABILITIES,
     _MAX_FINDING_CHARS,
     BuiltinPipelineFacade,
     BuiltinPlanExecuteCritique,
+    CapabilityNotServedError,
     StageAgents,
     _ledger_safe,
 )
+from paa.storage.coldlake.cas import ContentAddressedStore
+from paa.storage.coldlake.signals import SignalRepository
+
+if TYPE_CHECKING:
+
+    from paa.storage.relational.database import Database
 
 
 class _FakeAgent(Agent):
@@ -59,7 +85,9 @@ class _NoHost:
     """A host stub: the grant-gate tests never reach a host service."""
 
 
-def _orchestrator(ledger: LedgerStore, **agent_overrides: Any) -> ChiefOrchestrator:
+def _orchestrator(
+    ledger: LedgerStore, *, memory_hub: MemoryHub | None = None, **agent_overrides: Any
+) -> ChiefOrchestrator:
     agents: dict[str, Agent] = {
         "context_builder": _FakeAgent(
             AgentRole.CONTEXT_BUILDER_PLANNER, {"routing_directive": "PROCEED_TO_PLANNER"}
@@ -83,6 +111,7 @@ def _orchestrator(ledger: LedgerStore, **agent_overrides: Any) -> ChiefOrchestra
         worker=agents.get("worker"),
         critic=agents.get("critic"),
         permission_mode=PermissionMode.AUTO,
+        memory_hub=memory_hub,
     )
 
 
@@ -625,3 +654,266 @@ def test_resource_usage_payload_carries_the_backend_fact_additively() -> None:
     )
     assert "backend" not in junk
     assert "isolation_level" not in junk
+
+
+class TestTheMemoryHubDoors:
+    """#407: the facade serves recall/remember from the runtime's memory hub.
+
+    The memory substrate here is the real one — SQLite, the real
+    MemoryCreator, a real cold-lake ``SignalRepository`` over a local CAS —
+    so the doors are exercised against the same substrate the chat loop and
+    the coder tools read and write, which is the whole point of the fix: one
+    hub, many doors.
+    """
+
+    def _hub(self, tmp_path: Path, db: Database) -> MemoryHub:
+        return MemoryHub(
+            db,
+            creator=MemoryCreator(db),
+            signals=SignalRepository(db, ContentAddressedStore(tmp_path / "cold")),
+        )
+
+    async def _seed(
+        self, db: Database, subject: str, predicate: str, obj: str
+    ) -> None:
+        """Seed one fact through the creator the coder tool drives.
+
+        The structured ``facts`` payload is the extraction door the creator
+        exposes to structured channels; the coder's own path (free text
+        through the cold lake) lands in the same extraction rules, so
+        seeding through the creator is seeding through the coder door's
+        substrate, not a parallel one.
+        """
+        await MemoryCreator(db).process_signal(
+            SignalEnvelope(
+                id=f"seed:{subject}",
+                channel="test",
+                payload={"facts": [{"subject": subject, "predicate": predicate, "object": obj}]},
+                raw=f'{{"facts": [{{"subject": "{subject}"}}]}}',
+                persisted=False,
+            )
+        )
+
+    def _facade(
+        self, hub: MemoryHub | None, ctx: AgentContext | None = None
+    ) -> BuiltinPipelineFacade:
+        return BuiltinPipelineFacade(
+            _NoHost(),
+            StageAgents(),
+            ctx
+            if ctx is not None
+            else AgentContext(
+                correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+            ),
+            memory=hub,
+        )
+
+    async def test_recall_reads_the_facts_the_coder_door_wrote(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """The facade's recall returns what the substrate holds."""
+        await self._seed(db, "Aurora", "status", "swift")
+        facade = self._facade(self._hub(tmp_path, db))
+        facts = await facade.recall("Aurora")
+        assert [(f["entity"], f["predicate"], f["object_value"]) for f in facts] == [
+            ("Aurora", "status", "swift")
+        ]
+        # The shape is the coder tool's fact shape, verbatim.
+        assert set(facts[0]) == {"entity", "predicate", "object_value", "confidence", "domain"}
+        assert facts[0]["confidence"] > 0.0  # decayed, not invented
+
+    async def test_remember_persists_a_fact_the_chat_door_recalls(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Cross-door consistency: the chat door reads what this door wrote.
+
+        The chat facade is built exactly the way ``tests/chat/conftest.py``
+        builds it — same creator class, same cold-lake repository, same
+        settings shape — so its recall is the chat door's recall, not a
+        reimplementation of one.
+        """
+        facade = self._facade(self._hub(tmp_path, db))
+        await facade.remember({"text": "Project Borealis is active"})
+
+        session = uuid.uuid4()
+        chat_facade = ChatTurnFacade(
+            session_id=session,
+            turn_id="cross-door",
+            journal=ChatSessionJournal(ledger, session),
+            ledger=ledger,
+            model=_NeverConsulted(),
+            creator=MemoryCreator(db),
+            facts=FactRepository(db),
+            db=db,
+            settings=ChatSettings(),
+            permission_mode=PermissionMode.ASK,
+            signals=SignalRepository(db, ContentAddressedStore(tmp_path / "cold")),
+            context_settings=ContextSettings(),
+        )
+        recalled = await chat_facade.recall("Project Borealis")
+        statements = [fact["statement"] for fact in recalled]
+        assert "Project Borealis is active" in statements
+
+    async def test_the_doors_refuse_by_grant_when_no_hub_is_wired(self) -> None:
+        """Unwired: the default ask stays the five, and the doors refuse."""
+        facade = self._facade(None)
+        assert set(facade._grants) == set(_BUILTIN_CAPABILITIES)
+        for call, capability in (
+            (lambda: facade.recall("Aurora"), Capability.RECALL),
+            (lambda: facade.remember({"text": "x is y"}), Capability.REMEMBER),
+        ):
+            with pytest.raises(CapabilityNotGrantedError) as raised:
+                await call()
+            assert raised.value.capability == capability.value
+
+    async def test_a_declared_memory_grant_without_a_hub_refuses_as_unserved(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """Granted-but-unserved says *unserved*, never a fake absence."""
+        ctx = AgentContext(
+            correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+        )
+        facade = BuiltinPipelineFacade(
+            _NoHost(),
+            StageAgents(),
+            ctx,
+            capabilities=frozenset({Capability.RECALL, Capability.REMEMBER}),
+        )
+        for call, capability in (
+            (lambda: facade.recall("Aurora"), Capability.RECALL),
+            (lambda: facade.remember({"text": "x is y"}), Capability.REMEMBER),
+        ):
+            with pytest.raises(CapabilityNotServedError) as raised:
+                await call()
+            assert raised.value.capability == capability.value
+            # The refusal carries the granted set, the -32006 shape, so the
+            # caller can adapt rather than guess.
+            assert raised.value.details["granted"] == ["recall", "remember"]
+
+    async def test_the_memory_grants_follow_the_substrate(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """The default ask grows to the memory pair iff the hub is wired.
+
+        An explicit ``capabilities`` set is a declaration and is honoured
+        exactly as given: the hub behind the facade does not widen it, the
+        same way the manager's ``sub_run`` ask is the declaration, never the
+        host's generosity.
+        """
+        wired = self._facade(self._hub(tmp_path, db))
+        assert set(wired._grants) == set(_BUILTIN_CAPABILITIES) | {
+            Capability.RECALL,
+            Capability.REMEMBER,
+        }
+        ctx = AgentContext(
+            correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+        )
+        declared = BuiltinPipelineFacade(
+            _NoHost(),
+            StageAgents(),
+            ctx,
+            capabilities=frozenset(_BUILTIN_CAPABILITIES),
+            memory=self._hub(tmp_path, db),
+        )
+        assert set(declared._grants) == set(_BUILTIN_CAPABILITIES)
+
+    async def test_the_doors_validate_their_params(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """A wired door still refuses a bad call as a bad call."""
+        facade = self._facade(self._hub(tmp_path, db))
+        for bad_query in ("", "   ", "\x00Aurora"):
+            with pytest.raises(InvalidCallParamsError):
+                await facade.recall(bad_query)
+        for bad_fact in ({}, {"text": ""}, {"text": "   "}, {"text": 7}):
+            with pytest.raises(InvalidCallParamsError):
+                await facade.remember(bad_fact)
+
+    async def test_a_worker_step_on_the_door_reads_and_writes_the_hub(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """A pipeline's worker step uses the door, and the hub serves it.
+
+        The frozen ``Pipeline`` contract is the point: any pipeline — the
+        built-in's stages, an overlay, a dispatched sub-agent's runner —
+        drives its steps through the facade it is handed, and this one's
+        single worker step both recalls what the hub holds and remembers
+        what the step concluded, through the door and nowhere else.
+        """
+        await self._seed(db, "Aurora", "status", "swift")
+        facade = self._facade(self._hub(tmp_path, db))
+        pipeline: Pipeline = _WorkerStepThatRecalls()
+        task = PipelineTask(
+            correlation_id=facade.correlation_id,
+            session_id=None,
+            goal="use the memory hub",
+        )
+        result = await pipeline.run(task, facade)
+        assert result.status is PipelineStatus.COMPLETED
+        assert result.metrics["facts_read"] == 1
+        # The step's remember landed in the hub: the same door reads it back.
+        recalled = await facade.recall("Pipeline Omega")
+        assert [(f["entity"], f["object_value"]) for f in recalled] == [
+            ("Pipeline Omega", "complete")
+        ]
+
+    async def test_the_orchestrator_serves_the_hub_through_its_own_mint(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """The facade the orchestrator actually mints carries the doors.
+
+        A full task still walks its usual lifecycle to ``COMMITTED`` with
+        the memory grants present — the built-in's stages use none of them,
+        so the wider ask changes nothing the lineage records — and the very
+        facade the run was driven through then reads the hub.
+        """
+        await self._seed(db, "Aurora", "status", "swift")
+        orch = _orchestrator(ledger, memory_hub=self._hub(tmp_path, db))
+        cid = await orch.submit(TaskRequest(goal="use the hub"))
+        outcome = await orch.run(cid)
+        assert outcome.phase is TaskPhase.COMMITTED
+
+        facade = orch._facade(
+            AgentContext(correlation_id=cid, permission_mode=PermissionMode.AUTO)
+        )
+        facts = await facade.recall("Aurora")
+        assert [f["object_value"] for f in facts] == ["swift"]
+
+
+class _WorkerStepThatRecalls:
+    """A one-step pipeline whose worker step works through the memory doors.
+
+    Satisfies the frozen :class:`~paa.pipelines.base.Pipeline` protocol the
+    way the built-in does (identity, declared ask, one ``run``), so the
+    facade it is handed is the same door the built-in's stages ride on.
+    """
+
+    name = "test.worker-step-recalls"
+    version = "1.0.0"
+    requires_runtime = ">=4.1,<5"
+    required_permissions: frozenset[Any] = frozenset()
+    capabilities = frozenset({Capability.RECALL, Capability.REMEMBER})
+
+    async def run(self, task: PipelineTask, ctx: CapabilityFacade) -> PipelineResult:
+        facts = await ctx.recall("Aurora")
+        if not facts:
+            return PipelineResult(
+                status=PipelineStatus.FAILED, summary="the hub held nothing to read"
+            )
+        await ctx.remember({"text": "Pipeline Omega is complete"})
+        return PipelineResult(
+            status=PipelineStatus.COMPLETED,
+            summary="worker step read and wrote the memory hub",
+            metrics={"facts_read": len(facts)},
+        )
+
+
+class _NeverConsulted:
+    """A ChatModel stub that fails loudly if the chat door consults a model.
+
+    The cross-door test only recalls; a reply here would mean the test
+    stopped testing the memory path and started testing a model seam.
+    """
+
+    async def reply(self, prompt: str, *, on_delta: Any = None) -> Any:
+        raise AssertionError("the chat door's recall never consults the model")

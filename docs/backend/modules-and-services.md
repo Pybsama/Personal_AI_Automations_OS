@@ -116,16 +116,16 @@ boots recovery (`boot`).
 
 **Key logic:**
 - `submit()` writes `TASK_REQUESTED` then `TASK_QUEUED`, applies backpressure,
-  enqueues to `StreamName.ORCHESTRATOR_CORE` (`src/paa/agents/orchestrator.py:300`).
+  enqueues to `StreamName.ORCHESTRATOR_CORE` (`src/paa/agents/orchestrator.py:310`).
 - `run()` drives a submitted task to terminal; returns early if already
-  terminal (`src/paa/agents/orchestrator.py:427`).
+  terminal (`src/paa/agents/orchestrator.py:437`).
 - The pipeline's `_execute_steps` retries each step up to `max_step_retries`
-  (default 2) (`src/paa/pipelines/builtin.py:806`).
+  (default 2) (`src/paa/pipelines/builtin.py:911`).
 - Delegation graph enforces depth/cycle/node bounds per correlation
-  (`src/paa/agents/orchestrator.py:577`, `delegation.py:87`).
+  (`src/paa/agents/orchestrator.py:587`, `delegation.py:87`).
 
 **Failure behavior:** `PaaError` during execution → `EXECUTION_FAILED` event,
-then re-project (`src/paa/agents/orchestrator.py:467`).
+then re-project (`src/paa/agents/orchestrator.py:477`).
 
 ### `reasoning.py` — planner, critic, router, worker
 **Responsibility:** `StrategicPlanner` compiles goals into steps (model or
@@ -479,7 +479,7 @@ passed>0).
 | Structured output invalid | `src/paa/models/router.py:364` | Escalate trigger; `StructuredOutputError` after retries |
 | Policy violation | `policy.py:166` | `STATUS_BLOCKED` verdict → `POLICY_BLOCKED`/`SECURITY_VIOLATION` event |
 | Missing permission | `agents/base.py:333` | `AgentResult.failure` (`PermissionDeniedError`) |
-| Sandbox step failure | `src/paa/pipelines/builtin.py:813` | `VALIDATION_FAILED`; retry up to `max_step_retries` |
+| Sandbox step failure | `src/paa/pipelines/builtin.py:918` | `VALIDATION_FAILED`; retry up to `max_step_retries` |
 | Validation failure | `validation/engine.py:235` | Binary FAIL; critic can only downgrade |
 | Sandbox memory breach | `watchdog.py` | Kill; `killed_reason="memory"` |
 | Queue depth (backpressure) | `backpressure.py:115` | Degrade modality / shed discretionary ingestion (HTTP 429) |

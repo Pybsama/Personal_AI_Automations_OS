@@ -112,7 +112,7 @@ new facts, `creator.py:1516`), context gatherer semantic search
 - Explicit `"kuzu"`: raises `ImportError` if kuzu absent.
 - `"sqlite"`: always succeeds (recursive CTE traversal).
 
-Consumers: `Runtime._try_graph` (`src/paa/runtime.py:1658`), context builder graph
+Consumers: `Runtime._try_graph` (`src/paa/runtime.py:1671`), context builder graph
 neighbours (`context_agents.py:206`, bounded by `graph_hops` from modality
 profile).
 
@@ -134,7 +134,7 @@ Configuration: `StorageSettings.backend_queue`, `StorageSettings.redis_url`
 SHEDDING decision on queue depth; control-plane streams always accepted.
 
 Consumers: `Runtime` (`src/paa/runtime.py:662`), `ChiefOrchestrator.submit` enqueues
-(`src/paa/agents/orchestrator.py:334`), daemon dispatch claims (`daemon.py:159`),
+(`src/paa/agents/orchestrator.py:344`), daemon dispatch claims (`daemon.py:159`),
 recovery requeue (`recovery.py:1333`), API backpressure gate
 (`api/app.py:200`).
 
@@ -160,7 +160,7 @@ dependencies installed (`AGENTS.md:60`).
 Degradation impact:
 - No vector → context gatherer semantic search returns `[]` (`context_agents.py:263-267`).
 - No graph → graph neighbours returns `[]` (`context_agents.py:412-422`).
-- No queue → orchestrator submit skips enqueue (`src/paa/agents/orchestrator.py:300`); daemon dispatch sleeps (`daemon.py:182`).
+- No queue → orchestrator submit skips enqueue (`src/paa/agents/orchestrator.py:310`); daemon dispatch sleeps (`daemon.py:182`).
 - No S3 → cold lake uses local CAS (`storage/coldlake/__init__.py:70`).
 
 ## 8. Consistency and parity
@@ -178,7 +178,7 @@ Degradation impact:
 - Task projections are derived by replay; snapshots are a cache optimisation
   (`ledger/replay.py:93`).
 - Queue (Redis) is volatile; the ledger is authoritative for recovery
-  (`recovery.py:11`, `src/paa/agents/orchestrator.py:826`).
+  (`recovery.py:11`, `src/paa/agents/orchestrator.py:843`).
 
 ## Related documents
 

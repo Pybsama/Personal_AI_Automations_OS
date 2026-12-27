@@ -134,12 +134,12 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ("docs/architecture/component-interactions.md", "runtime.py:813", "async def run("),
     (
         "docs/architecture/component-interactions.md",
-        "src/paa/agents/orchestrator.py:429",
+        "src/paa/agents/orchestrator.py:439",
         "async def submit(",
     ),
     (
         "docs/architecture/component-interactions.md",
-        "src/paa/agents/orchestrator.py:582",
+        "src/paa/agents/orchestrator.py:592",
         "async def run(",
     ),
     ("docs/architecture/component-interactions.md", "ledger/store.py:145", "async def append("),
