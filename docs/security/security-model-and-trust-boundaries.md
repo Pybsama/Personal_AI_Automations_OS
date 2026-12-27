@@ -165,7 +165,7 @@ backend.py` `_read_capped`).
 | User ↔ API | Loopback bind enforced at startup | Yes (config.py:1553) |
 | Ledger ↔ tampering | Hash chain, verify_chain | Yes (ledger/) |
 | Skill ↔ secrets | Bound SecretProxy; PERM_SECRET_READ check | Yes (skills/secrets.py) |
-| Operator ↔ policy rules | Regex rules in DB; malformed rules skipped | Yes (policy.py:234) |
+| Operator ↔ policy rules | Regex rules in DB; malformed rules skipped | Yes (policy.py:471-508) |
 
 ## Known limitations (not vulnerabilities — candid disclosure)
 
