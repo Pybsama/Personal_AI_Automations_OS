@@ -18,6 +18,7 @@ the contract.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,6 +26,7 @@ import pytest
 from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult
 from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
 from paa.agents.policy import PolicyRiskAgent
+from paa.agents.reasoning import WorkerCell
 from paa.config import QueueSettings
 from paa.core.types import (
     AgentRole,
@@ -36,6 +38,7 @@ from paa.core.types import (
 from paa.ledger.events import LedgerEvent, compute_idempotency_key
 from paa.ledger.replay import TaskPhase, project
 from paa.ledger.store import LedgerStore
+from paa.sandbox.dryrun_backend import DryRunSandbox
 from paa.storage.queue import SqliteMessageQueue, StreamName
 from paa.storage.relational.database import Database
 
@@ -1772,3 +1775,42 @@ class TestExternalPrelaunchBudgetRelease:
         assert settled.charged_steps == 0
         assert ledger.remaining == 5
 
+
+
+class TestWorkerScratchReleasedAtLineageEnd:
+    """#412: the finally that discards dispatch state frees the worker's jails too.
+
+    ``run()``'s ``finally`` calls ``_discard_dispatch_lineage_state``, the
+    seam the issue named: the same discard that drops the lineage's mandate
+    cache and budget ledger now releases the worker's per-lineage scratch
+    jail. A fake worker cannot pin this — the release is typed to the
+    ``WorkerCell`` that owns ``_scratch`` — so the real worker runs the
+    plan against a dry-run sandbox, and the jail's lifetime is asserted
+    against the filesystem and the dict, not against a call recorder.
+    """
+
+    async def test_the_lineage_s_scratch_jail_dies_with_the_lineage(
+        self, ledger: LedgerStore
+    ) -> None:
+        import structlog
+
+        sandbox = DryRunSandbox()
+        worker = WorkerCell(sandbox=sandbox)
+        orch = _orchestrator(ledger, worker=worker)
+        cid = await orch.submit(TaskRequest(goal="scratch jail lifecycle"))
+
+        with structlog.testing.capture_logs() as logs:
+            outcome = await orch.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED
+        # The run really ran a step in a scratch jail (a task with no
+        # declared workspace): the allocation warning is what names it,
+        # because by the time ``run`` returns the finally has already freed it.
+        allocated = [
+            entry["scratch"]
+            for entry in logs
+            if entry["event"] == "worker.no_task_workspace_scratch_allocated"
+        ]
+        assert allocated, "the worker never ran in a scratch jail"
+        assert worker._scratch == {}, "the correlation id is retained past the run"
+        assert not Path(allocated[0]).exists(), "the lineage's scratch jail outlived its run"

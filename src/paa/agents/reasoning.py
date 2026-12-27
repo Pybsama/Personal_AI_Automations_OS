@@ -508,6 +508,42 @@ _ROUTE_SCHEMA: dict[str, Any] = {
 }
 
 
+#: The ceiling on retained per-lineage scratch jails (issue #412). The
+#: orchestrator's lineage discard is the primary cleanup — every run that
+#: ends releases its jail — so the cap exists for the lineages whose discard
+#: never fires: a host that drives the worker without the run door, or a
+#: crash between allocation and release. A module constant (not a settings
+#: field) because it is a leak bound, not policy: generous by design, it
+#: must exceed the process's concurrent undeclared-workspace lineages, and
+#: the eviction below says so loudly when legitimate load ever reaches it.
+_SCRATCH_CAP = 128
+
+
+class _ScratchJail:
+    """One lineage's fallback jail, plus the bookkeeping its lifecycle needs.
+
+    ``in_flight`` counts the steps currently running in the jail, so both
+    cleanup paths — the lineage's release and the LRU cap's eviction — can
+    refuse to delete a directory a step is still using. ``discard_pending``
+    marks a jail whose lineage already ended while a step was in flight: the
+    last step's exit disposes it, so the release that named it never breaks
+    the run it was called on.
+
+    A plain class (not a ``@dataclass``) because this module's import block
+    is pinned by a hundred-odd ``path:line`` citations across the docs — a
+    new import at the top renumbers every line below it, and the docs'
+    reference lock exists to keep that promise from rotting. Everything
+    this fix adds therefore lives at or below the class it belongs to.
+    """
+
+    __slots__ = ("path", "in_flight", "discard_pending")
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.in_flight = 0
+        self.discard_pending = False
+
+
 class WorkerCell(Agent):
     """Executes one plan step inside a sandbox. RFC §2.1 agent 6.
 
@@ -524,6 +560,7 @@ class WorkerCell(Agent):
         *,
         sandbox: Any = None,
         workspace: str | Path | None = None,
+        scratch_cap: int = _SCRATCH_CAP,
         **kw: Any,
     ) -> None:
         from paa.core.types import Permission
@@ -534,12 +571,22 @@ class WorkerCell(Agent):
         #: Per-lineage scratch jails for tasks that declared no workspace.
         #:
         #: Keyed by correlation id so the steps of one task share one jail
-        # (a plan's step two may build on step one's files) while separate
-        # tasks never see each other's scratch. The directories outlive the
-        # task — /tmp cleanup is the platform's job — but each holds only
-        # what an undeclared-workspace step wrote, which is nothing anyone
-        # authorised anywhere else.
-        self._scratch: dict[str, str] = {}
+        #: (a plan's step two may build on step one's files) while separate
+        #: tasks never see each other's scratch. Insertion order is LRU
+        #: order: a released jail is popped, a reused one re-inserted at the
+        #: tail, so eviction always selects the oldest *finished* lineage's
+        #: jail first. The directory no longer outlives the lineage — the
+        #: orchestrator's discard of the lineage's state releases it
+        #: (:meth:`release_scratch`), and ``scratch_cap`` is the safety net
+        #: for a lineage whose discard never fires — so a long-lived daemon
+        #: neither retains every correlation id in memory nor one directory
+        #: per task on disk. What /tmp cleanup is left to handle is the one
+        #: dir leaked by a crash between allocation and release: the posture
+        #: the daemon's startup states once, at startup.
+        self._scratch: dict[str, _ScratchJail] = {}
+        #: The safety-net ceiling on retained jails (issue #412); the
+        #: rationale is on ``_SCRATCH_CAP``.
+        self._scratch_cap = scratch_cap
         self.required_permissions = (Permission.SANDBOX_RUN,)
 
     async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[dict[str, Any]]:
@@ -568,6 +615,7 @@ class WorkerCell(Agent):
 
         profile = ctx.profile
         workspace = self._workspace_for(ctx)
+        self._scratch_retain(str(ctx.correlation_id), workspace)
         spec = SandboxSpec(
             # ``python`` is not guaranteed on modern Linux (PEP 394); ``python3``
             # is the reliable name and already lives in the sandbox's minimal,
@@ -591,7 +639,15 @@ class WorkerCell(Agent):
             parent_task_id=str(ctx.parent_task_id) if ctx.parent_task_id else None,
         )
 
-        result = await self._sandbox.run(spec)
+        # The reference taken above goes back on *every* exit from this run:
+        # success and failure return below, an exception the base class will
+        # catch, and a cancellation of the run — the finally runs for all of
+        # them, so a step that never finished cannot pin its lineage's jail
+        # past the lineage's own end (issue #412's in-flight guarantee).
+        try:
+            result = await self._sandbox.run(spec)
+        finally:
+            self._scratch_step_done(str(ctx.correlation_id), workspace)
         if result.timed_out or result.exit_code != 0:
             return AgentResult.failure(
                 f"sandbox step {index} failed (exit={result.exit_code}, "
@@ -677,6 +733,14 @@ class WorkerCell(Agent):
         runtime whose composition root has not yet been taught to thread a
         workspace; the fallback is loud (a warning names the lineage and the
         scratch path) rather than silent.
+
+        The scratch jail is per-*lineage*, and it no longer outlives the
+        lineage (issue #412): the orchestrator's discard of the lineage's
+        state releases it (:meth:`release_scratch`) when the run that owns
+        it ends, and a bounded LRU — ``scratch_cap`` — is the safety net for
+        a lineage whose discard never fires. Both cleanup paths refuse to
+        delete a directory while a step is still running in it, so neither
+        the release nor the eviction can break an in-flight run.
         """
         declared = ctx.metadata.get(WORKSPACE_METADATA_KEY)
         if declared:
@@ -685,18 +749,139 @@ class WorkerCell(Agent):
             return str(self._workspace)
 
         key = str(ctx.correlation_id)
-        if key not in self._scratch:
-            self._scratch[key] = tempfile.mkdtemp(prefix=f"paa-task-{key[:8]}-")
+        jail = self._scratch.get(key)
+        if jail is None:
+            jail = _ScratchJail(path=tempfile.mkdtemp(prefix=f"paa-task-{key[:8]}-"))
+            self._scratch[key] = jail
             log.warning(
                 "worker.no_task_workspace_scratch_allocated",
                 correlation_id=key,
-                scratch=self._scratch[key],
+                scratch=jail.path,
                 detail=(
                     "no workspace was declared for this task; the step is jailed "
                     "in a fresh scratch directory, not the process CWD"
                 ),
             )
-        return self._scratch[key]
+            self._evict_idle_scratch_beyond_cap()
+        else:
+            # LRU touch: a reused jail moves to the tail, so eviction
+            # always selects the oldest *finished* lineage's jail first.
+            # A re-arm also cancels any deferred discard left by a release
+            # that raced this reuse: the jail is back in service for a new
+            # run of the lineage, and that run's own discard will release it.
+            del self._scratch[key]
+            self._scratch[key] = jail
+            jail.discard_pending = False
+        return jail.path
+
+    def _scratch_retain(self, correlation_id: str, workspace: str) -> None:
+        """Mark the lineage's jail as carrying one in-flight step.
+
+        The guard is the pair of the one in :meth:`_scratch_step_done`: a
+        step that ran in a *declared* workspace takes no reference and
+        returns none, even when its lineage also holds a scratch jail from
+        an earlier step — the ``(correlation_id, workspace)`` key makes the
+        taking and the returning the same decision, in two places that
+        cannot drift.
+        """
+        jail = self._scratch.get(correlation_id)
+        if jail is not None and jail.path == workspace:
+            jail.in_flight += 1
+
+    def _scratch_step_done(self, correlation_id: str, workspace: str) -> None:
+        """Return one step's reference to its lineage's jail (see retain)."""
+        jail = self._scratch.get(correlation_id)
+        if jail is None or jail.path != workspace:
+            return
+        jail.in_flight -= 1
+        if jail.in_flight <= 0 and jail.discard_pending:
+            self._scratch.pop(correlation_id, None)
+            self._remove_scratch_dir(jail.path)
+
+    def release_scratch(self, correlation_id: str) -> None:
+        """Drop one finished lineage's scratch jail (issue #412).
+
+        The orchestrator's run door calls this from the same ``finally``
+        that discards the lineage's dispatch state: the lineage is over, the
+        jail has no future reader, and the directory and its dict entry go
+        now instead of living for the process lifetime. In-flight-safe by
+        construction — a jail with a step still running is *deferred* (the
+        last step's exit disposes it) rather than deleted under the step's
+        feet — and idempotent: a lineage that never allocated one is a
+        no-op, and the LRU cap, not this method's caller, is the safety net
+        for the lineages whose discard never fires. The id is the same
+        string form the scratch map keys on (``str(correlation_id)``), so
+        the orchestrator passes exactly what it discarded.
+        """
+        key = correlation_id
+        jail = self._scratch.get(key)
+        if jail is None:
+            return
+        if jail.in_flight > 0:
+            jail.discard_pending = True
+            log.info(
+                "worker.scratch_release_deferred",
+                correlation_id=key,
+                in_flight=jail.in_flight,
+                detail=(
+                    "the lineage ended while one of its steps still runs in "
+                    "the jail; the directory is removed when the last step exits"
+                ),
+            )
+            return
+        self._scratch.pop(key, None)
+        self._remove_scratch_dir(jail.path)
+
+    def _evict_idle_scratch_beyond_cap(self) -> None:
+        """The LRU safety net (issue #412): evict oldest *idle* jails.
+
+        Eviction is deliberately not deletion-by-age of anything busy: the
+        first idle entry in LRU order goes, and a set whose every jail is in
+        flight is retained — with a warning — rather than cleaned, because
+        the cap bounds a leak, not a workload, and a workload of ``cap``
+        concurrent undeclared-workspace lineages is legitimate load.
+        """
+        while len(self._scratch) > self._scratch_cap:
+            victim = next(
+                (key for key, jail in self._scratch.items() if jail.in_flight == 0),
+                None,
+            )
+            if victim is None:
+                log.warning(
+                    "worker.scratch_cap_every_jail_busy",
+                    retained=len(self._scratch),
+                    cap=self._scratch_cap,
+                )
+                return
+            jail = self._scratch.pop(victim)
+            log.info(
+                "worker.scratch_evicted",
+                correlation_id=victim,
+                path=jail.path,
+            )
+            self._remove_scratch_dir(jail.path)
+
+    def _remove_scratch_dir(self, path: str) -> None:
+        """Best-effort removal of one scratch dir; failure is visible, never fatal.
+
+        A directory that cannot be removed (permissions, a file a step left
+        with restrictive modes) is left to the platform's /tmp cleanup —
+        the posture the daemon's startup states — and a warning names it,
+        so the handoff is a deliberate fallback rather than a silent leak.
+        """
+        # Function-local for the same reason the class above is plain: the
+        # module's import block is line-pinned by the docs, and this is the
+        # only place the removal needs the stdlib module.
+        import shutil
+
+        try:
+            shutil.rmtree(path)
+        except OSError as exc:
+            log.warning(
+                "worker.scratch_removal_failed",
+                path=path,
+                error=str(exc),
+            )
 
 
 def _plan_call_tokens(prompt: str, result: dict[str, Any]) -> int:

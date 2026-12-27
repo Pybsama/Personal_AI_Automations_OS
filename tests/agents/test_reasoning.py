@@ -8,6 +8,7 @@ verdict must be un-overridable by the model.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 from paa.agents.base import AgentContext, AgentMessage, MessageType
 from paa.agents.reasoning import CriticReviewer, StrategicPlanner, TaskRouter, WorkerCell
 from paa.core.types import ComplexityModality, Permission, PermissionMode
+from paa.sandbox.base import SandboxResult, SandboxSpec
 from paa.sandbox.dryrun_backend import DryRunSandbox
 
 
@@ -750,6 +752,171 @@ class TestWorkerSandboxWorkspace:
         jails = [Path(invocation["workspace_path"]) for invocation in dry.invocations]
         assert jails[0] == jails[1], "steps of one task must share that task's jail"
         assert jails[0] != jails[2], "two tasks must not share a scratch jail"
+
+
+class _GatedSandbox(DryRunSandbox):
+    """A dry-run sandbox whose **first** run blocks until the test releases it.
+
+    The dry-run parent never awaits anything, so an ordinary
+    :class:`DryRunSandbox` cannot represent an in-flight step — every
+    ``handle()`` would run to completion without yielding to the loop, and
+    the in-flight refcount these tests pin would never be observable. The
+    gate yields exactly where a real backend would be awaiting a child
+    process; every run after the first passes straight through, so the
+    later lineages of a test can finish while the first is still held.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+        self.first_step_entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def run(self, spec: SandboxSpec) -> SandboxResult:
+        self.calls += 1
+        if self.calls == 1:
+            self.first_step_entered.set()
+            await self.release.wait()
+        return await super().run(spec)
+
+
+class TestWorkerScratchLifecycle:
+    """The scratch jail's lifetime is the *lineage's*, not the process's (#412).
+
+    The jail used to be immortal in both directions: ``_scratch`` kept every
+    correlation id the worker had ever seen, and every ``tempfile.mkdtemp``
+    it ever made stayed on disk for the platform to clean up. A long-lived
+    daemon running undeclared-workspace tasks therefore accumulated one
+    directory per task forever — the exact shape this suite pins the end
+    of: the lineage's release frees the dir and the dict entry, the LRU cap
+    bounds what no discard ever frees, and neither cleanup path is allowed
+    to delete a directory a step is still running in.
+    """
+
+    @staticmethod
+    def _step() -> dict[str, Any]:
+        return {"action": "run", "command": ["python3", "-c", "pass"]}
+
+    def _request(self) -> AgentMessage:
+        return _msg(MessageType.EXECUTION_REQUEST, {"step": self._step(), "index": 0})
+
+    async def test_release_scratch_removes_only_the_named_lineage_s_jail(self) -> None:
+        """The release hook is per-lineage: the named dir goes, others stay."""
+        worker = WorkerCell(sandbox=DryRunSandbox())
+        first, second = _ctx(), _ctx()
+
+        for ctx in (first, first, second):
+            result = await worker.run(self._request(), ctx)
+            assert result.ok, result
+        jail_first = worker._scratch[str(first.correlation_id)].path
+        jail_second = worker._scratch[str(second.correlation_id)].path
+
+        worker.release_scratch(str(first.correlation_id))
+
+        assert not Path(jail_first).exists(), "the released jail's directory survived"
+        assert Path(jail_second).exists(), "the release deleted another lineage's jail"
+        assert set(worker._scratch) == {str(second.correlation_id)}
+
+    async def test_release_scratch_is_a_noop_for_a_lineage_without_a_jail(self) -> None:
+        """Idempotence, and the str form of the id: a never-allocated lineage releases nothing."""
+        worker = WorkerCell(sandbox=DryRunSandbox())
+        worker.release_scratch(str(uuid.uuid4()))
+        assert worker._scratch == {}
+
+    async def test_the_cap_evicts_the_oldest_finished_jail_beyond_it(self) -> None:
+        """The LRU safety net: oldest finished first, newest kept."""
+        worker = WorkerCell(sandbox=DryRunSandbox(), scratch_cap=2)
+        ctxs = [_ctx() for _ in range(3)]
+        jails: dict[uuid.UUID, str] = {}
+
+        for ctx in ctxs:
+            result = await worker.run(self._request(), ctx)
+            assert result.ok, result
+            jails[ctx.correlation_id] = worker._scratch[str(ctx.correlation_id)].path
+
+        assert not Path(jails[ctxs[0].correlation_id]).exists(), "the oldest jail was retained"
+        assert Path(jails[ctxs[2].correlation_id]).exists()
+        assert len(worker._scratch) == 2
+
+    async def test_a_reused_jail_is_evicted_last_not_first(self) -> None:
+        """The LRU order tracks *use*, not allocation: a step-two touch re-arms the jail.
+
+        Without the touch, age would evict the first lineage's jail even
+        though its task ran most recently — and its step two would lose
+        step one's files on the next eviction round.
+        """
+        worker = WorkerCell(sandbox=DryRunSandbox(), scratch_cap=2)
+        first, second, third = _ctx(), _ctx(), _ctx()
+
+        for ctx in (first, second, first):
+            result = await worker.run(self._request(), ctx)
+            assert result.ok, result
+        jail_first = worker._scratch[str(first.correlation_id)].path
+
+        result = await worker.run(self._request(), third)
+        assert result.ok, result
+
+        assert Path(jail_first).exists(), "the LRU evicted the most-recently-used jail"
+        assert set(worker._scratch) == {str(first.correlation_id), str(third.correlation_id)}
+
+    async def test_an_in_flight_jail_is_not_evicted_and_older_finished_go_first(
+        self,
+    ) -> None:
+        """The cap must not delete a directory a step is still running in.
+
+        With the first lineage's step held in the sandbox, the eviction the
+        third lineage's allocation triggers has exactly one idle victim —
+        the second lineage's finished jail — and must take it rather than
+        the busy one.
+        """
+        sandbox = _GatedSandbox()
+        worker = WorkerCell(sandbox=sandbox, scratch_cap=2)
+        first, second, third = _ctx(), _ctx(), _ctx()
+
+        held = asyncio.create_task(worker.run(self._request(), first))
+        await sandbox.first_step_entered.wait()
+        jail_first = worker._scratch[str(first.correlation_id)].path
+
+        result = await worker.run(self._request(), second)
+        assert result.ok, result
+        jail_second = worker._scratch[str(second.correlation_id)].path
+
+        result = await worker.run(self._request(), third)
+        assert result.ok, result
+
+        assert not Path(jail_second).exists(), "an idle jail outranked a finished one for eviction"
+        assert Path(jail_first).exists(), "an in-flight jail was evicted by the LRU cap"
+        assert set(worker._scratch) == {str(first.correlation_id), str(third.correlation_id)}
+
+        sandbox.release.set()
+        await held
+        assert Path(jail_first).exists(), "the held step's completion deleted its own jail"
+
+    async def test_a_release_while_a_step_runs_defers_to_that_step_s_exit(self) -> None:
+        """The in-flight guarantee holds for the release seam too.
+
+        A discard that fires while one of the lineage's steps is still in
+        the sandbox cannot delete the directory under it — the dir dies
+        with the step's exit, so the step's own outputs are never pulled
+        away mid-run.
+        """
+        sandbox = _GatedSandbox()
+        worker = WorkerCell(sandbox=sandbox)
+        ctx = _ctx()
+
+        held = asyncio.create_task(worker.run(self._request(), ctx))
+        await sandbox.first_step_entered.wait()
+        jail = worker._scratch[str(ctx.correlation_id)].path
+
+        worker.release_scratch(str(ctx.correlation_id))
+        assert Path(jail).exists(), "the release deleted the dir under an in-flight step"
+        assert str(ctx.correlation_id) in worker._scratch
+
+        sandbox.release.set()
+        await held
+
+        assert not Path(jail).exists(), "the deferred release never disposed of the dir"
+        assert worker._scratch == {}, "the deferred release left the dict entry behind"
 
 
 class TestWorkerWorkspaceMetadataKey:
