@@ -38,7 +38,7 @@ Automated multi-agent audit of the full source tree (`src/paa`, tests, deploy/co
 - `src/paa/agents/policy.py:241` — traversal gate cannot see the plan shapes it is documented to scan (unquoted and single-backslash paths)
 - `src/paa/agents/reasoning.py:451` — task workspace never reaches the worker sandbox; steps run in the server process's cwd
 - `src/paa/agents/reasoning.py:451` — WorkerCell sandbox workspace reads a metadata key nobody ever sets; jail silently becomes the host process CWD
-- `src/paa/agents/specialists/coding.py:121` — specialist's model call drops all routing context, breaking escalation policy and audit attribution
+- `src/paa/agents/specialists/coding.py:186` — specialist's model call drops all routing context, breaking escalation policy and audit attribution
 - `src/paa/cli/acp.py:191` — `acp.close()` skipped on every error path: spawned agent leaks as an orphan process
 - `src/paa/cli/pipeline.py:581` — `--yes` never reaches the coder facade; every ASK-gated tool call is silently auto-denied
 - `src/paa/coder/fs_write_tools.py:527` — apply_patch reads protected files and leaks a content-match oracle before the protected-path check

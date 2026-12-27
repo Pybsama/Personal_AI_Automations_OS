@@ -1619,6 +1619,36 @@ class Runtime:
                 usage_recorder=usage_recorder,
             )
 
+            # Issue #410: the coding specialist's tool_calls must meet an
+            # executor. The catalogue cannot exist at ``_build_agents`` time —
+            # its tools reach ``rt.submit`` / ``rt.run`` and the live ledger,
+            # i.e. this runtime the orchestrator was built around — so the
+            # executor is bound here, late, resolving the same
+            # construction-order cycle the chat work-tools door resolves with
+            # ``bind_confirm`` (chat/work_tools.py). The policy is the coder
+            # agent's own default posture with the same standing-allow and
+            # mutating sets ``CoderAgent.build`` composes (coder/agent.py):
+            # read-only tools never prompt, the mutating triple is named so
+            # PLAN cannot miss it. No workspace is bound at this build, so the
+            # catalogue is the ledger/memory half — a work-tool proposal meets
+            # the executor's own ``no such tool`` refusal, the loop's rule for
+            # a name outside the dict.
+            coding_agent = agents.get("coding")
+            if isinstance(coding_agent, CodingSpecialist):
+                from paa.coder.agent import MUTATING_RUNTIME_TOOLS
+                from paa.coder.permissions import DEFAULT_MUTATING_TOOLS, ToolPermissionPolicy
+                from paa.coder.permissions import PermissionMode as CoderPermissionMode
+                from paa.coder.runtime_tools import READ_ONLY_TOOLS, build_runtime_tools
+
+                coding_agent.bind_executor(
+                    tools=build_runtime_tools(runtime),
+                    permissions=ToolPermissionPolicy(
+                        mode=CoderPermissionMode.ASK,
+                        allow=list(READ_ONLY_TOOLS),
+                        mutating_tools=(*DEFAULT_MUTATING_TOOLS, *MUTATING_RUNTIME_TOOLS),
+                    ),
+                )
+
             if run_recovery:
                 await runtime.boot_recovery()
 
