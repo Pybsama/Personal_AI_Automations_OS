@@ -57,7 +57,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / honesty
 - Component: pipelines.compose / cli / runtime
-- Location: src/paa/pipelines/compose.py:845-863 (stub runner); src/paa/cli/pipeline.py:820 (`runners = default_host_runners(registry)`); src/paa/runtime.py:1012 (`runners=default_host_runners(registry)`)
+- Location: src/paa/pipelines/compose.py:869-887 (stub runner); src/paa/cli/pipeline.py:820 (`runners = default_host_runners(registry)`); src/paa/runtime.py:1012 (`runners=default_host_runners(registry)`)
 - Root cause: `default_host_runners` — the only runner table both production composition doors use — mints a runner that returns `PipelineResult(status=COMPLETED, summary=f"delegation received by {run.name}")` without executing anything (compose.py:783-788). The docstring admits "Wiring the full one-shot drivers per worker is the improve-wave follow-up", but the consumers present it as real delegation: the CLI driver's docstring (cli/pipeline.py:600-602) claims "The workers are the registered builtins' own one-shot drivers".
 - Trigger: any `builtin.manager` run through either production door, e.g. `paa pipeline run builtin.manager '{"delegations":[{"pipeline":"coder.tool-loop","goal":"fix the test"}]}'`.
 - Expected: a journalled `sub_run` COMPLETED row attests the child actually ran (the ledger-is-the-truth invariant).
@@ -85,8 +85,8 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / audit-integrity
 - Component: pipelines.builtin
-- Location: src/paa/pipelines/builtin.py:855-861 (emission has `discriminator=f"step-{index}"` but **no** `attempt=` → defaults 0); src/paa/ledger/events.py:78-102 (key = `correlation|type|attempt|discriminator`, payload excluded); src/paa/ledger/store.py:119-142 (duplicate key returns the *existing* row)
-- Root cause: the critique row's idempotency key is identical for every retry of the same step (`attempt=0` implicit, discriminator step-scoped). The idempotency design (events.py:78-90) states retries are distinguished *by the caller bumping attempt*; `_critique` is the one stage emission that does not (EXECUTION_STARTED/COMPLETED/VALIDATION_FAILED all pass `attempt=attempt` at builtin.py:797/:824/:840).
+- Location: src/paa/pipelines/builtin.py:921-927 (emission has `discriminator=f"step-{index}"` but **no** `attempt=` → defaults 0); src/paa/ledger/events.py:78-102 (key = `correlation|type|attempt|discriminator`, payload excluded); src/paa/ledger/store.py:119-142 (duplicate key returns the *existing* row)
+- Root cause: the critique row's idempotency key is identical for every retry of the same step (`attempt=0` implicit, discriminator step-scoped). The idempotency design (events.py:78-90) states retries are distinguished *by the caller bumping attempt*; `_critique` is the one stage emission that does not (EXECUTION_STARTED/COMPLETED/VALIDATION_FAILED all pass `attempt=attempt` at builtin.py:863/:824/:840).
 - Trigger: any step whose first critique returns non-PASS and a later retry's critique returns PASS — the common retry path.
 - Expected: each critique round is a distinct row; the lineage shows FAIL then PASS before EXECUTION_COMPLETED.
 - Actual: attempt 1's `CRITIQUE_CONCLUDED(verdict="PASS")` dedupes to attempt 0's row; the projection carries a single FAIL verdict for a step that was accepted, retried, and committed.
@@ -99,7 +99,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed (mechanism code-traced end-to-end; trigger requires a deterministic pre-critique failure)
 - Category: correctness / recovery
 - Component: pipelines.builtin + ledger.replay/recovery interplay
-- Location: src/paa/pipelines/builtin.py:1014-1024 (`for attempt in range(self._max_step_retries + 1)` — restarts at 0 every drive); src/paa/ledger/replay.py:220 (`attempts` increments only on *new* EXECUTION_STARTED rows); src/paa/ledger/recovery.py:1431-1437 (abandon ceiling reads `projection.attempts`); src/paa/ledger/store.py:119-142 (deduped append adds no row)
+- Location: src/paa/pipelines/builtin.py:1080-1090 (`for attempt in range(self._max_step_retries + 1)` — restarts at 0 every drive); src/paa/ledger/replay.py:220 (`attempts` increments only on *new* EXECUTION_STARTED rows); src/paa/ledger/recovery.py:1431-1437 (abandon ceiling reads `projection.attempts`); src/paa/ledger/store.py:119-142 (deduped append adds no row)
 - Root cause: the retry counter is per-drive, not run-history-aware. If the original run crashed after `EXECUTION_STARTED(attempt=0, step-N)` but before `VALIDATION_FAILED(attempt=0, step-N)` (e.g. a deterministic exception inside the worker call), the resume's `EXECUTION_STARTED(0)` and the follow-on `EXECUTION_FAILED(attempt=1)` collide with existing keys and are suppressed — `attempts` never grows past 1, so `attempts >= max_attempts` (3) never fires; every sweep requeues the task, which re-executes the failing step (real worker calls, real tokens/effects) and fails identically, forever.
 - Trigger: a task whose step N fails deterministically before any critique/VALIDATION row lands, plus repeated recovery sweeps requeueing it.
 - Expected: either the resume continues the attempt numbering (the projection knows how many attempts were consumed), or recovery counts fully-deduped failed drives toward the ceiling so the task is abandoned.
@@ -141,7 +141,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: security / policy
 - Component: pipelines.builtin / rpc_host
-- Location: src/paa/pipelines/builtin.py:712-731 (commit = grant check + MUTATION_COMMITTED emission only; docstring at :715-718 defers clearance enforcement "once the journal lands (P2/P3)"); src/paa/pipelines/rpc_host.py:1725-1731 (unknown method → -32601) vs :801 (`ctx.commit` servable); `_serve_call` performs no clearance correlation for commit
+- Location: src/paa/pipelines/builtin.py:778-797 (commit = grant check + MUTATION_COMMITTED emission only; docstring at :715-718 defers clearance enforcement "once the journal lands (P2/P3)"); src/paa/pipelines/rpc_host.py:1725-1731 (unknown method → -32601) vs :801 (`ctx.commit` servable); `_serve_call` performs no clearance correlation for commit
 - Root cause: ADR-0051's "commit requires a POLICY_CLEARED covering the plan hash" is enforced nowhere in the platform: the in-process facade trusts first-party code, and the wire transport serves commit while the only operations that mint clearance are unservable — a wire child's commit can never be backed by a clearance, yet lands as `MUTATION_COMMITTED`.
 - Trigger: an out-of-process pipeline calls `ctx.commit` (with its granted token) without any policy interaction; or an in-process pipeline commits before `check_policy`.
 - Expected: commit refused (or degraded to a recorded no-op) unless the lineage carries a clearance matching the submitted plan.
