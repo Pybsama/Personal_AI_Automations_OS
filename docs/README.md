@@ -103,6 +103,8 @@ Module-specific deep dives
 - [modules/console.md](modules/console.md)
 - [modules/pipelines.md](modules/pipelines.md)
 - [modules/effects.md](modules/effects.md) — the effect registry v1 (ADR-0054): effects as ledger rows on `PIPELINE_CALL_COMPLETED`, the reader-derived index, and `paa rollback` as new authorized work — compensation as data, irreversible effects reported, never "fixed".
+- [modules/authoring.md](modules/authoring.md) — the pipeline authoring kit (P7): `paa pipeline new` writes the four files a new pipeline starts from — manifest, entrypoint, README, test skeleton — proven through the closed parser before success is reported, plus the two worked examples (`tdd-loop`, `tree-of-thought`) and the `paa-pipeline/1` compatibility matrix.
+- [modules/eval.md](modules/eval.md) — the cross-harness eval harness (C7.4): *same tasks, N harnesses, machine-scored* — the task set as data, named registered adapters (mediated or observed), deterministic machine checks with no LLM judge, and the canonical `paa-eval-report/1` report.
 
 Data and storage
 - [data/data-models-and-relationships.md](data/data-models-and-relationships.md)
