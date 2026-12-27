@@ -106,7 +106,7 @@ builtins (trust `builtin`), the operator's flat `PAA_HOME/pipelines/<name>/`
 manifests (trust `local`, listed but not runnable — running an
 out-of-process declaration is the RPC transport's, `pipelines/rpc_host.py`), and the installer's
 `installed/<name>/<version>/` stagings (trust `installed`, **runnable** —
-`_scan_installed`, `pipelines/registry.py:472`). Staging *is* registration.
+`_scan_installed`, `pipelines/registry.py:561`). Staging *is* registration.
 `declaration_from_manifest` (`:240`) is the one closed parser all three
 layouts and the package flow share; off-contract manifests are named in
 `local_errors`, never silently dropped.

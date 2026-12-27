@@ -71,8 +71,8 @@ Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:428`), and `paa ch
 
 ## Modification impact
 
-- A pipeline added to the registry without a conformance runner reads RED in the console (the runner map is locked against the registry's runnable set, `tests/tui/test_console_service.py:383`).
-- The fork seed must keep round-tripping through the loader unchanged for every registered pipeline (`tests/tui/test_console_service.py:171`); a declaration vocabulary the renderer cannot express raises rather than approximates.
+- A pipeline added to the registry without a conformance runner reads RED in the console (the runner map is locked against the registry's runnable set, `tests/tui/test_console_service.py:384`).
+- The fork seed must keep round-tripping through the loader unchanged for every registered pipeline (`tests/tui/test_console_service.py:172`); a declaration vocabulary the renderer cannot express raises rather than approximates.
 
 ## Known gaps
 

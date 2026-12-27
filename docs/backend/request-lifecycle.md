@@ -51,7 +51,7 @@ Every emit re-projects (`project()`) so the next phase reads current state.
   are preserved by `_normalise` (`reasoning.py:215`).
 - Validates `len(steps) <= profile.max_plan_nodes()`; raises
   `RecursionGuardError` if exceeded (`src/paa/pipelines/builtin.py:504`).
-- Emits `PLAN_COMPILED` (`src/paa/pipelines/builtin.py:520`).
+- Emits `PLAN_COMPILED` (`src/paa/pipelines/builtin.py:586`).
 
 ## Phase 4 — Policy check
 

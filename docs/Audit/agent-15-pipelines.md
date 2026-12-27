@@ -86,7 +86,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Category: consistency / audit-integrity
 - Component: pipelines.builtin
 - Location: src/paa/pipelines/builtin.py:855-861 (emission has `discriminator=f"step-{index}"` but **no** `attempt=` → defaults 0); src/paa/ledger/events.py:78-102 (key = `correlation|type|attempt|discriminator`, payload excluded); src/paa/ledger/store.py:119-142 (duplicate key returns the *existing* row)
-- Root cause: the critique row's idempotency key is identical for every retry of the same step (`attempt=0` implicit, discriminator step-scoped). The idempotency design (events.py:78-90) states retries are distinguished *by the caller bumping attempt*; `_critique` is the one stage emission that does not (EXECUTION_STARTED/COMPLETED/VALIDATION_FAILED all pass `attempt=attempt` at builtin.py:797/:824/:840).
+- Root cause: the critique row's idempotency key is identical for every retry of the same step (`attempt=0` implicit, discriminator step-scoped). The idempotency design (events.py:78-90) states retries are distinguished *by the caller bumping attempt*; `_critique` is the one stage emission that does not (EXECUTION_STARTED/COMPLETED/VALIDATION_FAILED all pass `attempt=attempt` at builtin.py:1092/:1118/:1134).
 - Trigger: any step whose first critique returns non-PASS and a later retry's critique returns PASS — the common retry path.
 - Expected: each critique round is a distinct row; the lineage shows FAIL then PASS before EXECUTION_COMPLETED.
 - Actual: attempt 1's `CRITIQUE_CONCLUDED(verdict="PASS")` dedupes to attempt 0's row; the projection carries a single FAIL verdict for a step that was accepted, retried, and committed.
@@ -239,7 +239,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: correctness / manifest contract
 - Component: pipelines.registry
-- Location: src/paa/pipelines/registry.py:294-304 (only `run.resume` is read/validated; `command`/`cwd`/`transport`/`isolation` — the keys ADR-0052's manifest table declares — are neither parsed nor refused, and unknown `[run]` keys are silently accepted)
+- Location: src/paa/pipelines/registry.py:358-366 (only `run.resume` is read/validated; `command`/`cwd`/`transport`/`isolation` — the keys ADR-0052's manifest table declares — are neither parsed nor refused, and unknown `[run]` keys are silently accepted)
 - Root cause: the parse contract validates the closed *section* set but not `[run]`'s own keys: `run.comand = [...]` (typo) or `run.isolation = "trusted"` are accepted and ignored. Local rows are "listed and inspected, not executed" today, so the keys are inert — but `paa pipeline inspect` treats silence as validity.
 - Trigger: a manifest with a misspelled or unexpected `[run]` key.
 - Expected: the closed-key-set refusal the rest of the contract enforces ("An unparseable or unknown-keyed manifest fails at load" — ADR-0052).

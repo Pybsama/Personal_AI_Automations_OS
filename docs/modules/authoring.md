@@ -70,7 +70,7 @@ Every refusal is a `ScaffoldError` (`pipelines/scaffold.py:98`) whose
 message names the reason before any file is written: an unscaffoldable
 name (the closed shape `_NAME_SHAPE` pins, `:89`), the reserved
 `installed` (the installer's staging root, `INSTALLED_DIR_NAME`,
-`pipelines/registry.py:68`), a taken target (naming what it holds), a
+`pipelines/registry.py:75`), a taken target (naming what it holds), a
 `--force` that would clobber a foreign or unparseable manifest, a parent
 that is a file. The parse-back lock (`pipelines/scaffold.py:549`) closes
 the loop: the manifest the scaffold just wrote is parsed back through the

@@ -194,9 +194,10 @@ def _profile_evidence_keys(agent_ctx: AgentContext) -> dict[str, Any]:
 #: What the built-in pipeline asks for. ``think``/``use_skill``/``recall``/
 #: ``remember``/``sub_run`` are absent on purpose: its agents own their models,
 #: its memory writes are the agents' own, and it never composes — every ask
-#: here is one the facade grants and the stages exercise. The manager
-#: (``builtin.manager``, C8.2) mints its facade with a *different* grant set
-#: — ``sub_run`` and a host-provided executor — through the same class's
+#: here is one the facade grants, serves (``SERVED_CAPABILITIES``, pinned by
+#: test) and the stages exercise. The manager (``builtin.manager``, C8.2)
+#: mints its facade with a *different* grant set — ``sub_run`` and a
+#: host-provided executor — through the same class's
 #: ``capabilities``/``sub_runs`` parameters, so composition reuses this door
 #: instead of growing a second one.
 _BUILTIN_CAPABILITIES = frozenset(
@@ -338,6 +339,14 @@ class CapabilityNotServedError(PipelineError):
     granted capability as an absent one. The refusal names the capability
     and the full granted set, the same shape -32006 carries, so the
     caller can adapt (or report) rather than guess.
+
+    Since #411 this is the **backstop, not the door**: the registry
+    refuses a local manifest whose truthy ask names a capability outside
+    :attr:`BuiltinPipelineFacade.SERVED_CAPABILITIES` at load, so the
+    branch below fires only for a facade minted outside that validation
+    — a host wiring its own grant set (the composition driver's
+    ``sub_run``-only mint, a test proving the wire code), where the
+    facade itself is the last line of honesty about what it serves.
     """
 
     wire_code = -32017
@@ -369,7 +378,42 @@ class BuiltinPipelineFacade:
     stage-transition events (``CONTEXT_HYDRATED``, ``EXECUTION_STARTED``, …)
     are emitted by the host's ``emit`` on the pipeline's behalf — an
     out-of-process pipeline gets no such method.
+
+    What this **class** serves — as opposed to what any one mint grants —
+    is stated once, statically, in :attr:`SERVED_CAPABILITIES`, because a
+    declaration has to be checkable against the facade that will be minted
+    for it *before* the run (#411): the four stub doors below are
+    refusals, so a declaration granted one of their capabilities would
+    pass ``require()`` and then die mid-run with -32017. The registry
+    consults the table for exactly that check; it is capability-agnostic
+    on purpose — when a stub door grows a real implementation, the
+    implementation and the table change in one commit, and every check
+    that consults the table widens with it.
     """
+
+    #: The capabilities this facade class serves — the static claim the
+    #: registry checks a local manifest's truthy ask against (#411). The
+    #: four stub doors (``think``/``use_skill``/``recall``/``remember``)
+    #: are deliberately absent: they raise :class:`CapabilityNotServedError`
+    #: after the grant check, so an ask naming one of them is a grant that
+    #: cannot be honoured in-process — the registry refuses it at load
+    #: rather than let a run fail on it. ``sub_run`` is present with a
+    #: nuance: the door's implementation is the host-wired executor, and
+    #: the mint site (``pipelines/compose.py``'s composition driver) wires
+    #: the executor whenever it grants ``SUB_RUN`` — the class serves the
+    #: door, the wiring is the mint's. This table is the mechanism, not
+    #: a list to keep in step by hand: a capability implementation that
+    #: lands on this facade widens the table in the same commit.
+    SERVED_CAPABILITIES: frozenset[Capability] = frozenset(
+        {
+            Capability.CALL_AGENT,
+            Capability.GATE,
+            Capability.PLAN_SUBMIT,
+            Capability.POLICY_CHECK,
+            Capability.COMMIT,
+            Capability.SUB_RUN,
+        }
+    )
 
     def __init__(
         self,
@@ -452,7 +496,13 @@ class BuiltinPipelineFacade:
         role: str = "worker",
         budget: int | None = None,
     ) -> dict[str, Any]:
-        """The built-in asks for no model access: its agents own their models."""
+        """The built-in asks for no model access: its agents own their models.
+
+        Refusal only — this door has no implementation, so
+        :attr:`SERVED_CAPABILITIES` leaves ``think`` out and the registry
+        refuses a declaration that asks for it at load (#411); what runs
+        to this branch is a facade minted outside that validation.
+        """
         self._grants.require(Capability.THINK)
         raise CapabilityNotServedError(
             Capability.THINK.value, (capability.value for capability in self._grants)
@@ -469,19 +519,25 @@ class BuiltinPipelineFacade:
         return await agent.run(message, agent_ctx)
 
     async def use_skill(self, name: str, args: Mapping[str, Any]) -> str:
-        """The built-in asks for no skills: its worker's tools are the worker's own."""
+        """The built-in asks for no skills: its worker's tools are the worker's own.
+
+        Refusal only — unserved here, and refused at registration for the
+        same reason ``think`` is (the :attr:`SERVED_CAPABILITIES` rule, #411).
+        """
         self._grants.require(Capability.USE_SKILL)
         raise CapabilityNotServedError(
             Capability.USE_SKILL.value, (capability.value for capability in self._grants)
         )
 
     async def recall(self, query: str, *, k: int = 10) -> list[dict[str, Any]]:
+        """Refusal only — unserved (#411); see :attr:`SERVED_CAPABILITIES`."""
         self._grants.require(Capability.RECALL)
         raise CapabilityNotServedError(
             Capability.RECALL.value, (capability.value for capability in self._grants)
         )
 
     async def remember(self, fact: Mapping[str, Any]) -> None:
+        """Refusal only — unserved (#411); see :attr:`SERVED_CAPABILITIES`."""
         self._grants.require(Capability.REMEMBER)
         raise CapabilityNotServedError(
             Capability.REMEMBER.value, (capability.value for capability in self._grants)
