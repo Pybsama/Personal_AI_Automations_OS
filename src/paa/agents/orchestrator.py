@@ -426,16 +426,41 @@ class ChiefOrchestrator:
 
     # -- submission --------------------------------------------------------
 
-    async def submit(self, request: TaskRequest) -> CorrelationId:
+    async def submit(
+        self, request: TaskRequest, *, correlation_id: uuid.UUID | None = None
+    ) -> CorrelationId:
         """Record a new task and return its lineage key.
 
         Deliberately does not execute. Submission must be cheap and always
         succeed so the caller's request is durable before any work is
         attempted — that is what lets a crash mid-execution be recovered
         rather than losing the request entirely.
+
+        The one bounded exception is classification (issue #404): when the
+        caller named no target agent and chose no modality, and enough
+        agents are registered for routing to be a real choice, the
+        registered :class:`~paa.agents.reasoning.TaskRouter` is consulted
+        here and its modality and decomposition are journaled on the
+        ``TASK_REQUESTED`` record before ``TASK_QUEUED`` is emitted. The
+        consult is bounded classification, not execution — and it fails
+        open to the deterministic heuristic when the router declines or
+        cannot answer, so this method still always succeeds.
+
+        ``correlation_id`` lets the runtime's submit door mint the lineage
+        key itself (so it can open a usage window around this call); every
+        other caller leaves it ``None`` and this method mints one.
         """
-        correlation_id = new_correlation_id()
+        # ``CorrelationId(...)`` narrows the caller's plain ``uuid.UUID`` to
+        # the typed id this method returns (the docstring's last paragraph).
+        correlation_id = CorrelationId(
+            correlation_id if correlation_id is not None else new_correlation_id()
+        )
         modality = request.modality or self._classify(request)
+        # The router consult precedes the first event on purpose: every
+        # event in the lineage then carries the classified modality, and a
+        # crash mid-consult leaves no events at all — the cleanest
+        # recoverable state, because the caller holds no id and retries.
+        modality, routing = await self._route_request(correlation_id, request, modality)
 
         # The mandate is the lineage's head event: the authority is
         # recorded before the request it authorises, so a task's first
@@ -478,6 +503,16 @@ class ChiefOrchestrator:
             # before the field existed replay identically. The lineage is
             # the truth: Runtime.run reads this back to dispatch.
             payload["request"]["pipeline"] = request.pipeline
+        # The routing record is the orchestrator's own word about who
+        # classified this request. It is popped before the conditional write
+        # so caller metadata cannot forge one — the same rule the canonical
+        # fields above follow: a request the router never classified
+        # journals nothing, and no metadata entry can claim it did. Written
+        # only when the router was consulted, so pre-router events replay
+        # byte-identically.
+        payload["request"].pop("routing", None)
+        if routing is not None:
+            payload["request"]["routing"] = routing
 
         await self.emit(
             correlation_id,
@@ -516,16 +551,137 @@ class ChiefOrchestrator:
         )
         return correlation_id
 
+    async def _route_request(
+        self, correlation_id: uuid.UUID, request: TaskRequest, heuristic: ComplexityModality
+    ) -> tuple[ComplexityModality, dict[str, Any] | None]:
+        """Consult the registered router at intake (issue #404, ADR-0011).
+
+        The call site the router used to lack: it was constructed and
+        registered and never invoked, and the four-keyword heuristic in
+        :meth:`_classify` below was the only classifier that ever ran.
+        This method is the wiring — invoked from :meth:`submit` before the
+        first event of the lineage, so the classified modality rides every
+        event and the decomposition is durable on the ``TASK_REQUESTED``
+        record before ``TASK_QUEUED`` is emitted.
+
+        Bypasses, the router's own and intake-side:
+
+        * the caller named a ``target_agent`` (ADR-0011: already routed);
+        * the caller chose a ``modality`` (already classified — one decision
+          already made, the same reasoning as naming an agent);
+        * the router declines via ``should_route`` — fewer than
+          ``min_agents`` eligible, routing is overhead;
+        * no router is registered (tests, hand-wired hosts).
+
+        Every bypass — and a router that fails or answers nothing the
+        runtime can use — fails open to ``heuristic``, the modality
+        :meth:`_classify` already picked, and journals no routing record:
+        the ``TASK_REQUESTED`` payload stays byte-identical to a
+        pre-router submit, so events from before this wiring replay
+        identically.
+
+        The consult context deliberately carries ``heuristic`` as its
+        modality: the router's no-model paths echo the context's modality
+        back, so a model-less router returns exactly the guess it was
+        handed (fail-open by construction — ``modality`` below is then the
+        heuristic's own answer) while a model-backed one replaces it with a
+        real classification.
+
+        The returned routing record journals who classified (``source``)
+        and, when the router actually decomposed the goal into more than
+        one sub-request, the ``sub_requests`` fan-out — one part is not a
+        decomposition, and journaling ``[goal]`` would be noise, not
+        evidence.
+
+        Eligible agents are the in-process registry minus the router
+        itself: every registered agent is delegation-addressable by name
+        (``mediate_delegation`` resolves this registry), and the router is
+        the classifier, not a target.
+        """
+        # Inline import on purpose — the ``_context_for`` precedent: this
+        # module keeps no reasoning.py edge at module scope, and the
+        # import runs once per submit, not per step.
+        from paa.agents.reasoning import TaskRouter
+
+        router = next(
+            (agent for agent in self._agents.values() if isinstance(agent, TaskRouter)),
+            None,
+        )
+        if router is None:
+            return heuristic, None
+        eligible = [name for name in self._agents if name != router.name]
+        if (
+            request.modality is not None
+            or not router.should_route(
+                target_agent=request.target_agent, eligible_agents=len(eligible)
+            )
+        ):
+            return heuristic, None
+
+        profile = MODALITY_PROFILES[heuristic]
+        ctx = AgentContext(
+            correlation_id=correlation_id,
+            session_id=request.session_id,
+            modality=heuristic,
+            permission_mode=self._mode,
+            policy_profile=self._policy_profile,
+            tokens_budget=profile.token_ceiling,
+        )
+        message = AgentMessage(
+            task_id=uuid.uuid4(),
+            correlation_id=correlation_id,
+            session_id=request.session_id,
+            sender=self.name,
+            recipient=router.name,
+            intent=MessageType.TASK_REQUEST,
+            payload={"goal": request.goal, "eligible_agents": eligible},
+        )
+        result = await router.run(message, ctx)
+        if not result.ok or not isinstance(result.value, dict):
+            # Fail-open: a router that cannot answer is a degraded
+            # classifier, not a refused submission — the heuristic keeps
+            # the intake cheap-and-always-succeed contract.
+            log.warning(
+                "orchestrator.router_unavailable",
+                correlation_id=str(correlation_id),
+                error=str(result.error),
+            )
+            return heuristic, None
+        value = result.value
+        try:
+            modality = ComplexityModality(str(value["modality"]))
+        except (KeyError, ValueError):
+            # An answer naming no modality the runtime knows is not an
+            # answer: fail open rather than refusing the submit over a
+            # classifier.
+            modality = heuristic
+        sub_requests = [
+            part
+            for part in (value.get("sub_requests") or [])
+            if isinstance(part, str) and part.strip()
+        ]
+        routing: dict[str, Any] = {}
+        source = value.get("source")
+        if isinstance(source, str) and source:
+            routing["source"] = source
+        if len(sub_requests) > 1:
+            routing["sub_requests"] = sub_requests
+        if not routing:
+            # An answer with nothing journalable: the modality still applies,
+            # but the record would be an empty claim.
+            return modality, None
+        return modality, routing
+
     def _classify(self, request: TaskRequest) -> ComplexityModality:
         """Pick a modality without calling a model.
 
         A deliberately crude heuristic. The RFC gives no classification rule,
-        and a wrong guess is cheap to correct — the planner can escalate — so
-        spending a model call here would be poor value. A registered
-        TaskRouter *could* be delegated to at this site, but no in-tree caller
-        names one: wiring a router into task intake is a composition-root
-        decision (the runtime's construction site is the seam), not something
-        this heuristic performs.
+        and a wrong guess is cheap to correct — the planner can escalate —
+        so this is the *fallback*, not the classifier of record: when the
+        choice is real (no target agent, no explicit modality, enough
+        eligible agents) :meth:`_route_request` consults the registered
+        TaskRouter and its answer wins; this heuristic then only seeds the
+        consult context the router's no-model paths echo back.
         """
         goal = request.goal.lower()
         if request.target_agent and len(goal) < 80:

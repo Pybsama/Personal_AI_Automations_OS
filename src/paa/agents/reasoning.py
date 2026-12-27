@@ -402,18 +402,25 @@ class TaskRouter(Agent):
     * With fewer than ``min_agents`` eligible, routing is overhead — there is
       no meaningful choice to make.
 
-    **Constructed, registered, and not yet invoked.** No in-tree caller names
-    this agent: the orchestrator dispatches stages explicitly and no
-    delegation targets ``router``, so the deterministic ``_classify``
-    heuristic is the only classifier that ever runs. Tuning ``_min_agents``
-    or the prompts below changes nothing until a call site is wired; the
-    runtime's construction site is the seam to add one at.
+    **Wired at intake (issue #404).** The call site this class used to
+    lack — its own docstring admitted "constructed, registered, and not
+    yet invoked" — is ``ChiefOrchestrator._route_request``: ``submit``
+    consults the router when the choice is real, journals its modality and
+    decomposition on the ``TASK_REQUESTED`` record before ``TASK_QUEUED``,
+    and fails open to the deterministic heuristic when this agent declines
+    or cannot answer. A caller who passes an explicit ``modality`` is
+    treated like one who names a target agent — the classification is
+    already made, so the router is not consulted.
 
-    When it *is* wired it uses an LLM rather than a small classifier. The
-    user's reasoning is right: a compact intent classifier sees the request
+    When it *is* consulted it uses an LLM rather than a small classifier.
+    The user's reasoning is right: a compact intent classifier sees the request
     string but not the surrounding project state, so it cannot tell "fix the
     login bug" (one file) from "fix the login bug" (an auth rewrite). A model
-    given the context packet can.
+    given the context packet can. The no-model and degraded paths below do
+    not classify at all — they echo the modality the consult context carried
+    (the heuristic's guess, by the orchestrator's construction) and only
+    decompose; the intake reads that echo as exactly what it is, a
+    pass-through, not a classification.
     """
 
     role = AgentRole.ROUTER
