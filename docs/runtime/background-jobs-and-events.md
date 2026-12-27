@@ -15,7 +15,7 @@ supervised loops plus a one-time boot recovery:
 | Loop | Interval | What it does |
 |---|---|---|
 | Boot recovery | once at `start()` | `runtime.boot_recovery()` — replay open lineages, reconcile workspaces, re-queue (`daemon.py:108`) |
-| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:174`) |
+| Dispatch | 0.5s | Claims up to `claim_batch` tasks from `StreamName.ORCHESTRATOR_CORE` and runs the batch's lineages concurrently through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:174`) |
 | Ingestion | 1.0s | Drains unprocessed signals into hot serving via `MemoryCreator.run_batch(limit=25)`; isolates one poison signal from the batch (`daemon.py:239`) |
 | Maintenance | 6h | `DecaySweeper(db).sweep()` — evicts stale facts per domain decay policy (`daemon.py:259`) |
 
@@ -32,8 +32,9 @@ and drain (`daemon.py:121`). `run_forever()` blocks on the event
 ### Claim semantics
 `_claim_and_run()` (`daemon.py:180`) claims messages (not just reads), so a
 crash mid-task leaves the message reclaimable — no task is silently dropped.
-On exception it `nack`s (with error) rather than `ack`, allowing redelivery up
-to `max_delivery_attempts` (`daemon.py:232`).
+The claimed batch runs concurrently (one task per message, gathered; #406) and
+each message settles on its own: on exception it `nack`s (with error) rather
+than `ack`, allowing redelivery up to `max_delivery_attempts` (`daemon.py:735`).
 
 ### Queue dependency
 If `runtime.queue is None` (no queue backend), the dispatch loop sleeps out its
@@ -105,9 +106,11 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 
 ## 5. Concurrency controls
 
-- Daemon `claim_batch=4` (`daemon.py:76`).
+- Daemon `claim_batch=4` (`daemon.py:76`) — also the dispatch concurrency bound:
+  a claimed batch's lineages run as concurrent tasks (#406).
 - Model router semaphore: `max_concurrent_streams=2` (`models/router.py:227`) — memory
-  bound on constrained hardware.
+  bound on constrained hardware; it still bounds concurrent model calls when
+  several lineages dispatch at once.
 - Delegation graph: `max_depth` (modality `recursion_ceiling`), `max_nodes`
   (`max_plan_nodes()`), cycle detection (`delegation.py:48`).
 - Sandbox: per-modality `memory_mb`, `cpu_cores`, `timeout_seconds`; watchdog
@@ -118,7 +121,7 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 | Failure | Handling |
 |---|---|
 | Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:164`) |
-| Task run exception | Logged, message nacked (redelivery) (`daemon.py:232`) |
+| Task run exception | Logged, message nacked (redelivery) (`daemon.py:735`) |
 | Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:467`) |
 | Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:813`) |
 | Recovery single lineage failure | Logged as `UNRECOVERABLE`; sweep continues (`recovery.py:1426-1437`) |

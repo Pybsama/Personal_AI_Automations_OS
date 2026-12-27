@@ -50,8 +50,9 @@ FastAPI app over it (`cli/main.py:803`).
 
 `Daemon(runtime)` (`src/paa/daemon.py:64`):
 - Boot recovery first, before any new work is accepted (`src/paa/daemon.py:108`).
-- Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs via
-  `runtime.run(cid)`, `ack`/`nack` (`src/paa/daemon.py:203`).
+- Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs the
+  batch's lineages concurrently via `runtime.run(cid)`, `ack`/`nack`
+  (`src/paa/daemon.py:203`).
 - Ingestion loop (1.0s): `MemoryCreator.run_batch(limit=25)` drains signals
   into hot serving (`src/paa/daemon.py:239`). After each batch it also drains
   the pending-embedding backlog (`src/paa/daemon.py:254`).

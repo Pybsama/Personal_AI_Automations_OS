@@ -16,6 +16,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Changed
 
+- The daemon's dispatch loop runs a claimed batch's tasks concurrently instead of one after
+  another: a batch of `claim_batch=4` independent lineages no longer serialises into 4x the
+  latency of the slowest sandbox step. Each message still settles on its own — `ack` after its
+  run, `nack` with the growing backoff on failure — and the model router's
+  `max_concurrent_streams` semaphore still bounds concurrent model calls across the lineages
+  (#406).
 - Docs deduplication: `docs/plans and audits/` is renamed to `docs/plans-and-audits/` (no spaces);
   the stale `MCP_AND_PLUGINS.md` snapshot in it is replaced by a redirect note to the maintained
   `docs/MCP_AND_PLUGINS.md`; `docs/plans/archive/w6-w7-w9-legacy-copy.md` is deleted in favour of

@@ -21,7 +21,8 @@ cooperative via an `asyncio.Event`.
 
 ### Loops (`src/paa/daemon.py:174`–`:286`)
 - **Dispatch** (0.5s interval): `claim_batch=4` messages from
-  `StreamName.ORCHESTRATOR_CORE`; runs each via `runtime.run(cid)`; `ack` on
+  `StreamName.ORCHESTRATOR_CORE`; runs the batch's lineages concurrently via
+  `runtime.run(cid)` — one task per message, gathered (#406); `ack` on
   success, `nack` on failure (`src/paa/daemon.py:203`). If `runtime.queue is None`, sleeps
   (`src/paa/daemon.py:182`).
 - **Ingestion** (1.0s): `MemoryCreator.run_batch(limit=25)` drains unprocessed
@@ -82,7 +83,7 @@ to `None` (ingestion skipped).
 - Task run exception → logged, message nacked (redelivery up to
   `max_delivery_attempts`) (`src/paa/daemon.py:159`).
 - Ingestion failure → logged, skipped (`src/paa/daemon.py:182`).
-- Maintenance failure → logged, skipped (`src/paa/daemon.py:209`).
+- Maintenance failure → logged, skipped (`src/paa/daemon.py:275`).
 - Recovery enqueue failure → logged, non-fatal (`recovery.py:1363`).
 
 ## Modification impact

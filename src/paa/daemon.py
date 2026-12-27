@@ -178,7 +178,7 @@ class Daemon:
             await self._sleep(0 if claimed else self._dispatch_interval)
 
     async def _claim_and_run(self) -> int:
-        """Claim queued tasks and run each through the orchestrator."""
+        """Claim queued tasks and run the batch concurrently (issue #406)."""
         if self._rt.queue is None:
             # No queue backend: nothing to drain. Sleep out the interval.
             await self._sleep(self._dispatch_interval)
@@ -203,37 +203,37 @@ class Daemon:
         messages = await self._rt.queue.claim(
             StreamName.ORCHESTRATOR_CORE, "daemon", limit=self._claim_batch
         )
-        for msg in messages:
-            cid = msg.payload.get("correlation_id")
-            try:
-                if not cid:
-                    # F06: a claimed message without a correlation_id can
-                    # never be run — log it and nack it so the queue's
-                    # delivery-attempt budget parks it in the inspectable
-                    # dead-letter store instead of silently acking it away
-                    # (the only silent drop path in this loop, firing exactly
-                    # on payload corruption, which is when a trace matters).
-                    log.warning(
-                        "daemon.message_dropped", message_id=msg.id, stream=msg.stream
-                    )
-                    await self._rt.queue.nack(msg.id, "missing correlation_id")
-                    continue
-                await self._rt.run(cid)
-                await self._rt.queue.ack(msg.id)
-            except Exception as exc:
-                log.error("daemon.task_failed", correlation_id=cid, error=redact(str(exc)))
-                # F07: growing backoff from the claim snapshot's attempts
-                # field (1s -> 2s -> 4s ..., capped at 60s) so a
-                # deterministically failing task is no longer re-claimed and
-                # fully re-run back-to-back at zero delay until the ceiling.
-                # The missing-cid nack above keeps the default 0: it never
-                # re-runs anything, so its only cost is the bounded attempt
-                # bookkeeping on the way to the DLQ.
-                await self._rt.queue.nack(
-                    msg.id,
-                    redact(str(exc)),
-                    retry_delay_seconds=min(60.0, 2.0 ** min(msg.attempts, 6)),
+        # #406: the claimed batch runs concurrently, not one-after-another.
+        # Each message's run/ack pair becomes its own task and the pass
+        # gathers them: four independent lineages — each with its own
+        # correlation id and ledger lineage — no longer serialise into 4x
+        # the latency of the slowest sandbox step. A failing lineage nacks
+        # only its own message (the per-message handler catches its own
+        # run failures), so one poison payload cannot cost its batch-mates
+        # their settlement. The claim limit is the concurrency bound: one
+        # pass holds at most ``claim_batch`` messages and awaits the whole
+        # batch before claiming again, so a semaphore sized to match it
+        # could never block — and the model router's own
+        # ``max_concurrent_streams`` semaphore still bounds concurrent
+        # model calls across the lineages (RFC §6.2's memory bound).
+        runs = [asyncio.create_task(self._run_claimed(msg)) for msg in messages]
+        outcomes = await asyncio.gather(*runs, return_exceptions=True)
+        for msg, outcome in zip(messages, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                # Only settlement itself can reach here: the per-message
+                # handler catches every run failure and nacks its own
+                # message, so what lands in ``outcomes`` is an ack/nack
+                # refusal from the queue substrate. Surface it to the
+                # supervisor exactly as the sequential loop did — after
+                # the batch has drained, so the restart orphans no
+                # half-run task. The failed message's claim lapses and the
+                # next pass's reap redelivers it (F01/F02).
+                log.error(
+                    "daemon.batch_settlement_failed",
+                    message_id=msg.id,
+                    error=redact(str(outcome)),
                 )
+                raise outcome
         return len(messages)
 
     async def _ingestion_loop(self) -> None:
@@ -678,3 +678,62 @@ class Daemon:
             )
         log.info("daemon.curation_completed", dry_run=dry_run, **report.summary())
         return report
+
+    # -- dispatch helpers ---------------------------------------------------
+
+    async def _run_claimed(self, msg: Any) -> None:
+        """Run one claimed message and settle it — the per-task body of #406.
+
+        The body of the old sequential for-loop in :meth:`_claim_and_run`,
+        lifted out unchanged so the whole batch can run as concurrent tasks
+        without disturbing a line of the settlement contract:
+
+        * a payload without a ``correlation_id`` can never be run — logged
+          and nacked into the dead-letter store, never silently acked (F06);
+        * a run that raises is logged and nacked with the growing backoff
+          computed from the claim snapshot's ``attempts`` (F07), so only
+          *this* message is retried — its batch-mates settle independently;
+        * the ack lands only after its own run completes, in its own task,
+          so completion order — not claim order — decides which settlement
+          lands first. Safe because every lineage is its own ledger lineage:
+          delivery is at-least-once (``queue/base.py``), and a redelivery
+          of a lineage whose run already completed is re-run as a no-op —
+          the property ``tests/daemon/test_intake_exactly_once.py`` pins.
+
+        ``msg`` is deliberately ``Any`` rather than
+        ``paa.storage.queue.base.QueueMessage``: the runtime's own queue
+        seam is ``Any`` (``Runtime.queue``), this module reaches the queue
+        only through that seam, and a top-of-file import for one annotation
+        would renumber every ``daemon.py:NNN`` citation the docs lock pins
+        below it (the reason ``StreamName`` is imported at call scope).
+        """
+        cid = msg.payload.get("correlation_id")
+        try:
+            if not cid:
+                # F06: a claimed message without a correlation_id can
+                # never be run — log it and nack it so the queue's
+                # delivery-attempt budget parks it in the inspectable
+                # dead-letter store instead of silently acking it away
+                # (the only silent drop path in this loop, firing exactly
+                # on payload corruption, which is when a trace matters).
+                log.warning(
+                    "daemon.message_dropped", message_id=msg.id, stream=msg.stream
+                )
+                await self._rt.queue.nack(msg.id, "missing correlation_id")
+                return
+            await self._rt.run(cid)
+            await self._rt.queue.ack(msg.id)
+        except Exception as exc:
+            log.error("daemon.task_failed", correlation_id=cid, error=redact(str(exc)))
+            # F07: growing backoff from the claim snapshot's attempts
+            # field (1s -> 2s -> 4s ..., capped at 60s) so a
+            # deterministically failing task is no longer re-claimed and
+            # fully re-run back-to-back at zero delay until the ceiling.
+            # The missing-cid nack above keeps the default 0: it never
+            # re-runs anything, so its only cost is the bounded attempt
+            # bookkeeping on the way to the DLQ.
+            await self._rt.queue.nack(
+                msg.id,
+                redact(str(exc)),
+                retry_delay_seconds=min(60.0, 2.0 ** min(msg.attempts, 6)),
+            )
