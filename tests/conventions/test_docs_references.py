@@ -193,6 +193,45 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # renders and pinned, so the next line shift fails a pin instead of
     # shipping another silent lie.
     ("docs/interfaces/mcp-server.md", "cli/main.py:1129", "mcp token env"),
+    # The MCP doc's honest inventory (#373). The inventory said the skills
+    # layer was "implemented but never constructed" — stale the moment the
+    # chat surfaces wired it — and its base.py/mcp.py anchors had drifted
+    # onto unrelated regions (build_child_env, the env-allowlist methods)
+    # while still passing every existence check: wrong without being
+    # broken, the exact blind spot this table exists to close. Re-anchored
+    # to the current lines and pinned, so the next shift fails a pin instead
+    # of shipping another silent lie: the registry the chat extension
+    # surface constructs, the USA it dispatches through, the adapter the
+    # mcp_server arm builds, the TUI panel's registry read, the sandbox
+    # open() the MCP spawn rides, and the docker stdin one-shot the second
+    # finding names.
+    ("docs/MCP_AND_PLUGINS.md", "src/paa/chat/extensions.py:479", "SkillRegistry(db)"),
+    (
+        "docs/MCP_AND_PLUGINS.md",
+        "src/paa/chat/extensions.py:1092",
+        "adapter_for(contract.provider)(",
+    ),
+    (
+        "docs/MCP_AND_PLUGINS.md",
+        "src/paa/chat/extensions.py:1108",
+        "return UnifiedSkillAdapter(",
+    ),
+    (
+        "docs/MCP_AND_PLUGINS.md",
+        "src/paa/tui/chat/console.py:359",
+        "SkillRegistry(self._db).list_active()",
+    ),
+    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:906", "async def open("),
+    (
+        "docs/MCP_AND_PLUGINS.md",
+        "src/paa/skills/adapters/mcp.py:315",
+        "await sandbox.open(spec)",
+    ),
+    (
+        "docs/MCP_AND_PLUGINS.md",
+        "src/paa/sandbox/docker_backend.py:1540",
+        "stdin=asyncio.subprocess.DEVNULL,",
+    ),
 )
 
 
