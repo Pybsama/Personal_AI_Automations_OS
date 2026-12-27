@@ -15,13 +15,13 @@ outcome through the backend. It reflects the actual execution order in
 | Daemon dispatch loop | `daemon.py:180` | `_claim_and_run()` → `Runtime.run(cid)` |
 | Recovery requeue | `recovery.py:1966` | `_requeue()` → queue → daemon dispatch |
 
-All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`).
+All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:592`).
 
 ## Phase 1 — Project existing state
 
 `run(correlation_id)` calls `project(self._ledger, correlation_id)`
-(`src/paa/agents/orchestrator.py:582`). If the projection is terminal, it returns immediately
-(`src/paa/agents/orchestrator.py:582`). Otherwise it builds an `AgentContext` from the
+(`src/paa/agents/orchestrator.py:592`). If the projection is terminal, it returns immediately
+(`src/paa/agents/orchestrator.py:592`). Otherwise it builds an `AgentContext` from the
 modality profile (`_context_for`, `src/paa/agents/orchestrator.py:709`).
 
 ## Phase 2 — Hydrate context

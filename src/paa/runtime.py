@@ -1578,6 +1578,12 @@ class Runtime:
                 db, settings
             )
 
+            # The memory hub's recall door for an external child's prompt
+            # (#408): the same FactRepository the coder's recall_facts tool
+            # reads, built over the same db the ledger writes — the
+            # orchestrator gets the door, never the substrate.
+            from paa.memory.facts import FactRepository
+
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1596,6 +1602,7 @@ class Runtime:
                 tracer=tracer,
                 subagent_registry=specialist_rows,
                 package_trust_boundary=specialist_boundary,
+                fact_repository=FactRepository(db),
             )
 
             runtime = cls(
