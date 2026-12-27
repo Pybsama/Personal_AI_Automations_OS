@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -817,6 +818,143 @@ class TestOwnerLiveness:
         the stint visible rather than closing it on a guess."""
         assert _owner_alive(0) is True
         assert _owner_alive(-1) is True
+
+
+class TestTheWorkOrder:
+    """The work order exists before the vendor reads it (#414).
+
+    Every vendor binding's one-shot brief for a thread segment tells its
+    CLI to read ``TASK.md`` in the current directory — and until the
+    engine materialized the file, nothing in the control plane wrote it:
+    the spawned claude/codex/opencode child was pointed at a file that did
+    not exist, ran with no work order, and exited 0 having done nothing.
+    The engine now writes the thread's title (the same objective every
+    handoff packet hoists as its first-class element) as the workspace's
+    ``TASK.md`` before the binding builds its command. The argv factory
+    runs after that write and before the child spawns, so the spied
+    binding below observes exactly the moment the brief stops pointing at
+    a missing file.
+    """
+
+    @staticmethod
+    def _spied_alpha(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+        """``fake-alpha`` stubbed with an argv factory that records the
+        workspace's ``TASK.md`` bytes at command-build time.
+
+        The same registry-stubbing shape the approval-opt-in tests use:
+        the stub's row keeps every fact the real row carries, and only the
+        argv factory observes — the engine's wiring is what runs for real.
+        """
+        import dataclasses
+
+        from paa.thread import harness as harness_module
+
+        seen: dict[str, bytes] = {}
+
+        def factory(context: harness_module.BindingContext) -> tuple[str, ...]:
+            seen["task_md"] = (context.workspace / "TASK.md").read_bytes()
+            return harness_module._fake_argv("fake-alpha")
+
+        stub = dataclasses.replace(harness_module.FAKE_ALPHA, argv_factory=factory)
+        monkeypatch.setitem(harness_module._REGISTRY, stub.name, stub)
+        return seen
+
+    async def test_task_md_is_derived_from_the_title_before_the_child_spawns(
+        self,
+        engine: ThreadEngine,
+        workspace: Path,
+        policy: PolicySettings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        seen = self._spied_alpha(monkeypatch)
+        record = await engine.create_thread(
+            title="make the greeter shout",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        outcome = await engine.run_segment(record.id)
+
+        # At command-build time — after the engine's write, before the
+        # child spawns — the file the one-shot brief names already holds
+        # the work order derived from the thread's title.
+        task_md = seen["task_md"].decode("utf-8")
+        assert task_md.startswith("# Task: make the greeter shout\n")
+        assert record.id in task_md
+        # The run neither rewrote it nor lost it: the write is idempotent.
+        assert (workspace / "TASK.md").read_bytes() == seen["task_md"]
+        assert outcome.exit_code == 0
+
+    async def test_a_second_stint_keeps_the_materialized_work_order(
+        self, engine: ThreadEngine, workspace: Path, policy: PolicySettings
+    ) -> None:
+        """The swap door runs on the same writer: the second stint finds
+        the work order the first materialized (write-if-absent), so the
+        brief never points at a missing file again mid-thread."""
+        record = await engine.create_thread(
+            title="continue the same work across a swap",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+        await engine.run_segment(record.id)
+        first = (workspace / "TASK.md").read_bytes()
+        assert first != b""
+
+        await engine.swap(record.id, harness="fake-beta")
+
+        assert (workspace / "TASK.md").read_bytes() == first
+
+    async def test_an_operator_task_md_is_never_overwritten(
+        self, engine: ThreadEngine, workspace: Path, policy: PolicySettings
+    ) -> None:
+        """Write-if-absent: the file the brief points at is the work order
+        whoever put it there. An operator-authored ``TASK.md`` (or one
+        refined between stints) stands; the engine materializes only what
+        is missing."""
+        authored = b"# Task: hand-written work order\n\nby the operator.\n"
+        (workspace / "TASK.md").write_bytes(authored)
+        record = await engine.create_thread(
+            title="the engine must not clobber this",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        await engine.run_segment(record.id)
+
+        assert (workspace / "TASK.md").read_bytes() == authored
+
+    async def test_a_workspace_that_cannot_hold_the_work_order_refuses(
+        self,
+        engine: ThreadEngine,
+        ledger: LedgerStore,
+        workspace: Path,
+        policy: PolicySettings,
+    ) -> None:
+        """A workspace that vanished between stints is refused before any
+        journal row: the child would be told to read a file that cannot
+        exist — the lie the writer exists to remove, not a degraded spawn
+        that exits 0 having done nothing."""
+        record = await engine.create_thread(
+            title="a workspace that vanished",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+        shutil.rmtree(workspace)
+
+        with pytest.raises(ThreadError, match=r"cannot hold the TASK\.md work order"):
+            await engine.run_segment(record.id)
+
+        # The refusal is the only new fact: no STARTED row for a stint
+        # that never started.
+        events = await ledger.read_correlation(record.correlation_id())
+        assert [e.event_type for e in events] == [
+            EventType.MANDATE_GRANTED,
+            EventType.THREAD_CREATED,
+        ]
 
 
 # -- the worktree is a host-side effect with its own failure modes ------------

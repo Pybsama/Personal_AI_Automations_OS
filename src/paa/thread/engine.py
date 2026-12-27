@@ -10,9 +10,10 @@ One class holds the sequencing, and the sequencing is the whole design:
   born, which is true and recoverable, rather than a file no lineage
   vouches for.
 * **run a segment** — close anything a crash left dangling (as
-  ``interrupted``, honestly), assemble the handoff packet, persist it,
-  journal ``THREAD_SEGMENT_STARTED`` **before the harness spawns**, run
-  the bound command, journal ``THREAD_SEGMENT_ENDED``, close the segment.
+  ``interrupted``, honestly), materialize the workspace's ``TASK.md`` work
+  order, assemble the handoff packet, persist it, journal
+  ``THREAD_SEGMENT_STARTED`` **before the harness spawns**, run the bound
+  command, journal ``THREAD_SEGMENT_ENDED``, close the segment.
 * **swap** — journal ``THREAD_HARNESS_SWAPPED`` between the stints, then
   run under the new binding. The swap is three ledger rows (ended,
   swapped, started), which is what makes it a *transition* in the record
@@ -555,6 +556,63 @@ def _interrupt_workspace_state(
     return state
 
 
+def _write_task_file(thread: ThreadRecord, workspace: Path) -> Path:
+    """Materialize the workspace's ``TASK.md`` — the work order the brief names.
+
+    Every vendor binding's one-shot brief for a thread segment tells its
+    CLI to read ``TASK.md`` in the current directory
+    (:data:`paa.thread.harness._ONE_SHOT_PROMPT`); until this writer existed
+    nothing in the control plane wrote the file, so the spawned child was
+    pointed at a file that did not exist — a stint with no work order that
+    exits 0 having done nothing (#414). The work order the file carries is
+    the thread's **title** — the same objective every handoff packet hoists
+    as its first-class element — in the evals task-file shape (a ``# Task:``
+    heading, then the intent), because that is the shape the vendor CLIs
+    are already told to read (``evals/harnesses/claude_code.py``).
+
+    Written as **bytes** (``write_bytes`` of the UTF-8 encoding), the evals
+    layout discipline: a text-mode handle would translate ``\n`` to ``\r\n``
+    on Windows, and the crash-truth manifest digests the on-disk bytes —
+    phantom carriage returns would be drift nobody wrote.
+
+    Write-if-absent: an operator-authored ``TASK.md`` (or one a previous
+    stint wrote, or one the operator refined between stints) is never
+    overwritten — the file the brief points at is the work order whoever
+    put it there; the engine materializes only what is missing. The
+    content is a pure function of the thread record (no clock, no random
+    input), so the write is idempotent and a crash between it and the
+    stint's rows leaves bytes the record alone vouches for — the same
+    projection shape the thread file itself has, which is why it carries
+    no ledger row of its own: the STARTED row's start manifest commits to
+    the bytes as they stand.
+
+    A workspace that cannot hold the file is a loud refusal, not a degraded
+    spawn: the child would be told to read a file that cannot exist, which
+    is the very lie this writer exists to remove.
+    """
+    task_file = workspace / "TASK.md"
+    if task_file.exists():
+        return task_file
+    body = (
+        f"# Task: {thread.title}\n"
+        "\n"
+        f"The work order of thread {thread.id}: the objective its record "
+        "carries, verbatim.\n"
+    )
+    try:
+        task_file.write_bytes(body.encode("utf-8"))
+    except OSError as exc:
+        raise ThreadError(
+            "the workspace cannot hold the TASK.md work order the segment's "
+            "brief points at — refusing rather than spawn a child told to "
+            "read a file that cannot exist",
+            thread_id=thread.id,
+            workspace=str(workspace),
+            error=str(exc),
+        ) from exc
+    return task_file
+
+
 class ThreadEngine:
     """The lifecycle: create, run a segment, swap, list, show.
 
@@ -885,6 +943,12 @@ class ThreadEngine:
 
         segment_id = uuid.uuid4().hex
         workspace = Path(thread.workspace)
+        # The work order exists before the vendor reads it (#414): the
+        # binding's one-shot brief points the child at TASK.md, so the file
+        # must exist before the spawn. Written BEFORE the manifest capture
+        # below, so the engine's own write is part of the baseline the stint
+        # starts from — never drift an interrupted close could name.
+        _write_task_file(thread, workspace)
         context = BindingContext(
             workspace=workspace,
             thread_id=thread.id,
