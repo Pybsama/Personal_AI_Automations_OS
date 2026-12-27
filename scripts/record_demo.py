@@ -32,7 +32,7 @@ with open("unmediated.txt", "w") as fh:
     fh.write("the harness did this alone\n")
 
 proxy = subprocess.Popen(
-    [sys.executable, "-c", "from paa.cli.main import app; app()",
+    [sys.executable, "-u", "-c", "from paa.cli.main import app; app()",
      "record", "proxy", "--run-dir", run_dir],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 

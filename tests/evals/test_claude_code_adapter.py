@@ -470,9 +470,11 @@ class TestTheLauncher:
         assert set(config["mcpServers"]) == {"paa-record"}
         server = config["mcpServers"]["paa-record"]
         # The recorded_fake precedent verbatim: the run's own policy proxy,
-        # spawned through this checkout's CLI (design D1-C4).
+        # spawned through this checkout's CLI (design D1-C4), unbuffered
+        # (#370) — the proxy's stdout is the NDJSON protocol stream.
         assert server["command"] == sys.executable
         assert server["args"] == [
+            "-u",
             "-c",
             "from paa.cli.main import app; app()",
             "record",
