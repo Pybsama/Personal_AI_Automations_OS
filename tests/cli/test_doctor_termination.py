@@ -99,6 +99,12 @@ class TestTermination:
         assert "relational" in out
         assert "sandbox" in out
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="the closed-pipe write surfaces as OSError Errno 22 (EINVAL) on "
+        "Windows, not EPIPE, so the quiet-exit contract pinned here is the "
+        "POSIX one; the happy-path termination test above runs everywhere",
+    )
     def test_exits_when_the_output_reader_is_gone_before_the_report(
         self, tmp_path: Path
     ) -> None:
