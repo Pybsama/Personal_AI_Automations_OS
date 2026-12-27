@@ -391,8 +391,11 @@ class TestTheLauncher:
         assert set(written) == {"mcp"}
         entry = written["mcp"]["paa-record"]
         assert set(entry) == {"command", "enabled"}
+        # Unbuffered per #370: the proxy grandchild's stdout is the NDJSON
+        # protocol stream the vendor reads frame by frame.
         assert entry["command"] == [
             sys.executable,
+            "-u",
             "-c",
             "from paa.cli.main import app; app()",
             "record",
