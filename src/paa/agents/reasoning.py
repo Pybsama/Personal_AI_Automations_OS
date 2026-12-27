@@ -536,7 +536,7 @@ class _ScratchJail:
     this fix adds therefore lives at or below the class it belongs to.
     """
 
-    __slots__ = ("path", "in_flight", "discard_pending")
+    __slots__ = ("discard_pending", "in_flight", "path")
 
     def __init__(self, path: str) -> None:
         self.path = path
