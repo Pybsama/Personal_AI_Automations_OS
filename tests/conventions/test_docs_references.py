@@ -193,7 +193,6 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # renders and pinned, so the next line shift fails a pin instead of
     # shipping another silent lie.
     ("docs/interfaces/mcp-server.md", "cli/main.py:1129", "mcp token env"),
-<<<<<<< HEAD
     # The security doc's trust-boundary citations (#374) — all five were
     # wrong without being broken. ``config.py:446`` landed in the
     # MemorySettings decay-key list while the loopback validator lives at
@@ -230,7 +229,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
         "docs/security/security-model-and-trust-boundaries.md",
         "README.md:266",
         "tests/observability",
-=======
+    ),
     # The MCP doc's honest inventory (#373). The inventory said the skills
     # layer was "implemented but never constructed" — stale the moment the
     # chat surfaces wired it — and its base.py/mcp.py anchors had drifted
@@ -268,9 +267,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     (
         "docs/MCP_AND_PLUGINS.md",
         "src/paa/sandbox/docker_backend.py:1540",
-        "stdin=asyncio.subprocess.DEVNULL,",
->>>>>>> origin/main
-    ),
+        "stdin=asyncio.subprocess.DEVNULL,",    ),
 )
 
 
