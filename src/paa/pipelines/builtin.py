@@ -247,8 +247,8 @@ class PipelineHost(Protocol):
     stated where it is depended on.
 
     The RPC transport (P3) replaces exactly this protocol: emit, message,
-    project, gates become host-side operations behind the wire, and the
-    pipeline stops being able to reach them directly.
+    project, gates, delegation mediation become host-side operations behind
+    the wire, and the pipeline stops being able to reach them directly.
     """
 
     @property
@@ -287,6 +287,25 @@ class PipelineHost(Protocol):
     def stage_question(
         self, questions: list[GateQuestion], role: AgentRole
     ) -> GateQuestion | None: ...
+
+    async def mediate_delegation(
+        self,
+        *,
+        sender: str,
+        target: str,
+        intent: MessageType,
+        payload: dict[str, Any],
+        ctx: AgentContext,
+    ) -> AgentResult[Any]:
+        """Run one agent on another's behalf, under the graph invariants.
+
+        Issue #403: the built-in's step-agent routing rides this member so a
+        plan step naming an agent (``coding``, or a subagent manifest id)
+        dispatches through the same sole agent→agent path ``Agent.delegate``
+        uses — never a second door that could skip the manifest capability
+        checks, the budget reservation or the recursion guard.
+        """
+        ...
 
 
 class SubRunExecutor(Protocol):
@@ -467,6 +486,53 @@ class BuiltinPipelineFacade:
         if agent is None:
             return AgentResult.failure(f"no {role.value} stage agent is configured")
         return await agent.run(message, agent_ctx)
+
+    async def call_step_agent(
+        self, agent: str, message: AgentMessage, agent_ctx: AgentContext
+    ) -> AgentResult[Any]:
+        """Execute one plan step on the agent the step names (issue #403).
+
+        ``call_agent`` addresses the five stage slots; this door addresses
+        the agent *a plan step names*, which is not always a stage — the
+        ``coding`` specialist, any other registered Python agent, and an
+        external manifest are reachable only through the host's
+        mediation, the sole agent→agent path, so their dispatch pays the
+        manifest capability checks, the budget reservation and the
+        recursion guard instead of silently substituting the worker
+        stage (the bug's shape: a step saying ``agent: "coding"`` ran on
+        WorkerCell, and the per-agent capability checks never ran).
+
+        WORKER is the default and stays the stage path: an absent or
+        ``"worker"`` name routes to the worker stage exactly as the
+        pipeline always has. Every other name routes through
+        ``mediate_delegation``, whose own resolution refuses the
+        unresolvable ones by name — a refusal that comes back as this
+        step's failure and is recorded per attempt, never a silent
+        worker fallback. The delegation payload carries the step's
+        action as ``goal`` (the child's work order) beside the step
+        verbatim. The caller passes the *run's* context — not a child —
+        because the mediated child context is minted by the mediator
+        itself, occupying the depth the worker's own ``child()`` occupies.
+        """
+        self._grants.require(Capability.CALL_AGENT)
+        if not agent or agent == AgentRole.WORKER.value:
+            return await self.call_agent(AgentRole.WORKER, message, agent_ctx.child())
+        payload = dict(message.payload)
+        step = payload.get("step")
+        action = step.get("action") if isinstance(step, Mapping) else None
+        if isinstance(action, str) and action.strip():
+            # The child's work order: the delegation payload's own ``goal``
+            # is what the external prompt is built from and what the
+            # internal child reads, so the step's action rides under it
+            # rather than leaving the child to parse the step dict.
+            payload.setdefault("goal", action)
+        return await self._host.mediate_delegation(
+            sender=self._host.name,
+            target=agent,
+            intent=message.intent,
+            payload=payload,
+            ctx=agent_ctx,
+        )
 
     async def use_skill(self, name: str, args: Mapping[str, Any]) -> str:
         """The built-in asks for no skills: its worker's tools are the worker's own."""
@@ -1026,9 +1092,38 @@ class BuiltinPlanExecuteCritique:
         if self.stages.worker is None:
             return state
 
+        # The step door lives on the facade the host mints, not on the
+        # frozen protocol: a foreign facade is a host wiring bug worth
+        # naming, not a duck type to tolerate (the chat and coder
+        # pipelines' narrowing rule, restated).
+        if not isinstance(ctx, BuiltinPipelineFacade):
+            raise PaaError(
+                "builtin.plan-execute-critique requires the host-minted "
+                "BuiltinPipelineFacade",
+                actual=type(ctx).__name__,
+            )
+
         for index, step in enumerate(state.plan_steps):
             if index in state.completed_steps:
                 continue  # resumed task: this step already landed
+
+            # Issue #403: the step's ``agent`` names the agent that executes
+            # it. The facade's step door keeps the worker stage for the
+            # default and dispatches every other name through the host's
+            # mediation, so a step saying ``agent: "coding"`` runs the
+            # coding specialist — manifest capability checks included —
+            # instead of WorkerCell, and a name that resolves to nothing
+            # fails with the mediator's named refusal. Never a silent
+            # worker substitution, which was the bug's shape.
+            step_agent = step.get("agent")
+            if step_agent is not None and not isinstance(step_agent, str):
+                raise PaaError(
+                    "plan step 'agent' must name an agent",
+                    step_index=index,
+                    agent=repr(step_agent)[:_MAX_FINDING_CHARS],
+                )
+            if not step_agent:
+                step_agent = AgentRole.WORKER.value
 
             for attempt in range(self._max_step_retries + 1):
                 await self._host.emit(
@@ -1045,7 +1140,7 @@ class BuiltinPlanExecuteCritique:
                 message = self._host.message(
                     state, agent_ctx, MessageType.EXECUTION_REQUEST, {"step": step, "index": index}
                 )
-                result = await ctx.call_agent(AgentRole.WORKER, message, agent_ctx.child())
+                result = await ctx.call_step_agent(step_agent, message, agent_ctx)
 
                 # The critique runs only for a worker that succeeded; a
                 # failed worker's own error is the reason worth recording, and
