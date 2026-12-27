@@ -464,6 +464,35 @@ class TaskRouter(Agent):
                 correlation_id=ctx.correlation_id,
                 reason="request routing",
             )
+            # The model layer's own contract (``minimal_instance_for_schema``'s
+            # docstring): a structured answer that is exactly the schema's
+            # minimal instance is *valid, not meaningful* — every string a
+            # placeholder. That is the shape an echo/offline stand-in returns
+            # for a schema it never really classifies, and issue #404's
+            # regression: the placeholder's first enum value (SIMPLE) rode
+            # into the intake and downgraded the heuristic's STANDARD to a
+            # commandless plan. A placeholder is a model-that-cannot-answer,
+            # so it takes the degraded path: the deterministic echo of the
+            # consult context's modality, never a classification.
+            # Inline import on purpose — the ``_context_for`` precedent:
+            # this module's import block is pinned by a hundred-odd
+            # ``path:line`` citations, and the import runs once per route.
+            from paa.models.base import minimal_instance_for_schema
+
+            if routed == minimal_instance_for_schema(_ROUTE_SCHEMA):
+                log.info(
+                    "router.model_placeholder_answer",
+                    correlation_id=str(ctx.correlation_id),
+                )
+                return AgentResult.success(
+                    {
+                        "modality": ctx.modality.value,
+                        "sub_requests": self.decompose_deterministic(goal),
+                        "candidate_agents": candidates[:3],
+                        "source": "deterministic_degraded",
+                    },
+                    confidence=0.35,
+                )
             return AgentResult.success(
                 {
                     "modality": routed.get("modality", ctx.modality.value),
