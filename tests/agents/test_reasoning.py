@@ -892,6 +892,37 @@ class TestWorkerScratchLifecycle:
         await held
         assert Path(jail_first).exists(), "the held step's completion deleted its own jail"
 
+    async def test_the_new_jail_is_exempt_when_every_older_jail_is_busy(
+        self,
+    ) -> None:
+        """The just-allocated jail never evicts itself (#412's review).
+
+        With the cap exceeded and every *older* jail busy, the eviction the
+        new allocation triggers must not select the new jail itself: its
+        ``in_flight`` is still 0 (the step that will run in it has not
+        started), so without the exemption the LRU would delete the
+        directory the caller is about to run in.
+        """
+        sandbox = _GatedSandbox()
+        worker = WorkerCell(sandbox=sandbox, scratch_cap=1)
+        first, second = _ctx(), _ctx()
+
+        held = asyncio.create_task(worker.run(self._request(), first))
+        await sandbox.first_step_entered.wait()
+        jail_first = worker._scratch[str(first.correlation_id)].path
+
+        result = await worker.run(self._request(), second)
+        assert result.ok, result
+
+        new_key = str(second.correlation_id)
+        assert new_key in worker._scratch, "the just-allocated jail evicted itself"
+        jail_second = worker._scratch[new_key].path
+        assert Path(jail_second).exists(), "the new jail's directory was deleted"
+        assert Path(jail_first).exists(), "the busy jail was evicted"
+
+        sandbox.release.set()
+        await held
+
     async def test_a_release_while_a_step_runs_defers_to_that_step_s_exit(self) -> None:
         """The in-flight guarantee holds for the release seam too.
 
@@ -1026,3 +1057,4 @@ class TestWorkerBackendFact:
         assert result.ok, result
         assert result.telemetry["backend"] == "dryrun"
         assert result.telemetry["isolation_level"] == "NONE"
+

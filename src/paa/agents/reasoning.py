@@ -762,7 +762,12 @@ class WorkerCell(Agent):
                     "in a fresh scratch directory, not the process CWD"
                 ),
             )
-            self._evict_idle_scratch_beyond_cap()
+            # The just-allocated key is protected (issue #412's review):
+            # its jail is not yet in flight (the step that will run in it
+            # has not started), so without the exemption the eviction below
+            # would find every *older* jail busy and select the new jail
+            # itself — evicting the directory the caller is about to run in.
+            self._evict_idle_scratch_beyond_cap(protected=key)
         else:
             # LRU touch: a reused jail moves to the tail, so eviction
             # always selects the oldest *finished* lineage's jail first.
@@ -832,7 +837,7 @@ class WorkerCell(Agent):
         self._scratch.pop(key, None)
         self._remove_scratch_dir(jail.path)
 
-    def _evict_idle_scratch_beyond_cap(self) -> None:
+    def _evict_idle_scratch_beyond_cap(self, *, protected: str | None = None) -> None:
         """The LRU safety net (issue #412): evict oldest *idle* jails.
 
         Eviction is deliberately not deletion-by-age of anything busy: the
@@ -840,10 +845,21 @@ class WorkerCell(Agent):
         flight is retained — with a warning — rather than cleaned, because
         the cap bounds a leak, not a workload, and a workload of ``cap``
         concurrent undeclared-workspace lineages is legitimate load.
+
+        ``protected`` is the key the allocation that triggered this eviction
+        just inserted: its jail is not yet in flight (the step that will run
+        in it has not started), so it is exempt — otherwise a set whose every
+        *older* jail is busy would select the new jail itself and delete the
+        directory the caller is about to run in (the review's reproduced
+        defect).
         """
         while len(self._scratch) > self._scratch_cap:
             victim = next(
-                (key for key, jail in self._scratch.items() if jail.in_flight == 0),
+                (
+                    key
+                    for key, jail in self._scratch.items()
+                    if jail.in_flight == 0 and key != protected
+                ),
                 None,
             )
             if victim is None:
