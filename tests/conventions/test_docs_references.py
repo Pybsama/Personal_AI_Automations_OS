@@ -193,6 +193,43 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # renders and pinned, so the next line shift fails a pin instead of
     # shipping another silent lie.
     ("docs/interfaces/mcp-server.md", "cli/main.py:1129", "mcp token env"),
+    # The security doc's trust-boundary citations (#374) — all five were
+    # wrong without being broken. ``config.py:446`` landed in the
+    # MemorySettings decay-key list while the loopback validator lives at
+    # :1553; ``AGENTS.md:132`` (cited twice) landed in the LIKE-pattern/NUL
+    # prose while the Docker topology sits at :241; ``AGENTS.md:97`` landed on
+    # the "Storage is a polyglot" heading for an observability limitation that
+    # ``tests/observability/`` has since retired — re-stated against
+    # README's coverage row; ``base.py:661``/``:339`` landed in
+    # bootstrap-key/exec_tmpfs comments while ``build_child_env`` and
+    # ``_reject_ambient_env_smell`` sit at :730/:346. AGENTS.md is quoted by
+    # line number and silently renumbers, so these are pinned rather than
+    # trusted to keep their numbers.
+    (
+        "docs/security/security-model-and-trust-boundaries.md",
+        "config.py:1553",
+        "def _enforce_loopback",
+    ),
+    (
+        "docs/security/security-model-and-trust-boundaries.md",
+        "AGENTS.md:241",
+        "only the ingestion API on `127.0.0.1:8787`",
+    ),
+    (
+        "docs/security/security-model-and-trust-boundaries.md",
+        "sandbox/base.py:730",
+        "def build_child_env",
+    ),
+    (
+        "docs/security/security-model-and-trust-boundaries.md",
+        "sandbox/base.py:346",
+        "def _reject_ambient_env_smell",
+    ),
+    (
+        "docs/security/security-model-and-trust-boundaries.md",
+        "README.md:266",
+        "tests/observability",
+    ),
 )
 
 
