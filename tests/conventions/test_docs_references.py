@@ -186,6 +186,13 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
         "context_agents.py:551",
         "if packet.vacant_slots:",
     ),
+    # The MCP doc's token row (#375). The citation said ``cli/main.py:354`` —
+    # the ``mandate refused`` print — and passed every existence check because
+    # the line is non-blank: wrong without being broken, the exact blind spot
+    # this table exists to close. Re-anchored to the row the doctor actually
+    # renders and pinned, so the next line shift fails a pin instead of
+    # shipping another silent lie.
+    ("docs/interfaces/mcp-server.md", "cli/main.py:1129", "mcp token env"),
 )
 
 
