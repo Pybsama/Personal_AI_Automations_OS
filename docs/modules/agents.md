@@ -70,8 +70,15 @@ recovery.
   model can only downgrade (`:226`).
 - `TaskRouter` (`:323`) — optional; `should_route()` bypasses when a target
   agent is named or <3 eligible agents (`:331`, ADR-0011).
-- `WorkerCell` (`:413`) — runs one step in a sandbox; `required_permissions =
-  (SANDBOX_RUN,)` (`:437`); returns patch/stdout, never applies its own patch.
+- `WorkerCell` (`:511`) — runs one step in a sandbox; `required_permissions =
+  (SANDBOX_RUN,)` (`:552`); returns patch/stdout, never applies its own patch.
+  It is also the wired pipeline's delegation producer (#402): a step's
+  declared `subtasks` (`{"agent": ..., "goal": ...}`) each ride
+  `Agent.delegate` before the step's own sandbox command
+  (`_delegate_subtasks`, `:669`), so the manifest capability checks, the
+  budget reservation and the recursion guard run for a step that named no
+  agent up front; a refused or failed subtask is the step's own failure,
+  and a step without `subtasks` never enters the path.
 
 ### `policy.py` — PolicyRiskAgent
 Deterministic risk gate, **no model consulted** (`policy.py:7`). Checks:
@@ -101,7 +108,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 | `ChiefOrchestrator.run(cid)` | correlation id | `TaskOutcome` | writes phase events; may run sandbox |
 | `Agent.run(message, ctx)` | `AgentMessage`, `AgentContext` | `AgentResult` | permission check; token spend |
 | `PolicyRiskAgent.handle(message, ctx)` | plan + goal | `PolicyVerdict` dict | reads DB rules + vectors |
-| `WorkerCell.handle(message, ctx)` | step | `AgentResult` {patch, stdout} | runs sandboxed process |
+| `WorkerCell.handle(message, ctx)` | step (may declare `subtasks`) | `AgentResult` {patch, stdout} | runs sandboxed process; produces the declared delegations through the mediator |
 | `StrategicPlanner.handle(message, ctx)` | goal + context | plan dict | model call (or deterministic) |
 
 ## Dependencies and connections
@@ -110,6 +117,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 |---|---|---|---|
 | `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:937`, `:994`, `:1029`, `:1132` |
 | `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |
+| `WorkerCell` → mediator | `delegate()` for declared subtasks | The producer that makes the machinery reachable from a wired run (#402) | `reasoning.py:669` |
 | `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
 | `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |

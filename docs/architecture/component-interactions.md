@@ -90,7 +90,7 @@ flowchart TD
 | `StrategicPlanner` (`agents/reasoning.py:62`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:78`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
 | `PolicyRiskAgent` (`agents/policy.py:141`) | Deterministic risk gate; no model consulted | `PolicyRiskAgent.handle()` (`policy.py:192`) | `Database` (policy rules), vector store + embedder (anti-goals), `PolicySettings` | Orchestrator (`_check_policy`) | Reads `hot_serving_policy_rules`; returns verdict dict |
 | `CriticReviewer` (`agents/reasoning.py:194`) | Reviews worker output; deterministic validation first, model second | `CriticReviewer.handle()` (`reasoning.py:229`) | `ModelLike`, `DeterministicValidationEngine` | Orchestrator (`_critique`) | Returns verdict (`PASS`/`FAIL_REJECT_RETRY`/`FAIL_ESCALATE`) |
-| `WorkerCell` (`agents/reasoning.py:413`) | Executes one plan step inside a sandbox | `WorkerCell.handle()` (`src/paa/agents/reasoning.py:545`) | `Sandbox` backend, `SandboxSpec` | Orchestrator (`_execute_steps`) | Runs sandboxed process; returns patch/stdout |
+| `WorkerCell` (`agents/reasoning.py:511`) | Executes one plan step inside a sandbox; a step's declared `subtasks` ride `Agent.delegate` (#402) | `WorkerCell.handle()` (`src/paa/agents/reasoning.py:554`) | `Sandbox` backend, `SandboxSpec`, `Agent.delegate` → `mediate_delegation` | Orchestrator (`_execute_steps`) | Runs sandboxed process; returns patch/stdout; produces delegations |
 | `PlannerContextBuilder` / `WorkerContextBuilder` (`agents/context_agents.py:457`, `:506`) | Build context packets (planner: all domains, dispatched at hydrate; worker: narrative blocked, registered but never dispatched by the execute stage — a worker gets its step only) | `.handle()` | `Database`, vector, graph, embedder, `BoundedContextGatherer` | Orchestrator (`_hydrate`) for the planner builder; the worker builder is delegation-addressable only | Read-only fetches; no writes |
 | `BoundedContextGatherer` (`context/gatherer.py`) | Enforces hard token ceiling on context packet | `compile()` | `TokenBudget`, `CharEstimator` | Context builders | Pure computation; no persistence |
 | `EscalatingModelRouter` (`models/router.py:179`) | Local-first routing with explicit, logged escalation to frontier | `complete()` / `complete_structured()` | Local provider, optional frontier provider, `LedgerStore` | `RouterModelAdapter` (via agents) | Writes `MODEL_ESCALATED` ledger event before frontier call |
@@ -218,7 +218,9 @@ paa agent "prompt" (cli/coder.py:44)
 - **Orchestrator mediates all delegation:** Agents call `self.delegate()` which
   routes through `ChiefOrchestrator.mediate_delegation` (`agents/base.py:373`,
   `src/paa/pipelines/builtin.py:951`); the `DelegationGraph` enforces depth/cycle/node
-  bounds (`delegation.py:87`).
+  bounds (`delegation.py:87`). `WorkerCell` is the wired pipeline's producer: a
+  step's declared `subtasks` each ride that door before the step's own sandbox
+  command (`agents/reasoning.py:669`, issue #402).
 - **Storage substrates degrade, never raise:** `_try_vector/_try_graph/_try_queue`
   catch all exceptions and return `None` with a warning (`runtime.py:1645-1668`).
 - **Sandbox probe is bounded at 40s:** `_acquire_sandbox` uses

@@ -18,7 +18,7 @@ from typing import Any, Protocol
 
 import structlog
 
-from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult
+from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult, MessageType
 from paa.core.types import AgentRole, ComplexityModality
 
 __all__ = [
@@ -514,6 +514,15 @@ class WorkerCell(Agent):
     Never applies its own patch. The worker returns a diff; the host validates
     and commits it (RFC §14.3). That separation is what makes a compromised
     worker survivable — it can propose a bad change but cannot land one.
+
+    It is also the wired pipeline's delegation *producer* (issue #402): a
+    step may declare subtasks — ``{"subtasks": [{"agent": ..., "goal": ...}]}``
+    — and :meth:`handle` routes each one through :meth:`Agent.delegate`, the
+    base class's one door to the mediator. That is what ``can_delegate``
+    below has always claimed and, until the producer landed, never once
+    done: every shipped caller invoked the worker directly and no agent ever
+    produced a delegation, leaving the dispatcher, the subagent registry, the
+    BudgetLedger and the DelegationGraph unreachable from a wired run.
     """
 
     role = AgentRole.WORKER
@@ -564,6 +573,19 @@ class WorkerCell(Agent):
                 telemetry={"no_sandbox_configured": True, "step_executed": False},
             )
 
+        # Issue #402: the step may declare subtasks — work orders for other
+        # agents — under ``subtasks``. Each is produced through
+        # :meth:`Agent.delegate` (the base class's one door to the mediator)
+        # before the step's own sandbox command runs, so the manifest
+        # capability checks, the budget reservation and the recursion guard
+        # all execute for a step that named no agent up front. A refused or
+        # failed subtask is this step's failure — the stage records it per
+        # attempt and owns the retry — and a step with no ``subtasks`` never
+        # enters this path at all.
+        delegated = await self._delegate_subtasks(step, index, ctx)
+        if delegated is not None and not delegated.ok:
+            return delegated
+
         from paa.sandbox.base import SandboxSpec
 
         profile = ctx.profile
@@ -604,6 +626,22 @@ class WorkerCell(Agent):
                 },
             )
 
+        telemetry: dict[str, Any] = {
+            "peak_rss_mb": result.peak_rss_mb,
+            "backend": result.backend,
+            # ``.name`` (``"NONE"``), not ``.value`` (an int enum):
+            # the observe bundle already records the level by name, and
+            # the ledger payload below keeps only string facts.
+            "isolation_level": result.isolation_level.name,
+        }
+        if delegated is not None and delegated.value is not None:
+            # The producer's receipt (issue #402): how many declared subtasks
+            # ran through the mediator. A count, not the children's text —
+            # each child's own outcome is the mediator's journal's to record
+            # (``SUBAGENT_DISPATCH_ASSIGNED`` and its siblings), and
+            # re-attesting it here would be a second, weaker copy of the
+            # truth.
+            telemetry["delegated_subtasks"] = delegated.value["delegated_subtasks"]
         return AgentResult.success(
             {
                 "step_index": index,
@@ -625,14 +663,129 @@ class WorkerCell(Agent):
             # answers a canned ``exit_code=0`` and the run reads as
             # committed work all the way to MUTATION_COMMITTED unless this
             # fact survives the trip to the ledger's step rows.
-            telemetry={
-                "peak_rss_mb": result.peak_rss_mb,
-                "backend": result.backend,
-                # ``.name`` (``"NONE"``), not ``.value`` (an int enum):
-                # the observe bundle already records the level by name, and
-                # the ledger payload below keeps only string facts.
-                "isolation_level": result.isolation_level.name,
-            },
+            telemetry=telemetry,
+        )
+
+    async def _delegate_subtasks(
+        self, step: dict[str, Any], index: int, ctx: AgentContext
+    ) -> AgentResult[dict[str, Any]] | None:
+        """Produce the step's declared subtasks through :meth:`Agent.delegate`.
+
+        A subtask is declared on the step dict — the same free-form step
+        vocabulary the planner's passthrough already carries (a ``subtasks``
+        key survives :meth:`StrategicPlanner._normalise` untouched, exactly
+        as ``command`` and every other key the schema does not name does
+        today, so a hand-authored plan or a caller-built step can declare
+        them) — as ``{"subtasks": [{"agent": ..., "goal": ...}, ...]}``.
+        Each declared subtask rides the base class's one delegation door,
+        so the mediator's manifest resolution, budget reservation and
+        recursion guard run for it: the machinery a worker step held
+        ``can_delegate = True`` for since the beginning but no caller ever
+        reached (issue #402).
+
+        Returns ``None`` when the step declares no ``subtasks`` (the
+        overwhelming majority): the sandbox command is all the work there
+        is and the caller's behavior is unchanged. A declared subtask that
+        is refused — an unresolvable target, an exhausted grant, the depth
+        or cycle guard — or that runs and fails is **this step's** failure,
+        named after the subtask with the child's own error record riding
+        verbatim under ``child_error``: never swallowed, never retried
+        inside the worker (the pipeline stage's per-attempt retry owns the
+        re-run). The success arm carries ``delegated_subtasks`` — the
+        count the caller merges into the step's success telemetry; the
+        children's own outcomes are the mediator's journal's to record,
+        not this result's to re-attest. A malformed declaration fails the
+        step by name rather than being dropped or coerced: a subtask the
+        worker silently skipped is delegated work that never happens —
+        exactly the silence issue #402 exists to remove — and a coerced
+        default would route work the plan never declared.
+        """
+        # Deferred, the way ``Agent.run`` and ``Agent.delegate`` import their
+        # own error classes: the errors module is needed only when a subtask
+        # is declared, and the module-level import list stays byte-identical
+        # (the docs cite into this file by line number).
+        from paa.core.errors import PaaError, RecursionGuardError
+
+        declared = step.get("subtasks")
+        if not declared:
+            return None
+        if not isinstance(declared, list):
+            return self._malformed_subtasks_failure(index, None, declared)
+        subtasks: list[dict[str, Any]] = []
+        for position, entry in enumerate(declared):
+            if not isinstance(entry, dict):
+                return self._malformed_subtasks_failure(index, position, entry)
+            agent = entry.get("agent")
+            goal = entry.get("goal")
+            if not isinstance(agent, str) or not agent.strip():
+                return self._malformed_subtasks_failure(index, position, entry)
+            if not isinstance(goal, str) or not goal.strip():
+                return self._malformed_subtasks_failure(index, position, entry)
+            subtasks.append(entry)
+
+        produced = 0
+        for position, entry in enumerate(subtasks):
+            agent = str(entry["agent"])
+            try:
+                child = await self.delegate(agent, MessageType.DELEGATION, dict(entry), ctx)
+            except RecursionGuardError as exc:
+                # ``delegate`` raises instead of returning when this agent
+                # may not delegate at all (``can_delegate`` false, or no
+                # orchestrator wired through registration). The step still
+                # fails by name, with the guard's own refusal riding
+                # verbatim under ``child_error``.
+                return AgentResult.failure(
+                    PaaError(
+                        f"worker step {index}: subtask {position} to {agent!r} "
+                        "was refused by the delegation guard",
+                        step_index=index,
+                        subtask_index=position,
+                        subtask_agent=agent,
+                        child_error=exc.to_payload(),
+                    )
+                )
+            if not child.ok:
+                # The child's own structured failure record rides verbatim
+                # under ``child_error`` (spec §5.5's parent-visible shape):
+                # a refusal deep in the chain keeps its identity — type,
+                # cycle, depth — instead of being flattened into this
+                # step's message.
+                return AgentResult.failure(
+                    PaaError(
+                        f"worker step {index}: subtask {position} to {agent!r} failed",
+                        step_index=index,
+                        subtask_index=position,
+                        subtask_agent=agent,
+                        child_error=child.error or {},
+                    )
+                )
+            produced += 1
+        return AgentResult.success({"delegated_subtasks": produced})
+
+    @staticmethod
+    def _malformed_subtasks_failure(
+        index: int, position: int | None, entry: Any
+    ) -> AgentResult[dict[str, Any]]:
+        """The step's failure for a subtask declaration that cannot be routed.
+
+        A subtask that names no agent cannot be addressed, and one that
+        carries no goal is a work order with no work: both fail the step by
+        name — with the offending declaration's bounded repr — instead of
+        being dropped or invented into shape. The bound exists because the
+        failure payload is spliced into the stage's ``VALIDATION_FAILED``
+        event, and the declaration is model-authored text the ledger should
+        not carry unbounded.
+        """
+        from paa.core.errors import PaaError
+
+        return AgentResult.failure(
+            PaaError(
+                "worker step 'subtasks' declaration is malformed: each entry "
+                "must be an object with a non-empty 'agent' and 'goal'",
+                step_index=index,
+                subtask_index=position,
+                subtask=repr(entry)[:200],
+            )
         )
 
     def _command_for(self, step: dict[str, Any]) -> list[str]:

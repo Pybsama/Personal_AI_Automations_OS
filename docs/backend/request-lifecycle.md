@@ -77,7 +77,8 @@ pipeline's `ctx.check_policy` reaches):
 ```
 for attempt in 0..max_step_retries:
     emit EXECUTION_STARTED {step_index, step, attempt, discriminator="step-N"}
-    → WorkerCell.handle (reasoning.py:545)
+    → WorkerCell.handle (reasoning.py:554)
+        → declared subtasks first: Agent.delegate → mediate_delegation (#402)
         → SandboxSpec from modality profile (memory_mb, cpu_cores, timeout)
         → sandbox.run(spec) → SandboxResult
         → if exit_code != 0 or timed_out: AgentResult.failure
