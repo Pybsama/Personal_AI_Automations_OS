@@ -953,16 +953,16 @@ class ChiefOrchestrator:
                     "expertise": decision.expertise,
                     "required_capabilities": sorted(required),
                     # Spec §5.1, additive keys only (every key above is
-                    # unchanged for replay): the grant's remaining steps
-                    # *after* this child's reservation was taken (evidence
-                    # the reserve happened before launch), the exercised
-                    # delegated domains and the reconciled spend
-                    # enforcement — journalled before the child runs.
+                    # unchanged for replay). budget_remaining_steps: the
+                    # ledger's remaining view *after* this child's own
+                    # reservation — total - committed charges - active
+                    # reservations, this child's included (the reserve
+                    # happened before launch). reserved_steps: this child's
+                    # own steps_needed reservation. None when unbudgeted.
                     "budget_remaining_steps": (
-                        budget_ledger.remaining
-                        if budget_ledger is not None
-                        else None
+                        budget_ledger.remaining if budget_ledger is not None else None
                     ),
+                    "reserved_steps": steps_needed if budget_ledger is not None else None,
                     "delegated_write_domains": tuple(
                         sorted(exercised.child_write_domains)
                     ) if _delegated_domains_expressed(seed) else (),
