@@ -294,6 +294,31 @@ def _token_usage_status(usage: dict[str, Any]) -> str:
     return "complete"
 
 
+def _report_close_failure(component: str, exc: Exception) -> None:
+    """Log one component's teardown failure — and never raise doing it.
+
+    Issue #379: the log write goes to the same stream the process is
+    unwinding on, and that stream can already be gone. When the consumer of
+    the CLI's output — a black-box verification harness, a ``| head`` —
+    stops reading mid-command, the next ``print(file=stderr, flush=True)``
+    raises :class:`BrokenPipeError`. Raised from a ``close()`` handler's
+    own warning call, that exception replaces the one being handled and
+    aborts the teardown loop: every component after the failing one —
+    ``db`` last — is never closed. The relational substrate's aiosqlite
+    worker threads are non-daemon and only stop when their connection is
+    closed, so the interpreter then blocks forever in
+    ``threading._shutdown`` waiting for them, and ``paa doctor`` never
+    terminates (``timeout`` exit 124). A close failure must be reported,
+    but reporting it must never become the thing that prevents the close.
+    """
+    try:
+        log.warning("runtime.close_error", component=component, error=str(exc))
+    except Exception:
+        # The stream itself is gone — there is nowhere left to report to,
+        # and the components still queued behind this one have to close.
+        return
+
+
 class TurnUsageRecorder:
     """The runtime's usage feeder — per-run spend estimates keyed by run.
 
@@ -630,7 +655,10 @@ class Runtime:
         try:
             self.tracer.shutdown()
         except Exception as exc:  # telemetry teardown must not mask runtime shutdown
-            log.warning("runtime.close_error", component="tracer", error=str(exc))
+            # Through the never-raising reporter, for the same reason the
+            # component loop below uses it: the tracer failure and its
+            # report both race the same dying stream (issue #379).
+            _report_close_failure("tracer", exc)
 
         for closer, name in (
             (getattr(self.graph_store, "close", None), "graph"),
@@ -645,7 +673,11 @@ class Runtime:
             try:
                 await closer()
             except Exception as exc:  # teardown must not mask the real error
-                log.warning("runtime.close_error", component=name, error=str(exc))
+                # Reported through the never-raising helper (issue #379): a
+                # warning that itself raises here would skip every component
+                # queued after the failing one — ``db`` last, whose aiosqlite
+                # worker threads never stop and hang the process at exit.
+                _report_close_failure(name, exc)
 
     async def _close_model_layer(self) -> None:
         """Release the model layer's HTTP sessions — named at every step.

@@ -260,10 +260,20 @@ class Database:
         self._read_pool = None
 
         if self._write_conn is not None:
+            # The checkpoint is best-effort and the close is not (issue
+            # #379): the two were one ``with`` block, so a checkpoint that
+            # raised (``database is locked`` against another process's WAL)
+            # skipped the close sitting beside it — and a write connection
+            # whose ``close()`` never ran keeps its aiosqlite worker thread
+            # alive, which is non-daemon by aiosqlite's own design, so the
+            # interpreter blocked in ``threading._shutdown`` and the process
+            # never terminated. Split the suppressions: the checkpoint can
+            # fail without taking the close down with it.
             with _suppress_close_errors():
                 # Fold the WAL back into the main database so a copy of the
                 # single .db file is a complete backup.
                 await self._pragma(self._write_conn, "PRAGMA wal_checkpoint(TRUNCATE)")
+            with _suppress_close_errors():
                 await self._write_conn.close()
             self._write_conn = None
 
@@ -733,7 +743,18 @@ class _SqliteMigrationTransport:
 
 
 class _suppress_close_errors:
-    """Swallow teardown errors so one bad connection cannot block shutdown."""
+    """Swallow teardown errors so one bad connection cannot block shutdown.
+
+    The warning itself is guarded (issue #379): it writes to stderr, and
+    the stream can already be gone — a black-box verification harness that
+    stopped reading ``paa doctor``'s output mid-report leaves the next log
+    write raising :class:`BrokenPipeError`. Raised from ``__exit__``, that
+    exception replaces the teardown error being handled and escapes the
+    ``with`` block, aborting the rest of ``close()`` — and the aiosqlite
+    worker threads behind the unclosed connections are non-daemon, so the
+    process hangs at interpreter shutdown instead of exiting. A suppressor
+    whose own reporting can raise is not a suppressor.
+    """
 
     def __enter__(self) -> None:
         return None
@@ -745,7 +766,11 @@ class _suppress_close_errors:
         tb: TracebackType | None,
     ) -> bool:
         if exc is not None:
-            log.warning("database.close_error", error=str(exc))
+            # The stream the warning writes to can already be gone (issue
+            # #379); the connections queued behind this one still have to
+            # be closed, so the warning is suppressed, not raised.
+            with suppress(Exception):
+                log.warning("database.close_error", error=str(exc))
         return True
 
 
