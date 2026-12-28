@@ -728,12 +728,23 @@ class Daemon:
         if verdict.status is WatchdogStatus.STALLED:
             cid = verdict.correlation_id
             if cid != self._last_stalled_cid:
-                self._last_stalled_cid = cid
-                await self._emit_push(
+                outcome = await self._emit_push(
                     "blocked_on_operator",
                     f"Watchdog {verdict.render()}",
                     correlation_id=cid,
                 )
+                # Mark the stall as alerted only when the push actually went
+                # out. A marker set before the await would let a tick that
+                # lands inside quiet hours (or over a refusing channel:
+                # ``channel_unconfigured`` / ``transport_error``) consume
+                # the once-per-stall alert, so the blocked_on_operator push
+                # would never fire for that stall — with no digest producer
+                # running in v1, the alert is dropped, not absorbed. Leaving
+                # the marker unset keeps retrying on every tick while the
+                # stall persists, and the dedup below still holds once a
+                # push succeeds or the stall clears.
+                if outcome is not None and outcome.pushed:
+                    self._last_stalled_cid = cid
         else:
             self._last_stalled_cid = None
         return verdict

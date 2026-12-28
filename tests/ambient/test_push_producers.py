@@ -6,7 +6,10 @@ Verifies that:
   ever calling a channel adapter, and isolate transport errors.
 * ``Daemon._claim_and_run`` emits ``failure`` on task failure (redacted).
 * ``Daemon._run_watchdog_tick`` emits ``blocked_on_operator`` once per
-  stalled lineage, deduplicating repeats until the stall clears.
+  stalled lineage, deduplicating repeats until the stall clears — and the
+  once-per-stall marker is consumed only when the push actually went out,
+  so a tick inside quiet hours or over a refusing channel retries rather
+  than swallowing the alert for the whole stall.
 * ``ChiefOrchestrator.open_gate_with_id`` emits ``needs_approval`` when a
   new human gate is opened and does not double-push on redelivery.
 """
@@ -71,6 +74,34 @@ class _RecordingChannel:
         if self._raises is not None:
             raise self._raises
         return self._result
+
+
+class _RefusingChannel(_RecordingChannel):
+    """Refuses every send while ``refusing`` is set, delivers after it clears.
+
+    The refusal raises (the ``transport_error`` path) so the daemon's
+    once-per-stall marker must not be consumed by an attempt the channel
+    swallowed — the regression this double exists to pin.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refusing = True
+
+    def send(self, message: str) -> SendResult:
+        if self.refusing:
+            raise RuntimeError("telegram unreachable")
+        return super().send(message)
+
+
+class _MutableClock:
+    """PushNotifier clock double whose moment the test advances."""
+
+    def __init__(self, moment: datetime) -> None:
+        self.moment = moment
+
+    def __call__(self) -> datetime:
+        return self.moment
 
 
 class _FakeMessage:
@@ -275,6 +306,100 @@ class TestDaemonPushProducers:
         verdict = await daemon._run_watchdog_tick()
         assert verdict is not None and verdict.status is WatchdogStatus.STALLED
         assert channel.sent == []
+
+    async def test_watchdog_stall_first_seen_in_quiet_hours_pushes_when_window_clears(
+        self, ledger: LedgerStore
+    ) -> None:
+        """Regression: quiet hours must not consume the once-per-stall alert.
+
+        A stall whose first stalled tick falls inside the quiet window has
+        its push suppressed by ``should_push``; the once-per-stall marker is
+        only set when the push actually went out, so a later tick on the
+        same still-open stall — outside quiet hours — still fires
+        ``blocked_on_operator`` instead of deduplicating it away.
+        """
+        cid = uuid.uuid5(uuid.NAMESPACE_URL, "watchdog-push-quiet-hours")
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.TASK_REQUESTED,
+                payload={"goal": "night stall"},
+            )
+        )
+        channel = _RecordingChannel()
+        clock = _MutableClock(NIGHT)
+        notifier = PushNotifier(_ambient(), channel, clock=clock)
+        stale_at = datetime.now(UTC) + timedelta(seconds=600)
+        rt = SimpleNamespace(ledger=ledger)
+        daemon = Daemon(
+            rt,  # type: ignore[arg-type]
+            notifier=notifier,
+            watchdog_stale_after_s=300.0,
+            watchdog_clock=lambda: stale_at,
+        )
+
+        # First stalled tick lands inside quiet hours (22:00-07:00): the
+        # push is suppressed and must not consume the alert.
+        v1 = await daemon._run_watchdog_tick()
+        assert v1 is not None and v1.status is WatchdogStatus.STALLED
+        assert channel.sent == []
+
+        # A later tick on the same stall, outside quiet hours, pushes.
+        clock.moment = NOON
+        v2 = await daemon._run_watchdog_tick()
+        assert v2 is not None and v2.status is WatchdogStatus.STALLED
+        assert len(channel.sent) == 1
+        assert str(cid) in channel.sent[0]
+
+        # Once the push has actually fired, repeats are deduplicated again.
+        v3 = await daemon._run_watchdog_tick()
+        assert v3 is not None and v3.status is WatchdogStatus.STALLED
+        assert len(channel.sent) == 1
+
+    async def test_watchdog_stall_retries_push_when_channel_refuses(
+        self, ledger: LedgerStore
+    ) -> None:
+        """Regression: a refused send must not consume the once-per-stall alert.
+
+        The channel swallowing the push (``transport_error``) leaves the
+        stall unmarked, so the next tick retries and an operator whose
+        channel recovers is still alerted about the still-open stall.
+        """
+        cid = uuid.uuid5(uuid.NAMESPACE_URL, "watchdog-push-refused")
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.TASK_REQUESTED,
+                payload={"goal": "refused stall"},
+            )
+        )
+        channel = _RefusingChannel()
+        notifier = PushNotifier(_ambient(), channel, clock=lambda: NOON)
+        stale_at = datetime.now(UTC) + timedelta(seconds=600)
+        rt = SimpleNamespace(ledger=ledger)
+        daemon = Daemon(
+            rt,  # type: ignore[arg-type]
+            notifier=notifier,
+            watchdog_stale_after_s=300.0,
+            watchdog_clock=lambda: stale_at,
+        )
+
+        # First stalled tick: the channel refuses the send.
+        v1 = await daemon._run_watchdog_tick()
+        assert v1 is not None and v1.status is WatchdogStatus.STALLED
+        assert channel.sent == []
+
+        # The channel recovers; the next tick still pushes for that stall.
+        channel.refusing = False
+        v2 = await daemon._run_watchdog_tick()
+        assert v2 is not None and v2.status is WatchdogStatus.STALLED
+        assert len(channel.sent) == 1
+        assert str(cid) in channel.sent[0]
+
+        # And deduplicates once the push has gone out.
+        v3 = await daemon._run_watchdog_tick()
+        assert v3 is not None and v3.status is WatchdogStatus.STALLED
+        assert len(channel.sent) == 1
 
 
 class TestOrchestratorApprovalPush:
