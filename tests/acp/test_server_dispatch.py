@@ -876,3 +876,31 @@ class TestSessionBounds:
         assert session.prompt_task is None
         assert session.prompt_request_id is None
 
+    async def test_failed_create_session_preserves_existing_sessions(
+        self, acp, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.acp.server import ACPServer
+
+        base = acp()
+        server = ACPServer(chat=base.service, max_sessions=1)
+
+        async def call(method: str, params: dict[str, Any], req_id: int) -> dict[str, Any]:
+            resp = await server.handle_message(
+                {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+            )
+            assert resp is not None
+            return resp
+
+        await call("initialize", {"protocolVersion": wire.PROTOCOL_VERSION}, 1)
+        s1 = (await call("session/new", {"cwd": str(base.workspace)}, 2))["result"]["sessionId"]
+
+        async def _boom(*, scope: str) -> uuid.UUID:
+            raise RuntimeError("ledger unavailable")
+
+        monkeypatch.setattr(base.service, "create_session", _boom)
+        failed = await call("session/new", {"cwd": str(base.workspace)}, 3)
+        assert failed["error"]["code"] == wire.INTERNAL_ERROR
+        assert list(server._sessions) == [s1]
+        events = await base.events(uuid.UUID(s1))
+        assert not any(e.event_type is EventType.CHAT_SESSION_ENDED for e in events)
+

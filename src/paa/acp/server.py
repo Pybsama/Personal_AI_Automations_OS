@@ -362,6 +362,19 @@ class ACPServer:
                 INVALID_PARAMS, f"session/new cwd is not a usable directory: {exc}"
             ) from exc
         _validate_mcp_servers(params.get("mcpServers"))
+        if len(self._sessions) >= self._max_sessions and not any(
+            s.prompt_task is None or s.prompt_task.done()
+            for s in self._sessions.values()
+        ):
+            raise AcpError(
+                RESOURCE_NOT_FOUND,
+                f"session limit reached ({self._max_sessions} active sessions on "
+                "this connection)",
+            )
+        chat_id = await self._chat.create_session(scope=_ACP_SCOPE)
+        session_id = str(chat_id)  # the ACP session id IS the chat session id
+        new_session = _AcpSession(session_id=session_id, chat_id=chat_id, cwd=cwd)
+        evicted: list[_AcpSession] = []
         while len(self._sessions) >= self._max_sessions:
             evictable = next(
                 (
@@ -372,18 +385,17 @@ class ACPServer:
                 None,
             )
             if evictable is None:
+                await self._end_session_best_effort(new_session, _EVICTED_STOPPED_REASON)
                 raise AcpError(
                     RESOURCE_NOT_FOUND,
                     f"session limit reached ({self._max_sessions} active sessions on "
                     "this connection)",
                 )
             self._sessions.pop(evictable.session_id, None)
-            await self._end_session_best_effort(evictable, _EVICTED_STOPPED_REASON)
-        chat_id = await self._chat.create_session(scope=_ACP_SCOPE)
-        session_id = str(chat_id)  # the ACP session id IS the chat session id
-        self._sessions[session_id] = _AcpSession(
-            session_id=session_id, chat_id=chat_id, cwd=cwd
-        )
+            evicted.append(evictable)
+        self._sessions[session_id] = new_session
+        for old in evicted:
+            await self._end_session_best_effort(old, _EVICTED_STOPPED_REASON)
         return result_response(request_id, {"sessionId": session_id})
 
     def _handle_fs_read(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
