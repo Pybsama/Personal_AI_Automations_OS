@@ -1101,3 +1101,23 @@ async def _build_runtime(settings: Settings) -> Runtime:
     from paa.runtime import Runtime
 
     return await Runtime.build(settings)
+
+
+async def _create_session(
+    service: Any,
+    *,
+    name: str | None = None,
+    mandate_ref: str = "plain-chat",
+) -> Any:
+    """Call ``service.create_session`` passing ``mandate_ref`` when accepted (#430)."""
+    import inspect
+
+    sig = inspect.signature(service.create_session)
+    kwargs: dict[str, Any] = {}
+    if name is not None or "name" in sig.parameters:
+        kwargs["name"] = name
+    if "mandate_ref" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    ):
+        kwargs["mandate_ref"] = mandate_ref
+    return await service.create_session(**kwargs)
