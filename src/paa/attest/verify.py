@@ -110,6 +110,7 @@ __all__ = [
     "CheckResult",
     "VerificationResult",
     "read_section",
+    "validate_observed_row_against_evidence",
     "verify_bundle",
 ]
 
@@ -599,10 +600,11 @@ def _extract_witnessed_commands(
         if not lines:
             return [], "paa-record/1 blob is empty"
         prev_sha = _RECORD_GENESIS
+        expected_seq = 0
         witnessed: list[tuple[list[str], Any, Any]] = []
         for idx, raw_line in enumerate(lines):
             if not raw_line.strip():
-                return [], f"paa-record/1 line {idx} is blank"
+                continue
             try:
                 ev = json.loads(raw_line)
             except (json.JSONDecodeError, ValueError, RecursionError):
@@ -614,8 +616,12 @@ def _extract_witnessed_commands(
             if ev.get("kind") not in _RECORD_EVENT_KINDS:
                 return [], f"paa-record/1 line {idx} has unknown event kind {ev.get('kind')!r}"
             seq = ev.get("seq")
-            if not isinstance(seq, int) or isinstance(seq, bool) or seq != idx:
+            if not isinstance(seq, int) or isinstance(seq, bool) or seq != expected_seq:
                 return [], f"paa-record/1 line {idx} has bad seq {seq!r}"
+            expected_seq += 1
+            missing_env = [k for k in _RECORD_ENVELOPE if k not in ev]
+            if missing_env or not isinstance(ev.get("sha256"), str) or not ev.get("sha256"):
+                return [], f"paa-record/1 line {idx} missing required envelope field(s)"
             if not allow_redacted_chain:
                 if ev.get("prev") != prev_sha:
                     return [], f"paa-record/1 line {idx} prev link does not match chain"
@@ -633,6 +639,8 @@ def _extract_witnessed_commands(
                     if isinstance(argv, list) and all(isinstance(p, str) for p in argv):
                         state = "tool_executed" if ev_data.get("ok") else "tool_failed"
                         witnessed.append((list(argv), ev_data.get("exit_code"), state))
+        if expected_seq == 0:
+            return [], "paa-record/1 blob is empty"
         return witnessed, None
 
     try:
@@ -661,7 +669,12 @@ def _extract_witnessed_commands(
         return [(list(cmd), child.get("exit_code"), classification.get("state"))], None
 
     # improve-validation/1
-    if payload.get("v") != 1 or payload.get("kind") != _IMPROVE_VALIDATION_SCHEMA:
+    version = payload.get("v")
+    if (
+        isinstance(version, bool)
+        or version != 1
+        or payload.get("kind") != _IMPROVE_VALIDATION_SCHEMA
+    ):
         return [], "improve-validation/1 blob failed schema validation"
     cmd_obj = payload.get("command")
     if not isinstance(cmd_obj, dict):
@@ -670,6 +683,51 @@ def _extract_witnessed_commands(
     if not isinstance(argv, list) or not argv or not all(isinstance(p, str) for p in argv):
         return [], "improve-validation/1 blob has invalid command.argv"
     return [(list(argv), cmd_obj.get("exit_code"), None)], None
+
+
+def _same_scalar(a: Any, b: Any) -> bool:
+    """Exact type-and-value equality so ``bool`` never aliases ``int`` (True != 1)."""
+    return type(a) is type(b) and bool(a == b)
+
+
+def _valid_exit_code(value: Any) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _check_row_against_witnessed(
+    kind: str,
+    witnessed: list[tuple[list[str], Any, Any]],
+    row: Mapping[str, Any],
+) -> str | None:
+    cmd = row.get("command")
+    exit_code = row.get("exit_code")
+    state = row.get("state")
+
+    if not _valid_exit_code(exit_code):
+        return f"observed row has invalid exit_code {exit_code!r}"
+
+    if "command_green" in row:
+        expected_green = _expected_command_green(exit_code)
+        if not _same_scalar(row.get("command_green"), expected_green):
+            return (
+                f"command_green={row.get('command_green')!r} disagrees with "
+                f"exit_code={exit_code!r}"
+            )
+
+    if not isinstance(cmd, list) or not all(isinstance(p, str) for p in cmd):
+        return f"observed row has invalid command {cmd!r}"
+
+    cmd_list = list(cmd)
+    matched = any(
+        w_cmd == cmd_list and _same_scalar(w_exit, exit_code) and _same_scalar(w_state, state)
+        for w_cmd, w_exit, w_state in witnessed
+    )
+    if not matched:
+        return (
+            f"observed row (command={cmd!r}, exit_code={exit_code!r}, state={state!r}) "
+            f"is not witnessed by cited {kind} evidence"
+        )
+    return None
 
 
 def validate_observed_row_against_evidence(
@@ -690,41 +748,17 @@ def validate_observed_row_against_evidence(
     )
     if err is not None:
         return err
-
-    cmd = row.get("command")
-    exit_code = row.get("exit_code")
-    state = row.get("state")
-
-    if "command_green" in row:
-        expected_green = _expected_command_green(exit_code)
-        if row.get("command_green") != expected_green:
-            return (
-                f"command_green={row.get('command_green')!r} disagrees with "
-                f"exit_code={exit_code!r}"
-            )
-
-    if not isinstance(cmd, list) or not all(isinstance(p, str) for p in cmd):
-        return f"observed row has invalid command {cmd!r}"
-
-    target = (list(cmd), exit_code, state)
-    if target not in witnessed:
-        return (
-            f"observed row (command={cmd!r}, exit_code={exit_code!r}, state={state!r}) "
-            f"is not witnessed by cited {kind} evidence"
-        )
-    return None
+    return _check_row_against_witnessed(kind, witnessed, row)
 
 
-def _has_redacted_evidence_file(redaction_raw: object) -> bool:
+def _redacted_evidence_digests(redaction_raw: object) -> frozenset[str]:
+    """Return the signed set of evidence blob digests rewritten by redaction."""
     if not isinstance(redaction_raw, dict):
-        return False
-    omissions = redaction_raw.get("omissions")
-    if not isinstance(omissions, list):
-        return False
-    return any(
-        isinstance(item, dict) and item.get("target") == "evidence_file"
-        for item in omissions
-    )
+        return frozenset()
+    digests = redaction_raw.get("redacted_evidence_digests")
+    if not isinstance(digests, list):
+        return frozenset()
+    return frozenset(d for d in digests if isinstance(d, str) and d)
 
 
 def _consistency_check(
@@ -732,7 +766,7 @@ def _consistency_check(
     parsed_sections: dict[str, dict[str, Any]],
     evidence_rows: list[dict[str, Any]],
     *,
-    allow_redacted_chain: bool = False,
+    redacted_digests: frozenset[str] = frozenset(),
 ) -> CheckResult:
     """Cross-check every embedded observe bundle against the attested diff.
 
@@ -822,9 +856,22 @@ def _consistency_check(
     # cited evidence blob's witnessed events/records (command, exit_code, state,
     # command_green), rejecting unsupported evidence kinds.
     evidence_by_digest: dict[str, dict[str, Any]] = {}
+    conflicting_digests: set[str] = set()
     for erow in evidence_rows:
         edigest = str(erow.get("sha256") or "")
-        if edigest:
+        if not edigest:
+            continue
+        existing_row = evidence_by_digest.get(edigest)
+        if existing_row is not None:
+            existing_kind = str(existing_row.get("kind") or _OBSERVE_SCHEMA)
+            new_kind = str(erow.get("kind") or _OBSERVE_SCHEMA)
+            if existing_kind != new_kind:
+                conflicting_digests.add(edigest)
+                problems.append(
+                    f"evidence digest {edigest[:12]!r} declared with conflicting kinds "
+                    f"({existing_kind!r} vs {new_kind!r})"
+                )
+        else:
             evidence_by_digest[edigest] = erow
 
     parsed_cache: dict[tuple[str, str], tuple[list[tuple[list[str], Any, Any]], str | None]] = {}
@@ -836,6 +883,8 @@ def _consistency_check(
                 continue
             observed_checked += 1
             ref = str(crow.get("evidence_sha256") or "")
+            if ref in conflicting_digests:
+                continue
             cited_erow = evidence_by_digest.get(ref)
             if cited_erow is None:
                 problems.append(
@@ -851,31 +900,17 @@ def _consistency_check(
                     parsed_cache[cache_key] = ([], f"unreadable evidence blob ({exc})")
                 else:
                     parsed_cache[cache_key] = _extract_witnessed_commands(
-                        ekind, blob_bytes, allow_redacted_chain=allow_redacted_chain
+                        ekind,
+                        blob_bytes,
+                        allow_redacted_chain=ref in redacted_digests,
                     )
             witnessed, parse_err = parsed_cache[cache_key]
             if parse_err is not None:
                 problems.append(f"{section_name}[{idx}]: {parse_err}")
                 continue
-            if "command_green" in crow:
-                expected_green = _expected_command_green(crow.get("exit_code"))
-                if crow.get("command_green") != expected_green:
-                    problems.append(
-                        f"{section_name}[{idx}]: command_green={crow.get('command_green')!r} "
-                        f"disagrees with exit_code={crow.get('exit_code')!r}"
-                    )
-                    continue
-            cmd = crow.get("command")
-            if not isinstance(cmd, list) or not all(isinstance(p, str) for p in cmd):
-                problems.append(f"{section_name}[{idx}]: observed row has invalid command {cmd!r}")
-                continue
-            target = (list(cmd), crow.get("exit_code"), crow.get("state"))
-            if target not in witnessed:
-                problems.append(
-                    f"{section_name}[{idx}]: observed row "
-                    f"(command={cmd!r}, exit_code={crow.get('exit_code')!r}, "
-                    f"state={crow.get('state')!r}) not witnessed by cited {ekind} evidence"
-                )
+            defect = _check_row_against_witnessed(ekind, witnessed, crow)
+            if defect is not None:
+                problems.append(f"{section_name}[{idx}]: {defect}")
 
     if problems:
         return CheckResult("consistency", False, _summary(problems))
@@ -889,6 +924,13 @@ def _consistency_check(
         return CheckResult(
             "consistency",
             True,
+            f"{observed_checked} observed row(s) match their cited evidence payloads",
+        )
+    if observed_checked > 0:
+        return CheckResult(
+            "consistency",
+            True,
+            f"{compared} embedded observe bundle(s) match the attested identity; "
             f"{observed_checked} observed row(s) match their cited evidence payloads",
         )
     return CheckResult(
@@ -1484,7 +1526,7 @@ def verify_bundle(
             bundle_dir,
             parsed_sections,
             evidence_rows,
-            allow_redacted_chain=_has_redacted_evidence_file(raw.get("redaction")),
+            redacted_digests=_redacted_evidence_digests(raw.get("redaction")),
         )
     )
 

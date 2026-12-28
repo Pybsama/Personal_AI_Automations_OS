@@ -699,7 +699,11 @@ def _observed_row(summary: dict[str, Any], blob_sha: str) -> dict[str, Any]:
         "evidence_sha256": blob_sha,
         "exit_code": exit_code,
         "state": summary.get("state"),
-        "command_green": exit_code == 0 if isinstance(exit_code, int) else None,
+        "command_green": (
+            exit_code == 0
+            if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+            else None
+        ),
     }
 
 
@@ -1018,6 +1022,12 @@ def build_bundle(
         # without guessing: both sides are inside the signed manifest, so
         # a relabel needs a re-sign.
         row["index_role"] = index_role
+        existing_extra = extra_blobs_by_digest.get(ref.sha256)
+        if existing_extra is not None and existing_extra[0] != kind:
+            raise PaaError(
+                f"extra evidence {path} shares digest {ref.sha256[:12]!r} "
+                f"with conflicting kinds ({existing_extra[0]!r} vs {kind!r})"
+            )
         extra_blobs_by_digest[ref.sha256] = (kind, raw)
         evidence_rows.append(row)
 
@@ -1027,6 +1037,8 @@ def build_bundle(
     # evidence digest names no blob in *this* bundle is exactly the
     # quietly-false citation the observed/asserted split exists to
     # prevent, so it is refused, loudly.
+    from paa.attest.verify import validate_observed_row_against_evidence
+
     backed_digests = {b["sha256"] for b in blob_entries}
     for row_index, raw_row in enumerate(observed_command_rows):
         row = dict(raw_row)
@@ -1071,10 +1083,6 @@ def build_bundle(
                 else None
             ),
         }
-        # Issue #298: enforce the same evidence-semantics invariant at build
-        # time that verify_bundle() enforces offline.
-        from paa.attest.verify import validate_observed_row_against_evidence
-
         ev_entry = extra_blobs_by_digest.get(cited)
         if ev_entry is None:
             # May cite an embedded observe bundle stored earlier.
@@ -1232,6 +1240,10 @@ def build_bundle(
     redaction_block: dict[str, Any] | None = None
     if redactor is not None:
         redaction_block = redactor.signed_block()
+        if digest_remap:
+            redaction_block["redacted_evidence_digests"] = sorted(
+                set(digest_remap.values())
+            )
         _refuse_secrets(
             "the redaction summary",
             json.dumps(redaction_block, sort_keys=True),

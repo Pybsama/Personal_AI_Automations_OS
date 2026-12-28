@@ -1285,3 +1285,202 @@ class TestObservedRowEvidenceVerification:
         assert verify_mod._RECORD_GENESIS == record_mod.GENESIS
         assert verify_mod._RECORD_SCHEMA == record_mod.RECORD_SCHEMA
         assert frozenset(record_mod.EVENT_KINDS) == verify_mod._RECORD_EVENT_KINDS
+
+    def test_verify_refuses_signed_bundle_with_broken_record_hash_chain(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        good_blob, good_digest = self._write_record_blob(
+            tmp_path / "good.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+        )
+        out = tmp_path / "bundle-offline-broken"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="initially valid record",
+            extra_evidence=[
+                ("record", good_blob, {"kind": "paa-record/1", "run_id": "r1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest"],
+                    "evidence_sha256": good_digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        # Swap blob to a broken-chain record and re-sign manifest
+        bad_blob, bad_digest = self._write_record_blob(
+            tmp_path / "bad.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+            break_chain=True,
+        )
+        bad_bytes = bad_blob.read_bytes()
+        target = _blob_path(out, bad_digest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(bad_bytes)
+        manifest = read_manifest(out / "manifest.json")
+        for b in manifest["blobs"]:
+            if b["sha256"] == good_digest:
+                b["sha256"] = bad_digest
+                b["bytes"] = len(bad_bytes)
+        (out / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "evidence",
+            {
+                "bundles": [
+                    {
+                        "kind": "paa-record/1",
+                        "run_id": "r1",
+                        "sha256": bad_digest,
+                        "index_role": "evidence:record:r1",
+                    }
+                ]
+            },
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "commands",
+            {
+                "entries": [
+                    {
+                        "command": ["pytest"],
+                        "source": "observed",
+                        "evidence_sha256": bad_digest,
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                        "command_green": True,
+                    }
+                ]
+            },
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "consistency").ok is False
+        assert "sha256 does not match envelope" in _check(result, "consistency").detail
+
+    def test_verify_refuses_boolean_exit_code_and_improve_v_true(self) -> None:
+        from paa.attest.verify import validate_observed_row_against_evidence
+
+        ev = json.dumps(
+            {
+                "v": True,
+                "kind": "improve-validation/1",
+                "command": {"argv": ["pytest"], "exit_code": 0},
+            }
+        ).encode("utf-8")
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1",
+                ev,
+                {"command": ["pytest"], "exit_code": 0, "state": None},
+            )
+            is not None
+        )
+        ev_valid = json.dumps(
+            {
+                "v": 1,
+                "kind": "improve-validation/1",
+                "command": {"argv": ["pytest"], "exit_code": 0},
+            }
+        ).encode("utf-8")
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1",
+                ev_valid,
+                {"command": ["pytest"], "exit_code": False, "state": None},
+            )
+            is not None
+        )
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1",
+                ev_valid,
+                {"command": ["pytest"], "exit_code": 0, "state": None},
+            )
+            is None
+        )
+
+    def test_verify_refuses_forged_improve_validation_and_state_only_mismatch(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        ev = tmp_path / "improve-val.json"
+        ev.write_text(
+            json.dumps(
+                {
+                    "v": 1,
+                    "kind": "improve-validation/1",
+                    "command": {"argv": ["pytest", "tests/unit"], "exit_code": 1},
+                }
+            ),
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256(ev.read_bytes()).hexdigest()
+        out = tmp_path / "bundle-improve-forged"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="improve fail",
+            extra_evidence=[
+                ("improve", ev, {"kind": "improve-validation/1", "run_id": "imp-1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest", "tests/unit"],
+                    "evidence_sha256": digest,
+                    "exit_code": 1,
+                    "state": None,
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "commands",
+            {
+                "entries": [
+                    {
+                        "command": ["pytest", "tests/unit"],
+                        "source": "observed",
+                        "evidence_sha256": digest,
+                        "exit_code": 1,
+                        "state": "tool_executed",
+                        "command_green": False,
+                    }
+                ]
+            },
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "consistency").ok is False
+        assert "not witnessed" in _check(result, "consistency").detail
