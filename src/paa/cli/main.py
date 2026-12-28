@@ -1697,7 +1697,11 @@ memory_app.add_typer(memory_conflicts_app, name="conflicts")
 @memory_app.command("facts")
 def facts(
     entity: list[str] = typer.Argument(
-        ..., metavar="entity", help="Entity name to list live facts for."
+        ...,
+        help=(
+            "Entity name to list live facts for "
+            "(multi-word names may be unquoted; use '--' before a leading '-')."
+        ),
     ),
 ) -> None:
     """List live facts for an entity, resolved by name then queried by id."""

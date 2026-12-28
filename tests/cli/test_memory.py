@@ -174,10 +174,18 @@ class TestFacts:
         result = _invoke(["facts", "  Project", "  ", "Alpha  "])
         assert result.exit_code == 0, result.output
         assert "facts for Project Alpha" in result.stdout
+        assert "status" in result.stdout
+        assert "active" in result.stdout
 
-    @pytest.mark.parametrize("raw", ["", "   "])
-    def test_empty_and_whitespace_entity_prints_no_facts(self, raw: str) -> None:
-        result = _invoke(["facts", raw])
+    @pytest.mark.parametrize("tokens", [[""], ["   "], ["  ", ""]])
+    def test_empty_and_whitespace_entity_prints_no_facts(
+        self, paa_home: Path, monkeypatch: pytest.MonkeyPatch, tokens: list[str]
+    ) -> None:
+        def _fail_runtime(*args: object, **kwargs: object) -> object:
+            raise AssertionError("_build_runtime should not run for blank entity")
+
+        monkeypatch.setattr("paa.cli.main._build_runtime", _fail_runtime)
+        result = _invoke(["facts", *tokens])
         assert result.exit_code == 0, result.output
         assert "no facts" in result.stdout
 
@@ -191,7 +199,7 @@ class TestFacts:
             assert result.exit_code == 0, result.output
             assert "{entity}..." in result.stdout
             assert "{entity...}..." not in result.stdout
-            assert "Entity name to list live facts for." in result.stdout
+            assert "Entity name to list live facts for" in result.stdout
 
 
 class TestSearch:
