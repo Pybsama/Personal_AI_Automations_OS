@@ -505,6 +505,75 @@ def test_paa_init_builds_the_base_the_embed_image_derives_from() -> None:
     )
 
 
+def test_paa_init_chown_matches_dockerfile_paa_uid_and_gid() -> None:
+    """``paa-init`` must chown ``/data`` to the exact uid:gid ``Dockerfile`` creates.
+
+    ``paa-init`` runs as root once before ``paa`` starts and chowns the
+    bind-mounted ``/data`` directory to a hard-coded ``uid:gid`` literal.
+    ``Dockerfile`` creates the ``paa`` user with a fixed uid and gid (and
+    ``Dockerfile.embed`` inherits that user wholesale). If either side moves
+    without the other, ``paa`` loses write access to its own state directory
+    and crash-loops with ``PermissionError`` at boot (issue #364).
+    """
+    dockerfile_lines = [
+        line
+        for line in (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    useradd_matches = re.findall(
+        r"^\s*(?:RUN\s+|&&\s*)useradd\b([^\n]*)",
+        "\n".join(dockerfile_lines),
+        re.MULTILINE,
+    )
+    assert len(useradd_matches) == 1, (
+        f"expected exactly one useradd line in Dockerfile, found {useradd_matches!r}"
+    )
+    useradd_args = useradd_matches[0]
+    uid_match = re.search(r"--uid[= ](\d+)\b", useradd_args)
+    assert uid_match is not None, (
+        f"Dockerfile useradd line declares no numeric --uid: {useradd_args!r}"
+    )
+    expected_uid = uid_match.group(1)
+
+    gid_arg_match = re.search(r"--gid[= ](\S+)", useradd_args)
+    assert gid_arg_match is not None, (
+        f"Dockerfile useradd line declares no --gid: {useradd_args!r}"
+    )
+    gid_token = gid_arg_match.group(1)
+    if gid_token.isdigit():
+        expected_gid = gid_token
+    else:
+        groupadd_matches = re.findall(
+            rf"\bgroupadd\b[^\n]*--gid[= ](\d+)\s+{re.escape(gid_token)}\b",
+            "\n".join(dockerfile_lines),
+        )
+        assert len(groupadd_matches) == 1, (
+            f"expected exactly one groupadd with numeric --gid for group "
+            f"{gid_token!r} in Dockerfile, found {groupadd_matches!r}"
+        )
+        expected_gid = groupadd_matches[0]
+
+    init_code = "\n".join(
+        line
+        for line in _service_block(COMPOSE, "paa-init").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    chown_matches = re.findall(
+        r"\bchown\s+(?:-R\s+)?(\d+):(\d+)\s+/data\b",
+        init_code,
+    )
+    assert len(chown_matches) == 1, (
+        f"expected exactly one numeric chown <uid>:<gid> /data in paa-init "
+        f"command, found {chown_matches!r}"
+    )
+    chown_uid, chown_gid = chown_matches[0]
+    assert (chown_uid, chown_gid) == (expected_uid, expected_gid), (
+        f"paa-init chowns /data to {chown_uid}:{chown_gid}, but Dockerfile "
+        f"creates paa with {expected_uid}:{expected_gid} — the runtime "
+        "container would crash-loop with PermissionError on /data (issue #364)"
+    )
+
+
 def test_the_boot_probe_bound_is_longer_than_the_backends_own_timeout() -> None:
     """Cancellation must be the *rare* path, not the normal one.
 
