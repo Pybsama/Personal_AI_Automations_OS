@@ -241,6 +241,54 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+_READ_CHUNK_SIZE = 64 * 1024
+
+
+def _read_bounded_bytes(path: Path, cap: int) -> bytes:
+    """Read a regular file's bytes up to ``cap``, refusing if it exceeds ``cap``.
+
+    Opens with ``O_NOFOLLOW`` where available so a symlink swapped in after
+    ``os.lstat`` cannot be followed. Reads in bounded chunks of at most
+    ``cap + 1`` bytes total, raising :class:`CaptureCapExceeded` as soon as
+    the observed size exceeds ``cap``.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SandboxError(
+                "cannot capture prior state of a non-file target",
+                path=str(path),
+            )
+        if st.st_size > cap:
+            raise CaptureCapExceeded(
+                "prior state exceeds the capture cap — refusing to read it",
+                path=str(path),
+                size=st.st_size,
+                cap=cap,
+            )
+        chunks: list[bytes] = []
+        total = 0
+        limit = cap + 1
+        while total < limit:
+            chunk = os.read(fd, min(_READ_CHUNK_SIZE, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > cap:
+                raise CaptureCapExceeded(
+                    "prior state exceeds the capture cap — refusing to read it",
+                    path=str(path),
+                    size=total,
+                    cap=cap,
+                )
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
 def capture_prior(
     workspace_root: Path,
     rel_path: str,
@@ -323,7 +371,7 @@ def capture_prior(
             cap=cap,
         )
     with per_path_lock(workspace_root, rel_path):
-        data = jailed.read_bytes()
+        data = _read_bounded_bytes(jailed, cap)
         digest = _sha256_bytes(data)
         # Store the prior bytes through the verified put (the digest the
         # descriptor pins is recomputed from the same bytes here, so a
@@ -467,7 +515,7 @@ def capture_prior_for_delete(
             cap=cap,
         )
     with per_path_lock(workspace_root, rel_path):
-        data = jailed.read_bytes()
+        data = _read_bounded_bytes(jailed, cap)
         digest = _sha256_bytes(data)
         descriptor = store_blob_bytes(data, blob_store)
     return CompensationSpec(
