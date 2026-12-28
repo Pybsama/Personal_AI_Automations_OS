@@ -9,8 +9,10 @@ standalone 10.0s library default.
 
 from __future__ import annotations
 
+import math
+import uuid
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -27,8 +29,6 @@ from paa.pipelines.acp_client import AcpExchangeFacade
 class _RecordingAcpClient:
     """Minimal AcpClient double that records timeout arguments."""
 
-    instances: ClassVar[list[_RecordingAcpClient]] = []
-
     def __init__(self, command: Any, *, policy: Any, ledger: Any = None) -> None:
         self.command = command
         self.policy = policy
@@ -38,12 +38,13 @@ class _RecordingAcpClient:
         self.prompt_timeout: float | None = None
         self.agent_capabilities: dict[str, Any] = {}
         self.closed = False
-        self.__class__.instances.append(self)
 
     async def start(self, sandbox: Any, **kwargs: Any) -> None:
         return None
 
-    async def initialize(self, *, timeout_seconds: float = _DEFAULT_TIMEOUT) -> dict[str, Any]:
+    async def initialize(
+        self, *, timeout_seconds: float = _DEFAULT_TIMEOUT
+    ) -> dict[str, Any]:
         self.init_timeout = timeout_seconds
         return {"protocolVersion": 1}
 
@@ -76,6 +77,22 @@ class _FakeRuntime:
         self.closed = True
 
 
+@pytest.fixture
+def recorded_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[_RecordingAcpClient]:
+    """Patch AcpClient with a per-test recording factory (no shared class state)."""
+    instances: list[_RecordingAcpClient] = []
+
+    def factory(*args: Any, **kwargs: Any) -> _RecordingAcpClient:
+        client = _RecordingAcpClient(*args, **kwargs)
+        instances.append(client)
+        return client
+
+    monkeypatch.setattr(acp_client_mod, "AcpClient", factory)
+    return instances
+
+
 @pytest.mark.parametrize(
     ("turn_timeout", "expected"),
     [
@@ -83,11 +100,27 @@ class _FakeRuntime:
         (45.0, 30.0),
         (30.0, 30.0),
         (15.0, 15.0),
+        (7, 7.0),
         (6.0, 6.0),
     ],
 )
-def test_handshake_timeout_for_caps_at_30s(turn_timeout: float, expected: float) -> None:
-    assert handshake_timeout_for(turn_timeout) == expected
+def test_handshake_timeout_for_caps_at_30s(
+    turn_timeout: float, expected: float
+) -> None:
+    result = handshake_timeout_for(turn_timeout)
+    assert result == expected
+    assert isinstance(result, float)
+
+
+@pytest.mark.parametrize(
+    "bad_timeout",
+    [0.0, -1.0, -0.001, math.nan, math.inf, -math.inf],
+)
+def test_handshake_timeout_for_rejects_non_positive_or_non_finite(
+    bad_timeout: float,
+) -> None:
+    with pytest.raises(ValueError, match="turn_timeout_seconds must be positive and finite"):
+        handshake_timeout_for(bad_timeout)
 
 
 @pytest.mark.parametrize(
@@ -99,13 +132,12 @@ def test_handshake_timeout_for_caps_at_30s(turn_timeout: float, expected: float)
 )
 def test_cli_acp_client_passes_derived_handshake_timeout(
     monkeypatch: pytest.MonkeyPatch,
+    recorded_clients: list[_RecordingAcpClient],
     tmp_path: Path,
     timeout_s: float,
     expected_handshake: float,
 ) -> None:
-    _RecordingAcpClient.instances.clear()
     fake_rt = _FakeRuntime()
-    monkeypatch.setattr(acp_client_mod, "AcpClient", _RecordingAcpClient)
     monkeypatch.setattr(sandbox_mod, "get_sandbox", AsyncMock(return_value=object()))
     monkeypatch.setattr(runtime_mod.Runtime, "build", AsyncMock(return_value=fake_rt))
 
@@ -126,8 +158,8 @@ def test_cli_acp_client_passes_derived_handshake_timeout(
     )
 
     assert result.exit_code == 0, result.output
-    assert len(_RecordingAcpClient.instances) == 1
-    recorded = _RecordingAcpClient.instances[0]
+    assert len(recorded_clients) == 1
+    recorded = recorded_clients[0]
     assert recorded.init_timeout == expected_handshake
     assert recorded.new_session_timeout == expected_handshake
     assert recorded.prompt_timeout == timeout_s
@@ -144,16 +176,11 @@ def test_cli_acp_client_passes_derived_handshake_timeout(
     ],
 )
 async def test_pipeline_acp_client_passes_derived_handshake_timeout(
-    monkeypatch: pytest.MonkeyPatch,
+    recorded_clients: list[_RecordingAcpClient],
     tmp_path: Path,
     timeout_s: int,
     expected_handshake: float,
 ) -> None:
-    import uuid
-
-    _RecordingAcpClient.instances.clear()
-    monkeypatch.setattr(acp_client_mod, "AcpClient", _RecordingAcpClient)
-
     journal = AsyncMock()
     journal.run_id = uuid.uuid4()
     facade = AcpExchangeFacade(
@@ -170,8 +197,8 @@ async def test_pipeline_acp_client_passes_derived_handshake_timeout(
     )
 
     assert outcome.stop_reason == "end_turn"
-    assert len(_RecordingAcpClient.instances) == 1
-    recorded = _RecordingAcpClient.instances[0]
+    assert len(recorded_clients) == 1
+    recorded = recorded_clients[0]
     assert recorded.init_timeout == expected_handshake
     assert recorded.new_session_timeout == expected_handshake
     assert recorded.prompt_timeout == float(timeout_s)

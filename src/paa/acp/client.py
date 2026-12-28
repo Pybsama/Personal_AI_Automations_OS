@@ -47,6 +47,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import math
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -118,7 +119,12 @@ _MAX_HANDSHAKE_TIMEOUT: Final = 30.0
 
 def handshake_timeout_for(turn_timeout_seconds: float) -> float:
     """Derive the ``initialize`` / ``session/new`` timeout from a turn budget."""
-    return min(_MAX_HANDSHAKE_TIMEOUT, float(turn_timeout_seconds))
+    value = float(turn_timeout_seconds)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(
+            f"turn_timeout_seconds must be positive and finite, got {turn_timeout_seconds!r}"
+        )
+    return min(_MAX_HANDSHAKE_TIMEOUT, value)
 
 #: Ledger refusal reasons are bounded, exactly as the MCP server bounds its own.
 _MAX_REASON_CHARS: Final = 200
