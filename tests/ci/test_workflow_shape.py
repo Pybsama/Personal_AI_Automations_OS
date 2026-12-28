@@ -773,3 +773,19 @@ class TestDeployDockerBuildRetry:
             assert not re.search(r"^\s*docker build\b", block, re.M), (
                 f"deploy.yml step {step_name!r} must not call bare 'docker build'"
             )
+
+    def test_no_bare_docker_build_anywhere_in_deploy_workflow(self):
+        code = _code_text(DEPLOY_WF)
+        build_lines = [
+            line.strip()
+            for line in code.splitlines()
+            if re.search(r"\bdocker\s+build\b", line)
+        ]
+        assert build_lines, "expected docker build invocations in deploy.yml"
+        bare = [
+            line for line in build_lines
+            if not re.search(r"\bretry\s+docker\s+build\b", line)
+        ]
+        assert not bare, (
+            f"deploy.yml contains bare 'docker build' invocation(s) without retry: {bare}"
+        )
