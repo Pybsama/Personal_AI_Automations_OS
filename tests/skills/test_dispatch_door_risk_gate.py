@@ -147,6 +147,21 @@ async def _register(db: Database, contract: SkillContract) -> None:
     await SkillRegistry(db).register(contract)
 
 
+async def _bind(surface: ChatExtensionSurface, contract: SkillContract) -> None:
+    """Register a native row through the chat surface's public door.
+
+    The row gets both halves a dispatchable native capability needs — the
+    adapter-table callable and the registry row — so a dispatch against it
+    reaches the USA risk gate instead of the unbound-native refusal (#435
+    keys that refusal on the catalogue's own membership rule).
+    """
+
+    async def _callable(args: dict[str, Any]) -> dict[str, Any]:
+        return {}
+
+    await surface.register_native_skill(contract, _callable)
+
+
 async def _tool_call_rows(db: Database, tool: str) -> list[dict[str, Any]]:
     """The TOOL_CALL_* payloads for one tool, straight from the ledger."""
     rows = await db.fetch_all(
@@ -203,7 +218,7 @@ class TestChatDoorRiskRefusal:
         self, tmp_path: Path, db: Database, ledger: LedgerStore
     ) -> None:
         surface = _surface(ledger, db, tmp_path / "home")
-        await _register(db, _native_contract("over-gate", risk=1.0))
+        await _bind(surface, _native_contract("over-gate", risk=1.0))
 
         session_id = uuid.uuid4()
         with pytest.raises(PermissionDeniedError, match="always-gate") as exc:
@@ -463,7 +478,7 @@ class TestLedgerClassification:
         self, tmp_path: Path, db: Database, ledger: LedgerStore
     ) -> None:
         surface = _surface(ledger, db, tmp_path / "home")
-        await _register(db, _native_contract("over-gate", risk=1.0))
+        await _bind(surface, _native_contract("over-gate", risk=1.0))
         with pytest.raises(PermissionDeniedError):
             await surface.dispatch_skill("over-gate", {}, session_id=uuid.uuid4())
 

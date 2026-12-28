@@ -988,17 +988,22 @@ class ChatExtensionSurface:
             await self._ensure_builtin_tools()
             contract = await self._registry.get(skill_name)
         if contract is not None and contract.provider == "native":
-            # Scope unbound-native refusal to built-in read-only rows (#435)
-            # so non-builtin native rows still reach the USA risk gate.
-            from paa.coder.runtime_tools import READ_ONLY_TOOLS
-
-            if contract.skill_name in READ_ONLY_TOOLS:
+            # A native row is dispatchable only when this surface's own
+            # adapter table holds its callable — the same membership rule
+            # the catalogue applies when it decides which rows to offer
+            # (#435). Keyed on the rule, not on a name allow-list, so a
+            # native row registered through the public
+            # ``register_native_skill`` door under any name gets the same
+            # honest "unknown or inactive" refusal a stale built-in row
+            # gets, instead of a PROPOSED journal row that must fail at
+            # the adapter. The ensure-builtin retry keeps a cold flag-on
+            # restart dispatchable.
+            bound = {c.skill_name for c in await self._native.discover()}
+            if contract.skill_name not in bound:
+                await self._ensure_builtin_tools()
                 bound = {c.skill_name for c in await self._native.discover()}
-                if contract.skill_name not in bound:
-                    await self._ensure_builtin_tools()
-                    bound = {c.skill_name for c in await self._native.discover()}
-                if contract.skill_name not in bound:
-                    contract = None
+            if contract.skill_name not in bound:
+                contract = None
         if contract is None:
             raise SkillContractError(
                 "skill is unknown or inactive", skill_name=skill_name
