@@ -861,6 +861,10 @@ class TestScheduleAndFileWatchAdapters:
             # shape canary so a renames above cannot strand the loop.
             assert ChannelAdapter is not None
 
+
+class TestAmbientDocsHonesty:
+    """Issue #434: keep adapter runtime tests separate from docs-wording locks."""
+
     def test_v1_guard_only_status_is_documented_honestly(self) -> None:
         """Issue #434: docs disclose guard-only v1 and FileWatchAdapter stub."""
         from pathlib import Path
@@ -875,4 +879,3 @@ class TestScheduleAndFileWatchAdapters:
         assert "FileWatchAdapter.poll()" in adr_text
         assert "guard-only v1 library" in readme_text
         assert "FileWatchAdapter.poll()" in readme_text
-
