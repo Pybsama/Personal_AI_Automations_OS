@@ -97,8 +97,9 @@ with only core dependencies installed.
 
 ### 3. No generative reasoning in the control path
 
-Routing and gating decisions are made by Python, never by a model. A model
-deciding "should this task proceed?" can be prompt-injected into proceeding.
+Routing and gating decisions are made by Python, never by a model. The one
+bounded exception is classification at intake, which cannot gate or refuse. A
+model deciding "should this task proceed?" can be prompt-injected into proceeding.
 LLMs are used for *content* (planning, critique) and never for *control*.
 
 `src/paa/agents/orchestrator.py:9`, `src/paa/agents/policy.py:7`.

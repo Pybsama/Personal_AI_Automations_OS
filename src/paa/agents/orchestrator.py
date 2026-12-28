@@ -7,9 +7,9 @@ enforces backpressure.
 Two properties are non-negotiable and shape the whole design:
 
 **No generative reasoning in the control path.** Routing decisions are made by
-Python, never by a model. A model deciding "should this task proceed?" is a
-model that can be prompt-injected into proceeding. The orchestrator uses LLMs
-for *content* (planning, critique) and never for *control*.
+Python, never by a model. The one bounded exception is classification at intake, which cannot gate
+or refuse. A model deciding "should this task proceed?" is a model that can be prompt-injected into
+proceeding. The orchestrator uses LLMs for *content* (planning, critique) and never for *control*.
 
 **Ledger before side effect.** Every phase writes its event before the work it
 describes. A crash between the event and the work is recoverable — replay
