@@ -120,6 +120,9 @@ portable contract and each client's MCP documentation says where to put it.
   that spawned the server is its only writer. `paa doctor` reports this row
   (`mcp token env`) — set/unset by name only, with the unset case naming the
   boundary (`cli/main.py:1129`).
+- Non-stdio transports fail closed: constructing or serving `MCPServer` with any
+  `transport` other than `"stdio"` refuses to start with `PaaError` unless an
+  auth token is configured (see also `SECURITY.md`).
 
 The token value never enters the ledger, and no tool payload carries a
 `token` key.

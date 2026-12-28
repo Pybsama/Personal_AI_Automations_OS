@@ -256,6 +256,41 @@ class TestTokenAuth:
         assert response["result"] == {}
         assert await h.refusal_lineages() == []
 
+    async def test_stdio_without_token_remains_allowed(self, mcp) -> None:
+        h = mcp(transport="stdio", expected_token=None)
+        await h.initialize()
+        response = await h.call("ping")
+        assert response["result"] == {}
+        assert await h.refusal_lineages() == []
+
+    @pytest.mark.parametrize("transport", ["tcp", "http", "sse", "HTTP", ""])
+    @pytest.mark.parametrize("token", [None, "", "   "])
+    def test_non_stdio_transport_without_token_fails_closed(
+        self, mcp, transport: str, token: str | None
+    ) -> None:
+        with pytest.raises(PaaError, match="requires an auth token"):
+            mcp(transport=transport, expected_token=token)
+
+    @pytest.mark.parametrize("transport", ["tcp", "http", "sse"])
+    async def test_non_stdio_transport_with_token_passes_guard_and_enforces_auth(
+        self, mcp, transport: str
+    ) -> None:
+        h = mcp(transport=transport, expected_token="t-non-stdio")
+        refused = await h.call("initialize", INITIALIZE)
+        assert error_code(refused) == AUTH_REQUIRED
+        await h.initialize(token="t-non-stdio")
+        response = await h.call("ping")
+        assert response["result"] == {}
+
+    def test_security_md_documents_mcp_trust_boundary(self) -> None:
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parents[2] / "SECURITY.md").read_text(encoding="utf-8")
+        assert "stdio spawn pipe is the trust boundary" in text
+        assert "Non-stdio transports fail closed" in text
+        assert "PAA_MCP_TOKEN" in text
+
+
 
 class _Recorder:
     """An in-memory :class:`paa.mcp.protocol.FrameSink` for the framing tests."""

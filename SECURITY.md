@@ -46,3 +46,20 @@ goes undetected, and API authentication bypasses.
 
 If a signing key may be exposed, stop using it, generate a new one, tell reviewers to replace
 their pin, and treat signatures made with the old key as unproven.
+
+## MCP server trust boundary (`paa mcp serve`)
+
+- The only supported MCP transport is **stdio**: the client spawns `paa mcp serve` as a child
+  process and communicates over stdin/stdout pipes with a single writer. There is no listening
+  socket or network listener.
+- When the token environment variable (`PAA_MCP__TOKEN_ENV`, default `PAA_MCP_TOKEN`) is unset,
+  the **stdio spawn pipe is the trust boundary** and `initialize` accepts the spawning client
+  without a token.
+- When that environment variable holds a non-empty value, every client must present the token in
+  `initialize` (`params.token`) before any other method is served. Refusals are journaled as
+  `POLICY_BLOCKED` without recording the token value.
+- **Non-stdio transports fail closed.** Constructing or serving `MCPServer` with any `transport`
+  other than `"stdio"` (for example `"tcp"`, `"http"`, or `"sse"`) refuses to start with
+  `PaaError` unless an auth token is configured — it never silently inherits the unauthenticated
+  stdio default.
+

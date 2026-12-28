@@ -475,6 +475,7 @@ class MCPServer:
         mcp_settings: MCPSettings | None = None,
         expected_token: str | None = None,
         mandate_capabilities: frozenset[Capability] | None = None,
+        transport: str = "stdio",
     ) -> None:
         self._chat = chat
         self._ledger = ledger
@@ -492,6 +493,8 @@ class MCPServer:
         self._policy_profile = policy_profile
         self._mcp_settings = mcp_settings if mcp_settings is not None else MCPSettings()
         self._expected_token = expected_token
+        self._transport = transport.strip().lower()
+        self._enforce_transport_auth()
         # The mandate seam (P2/P4): ``None`` imposes no constraint — the same
         # "tighten-only, absent means unconstrained" semantics
         # :func:`compute_grants` states.
@@ -511,6 +514,7 @@ class MCPServer:
         *,
         mcp_settings: MCPSettings | None = None,
         expected_token: str | None = None,
+        transport: str = "stdio",
     ) -> MCPServer:
         """Wire the server off a built runtime, the way the CLI builds it.
 
@@ -540,6 +544,7 @@ class MCPServer:
             policy_profile=runtime.settings.policy.profile,
             mcp_settings=mcp_settings or runtime.settings.mcp,
             expected_token=expected_token,
+            transport=transport,
         )
 
     # -- transport ---------------------------------------------------------
@@ -552,6 +557,7 @@ class MCPServer:
         reply and the loop continues, exactly the resilience contract the
         client adapter states for its own read side.
         """
+        self._enforce_transport_auth()
         while True:
             payload = await read_frame(reader)
             if payload is None:
@@ -699,9 +705,20 @@ class MCPServer:
             ),
         }
 
+    def _enforce_transport_auth(self) -> None:
+        """Fail closed: non-stdio transports must never run without an auth token."""
+        if self._transport != "stdio" and not (
+            self._expected_token and self._expected_token.strip()
+        ):
+            raise PaaError(
+                f"MCP transport {self._transport!r} requires an auth token "
+                "(configure PAA_MCP_TOKEN or pass expected_token); only 'stdio' "
+                "may run unauthenticated using the spawn pipe as its trust boundary",
+            )
+
     def _token_required(self) -> bool:
-        """Auth is on iff a token was configured at startup."""
-        return bool(self._expected_token)
+        """Auth is on for non-stdio transports and whenever a token was configured."""
+        return self._transport != "stdio" or bool(self._expected_token)
 
     async def _journal_auth_refusal(self, method: str, reason: str) -> None:
         """One refusal, one lineage — the mandate-refusal pattern.
