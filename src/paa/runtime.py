@@ -2081,15 +2081,29 @@ def _bind_coding_specialist(runtime: Runtime) -> None:
 
         tools: dict[str, Any] = dict(build_runtime_tools(runtime))
         if workspace is not None and workspace.is_dir():
-            from paa.coder.work_tools import build_work_tools
+            # ``build_work_tools`` lives in ``paa.coder.agent`` (there is no
+            # ``paa.coder.work_tools`` module) and takes the runtime itself —
+            # it pulls the sandbox off the runtime internally and merges the
+            # filesystem/shell/git catalogues bound to this one workspace
+            # into the same single ``{name: Tool}`` dict the coder loop
+            # composes through.
+            from paa.coder.agent import build_work_tools
             from paa.coder.workspace import Workspace
 
-            tools.update(build_work_tools(Workspace(workspace), sandbox=runtime.sandbox))
+            tools.update(build_work_tools(runtime, Workspace(workspace)))
         return tools
 
     coding.bind_runtime(
         ledger=runtime.ledger,
-        blob_store=getattr(runtime, "blob_store", None),
+        # A real cold-lake store, not a field the Runtime never had: the
+        # classic coder loop wires ``get_blob_store(settings.storage)``
+        # exactly so an oversized journal payload (a >8 KB tool call —
+        # ordinary coding work) is journalled as a blob instead of raising
+        # out of ``facade.think`` and aborting the whole delegation. Same
+        # degrade-never-raise factory the recovery engine's wiring uses
+        # (``_try_blob_store``); a second CAS instance over the same root
+        # is the intended use.
+        blob_store=_try_blob_store(runtime.settings),
         tools_factory=_tools_factory,
         transcript_dir=runtime.settings.home / "coder" / "transcripts",
         model_router=runtime.model_router,

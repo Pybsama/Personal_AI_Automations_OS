@@ -24,7 +24,7 @@ from typing import Any
 import structlog
 
 from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult
-from paa.agents.reasoning import ModelLike
+from paa.agents.reasoning import WORKSPACE_METADATA_KEY, ModelLike
 from paa.coder.agent import MUTATING_RUNTIME_TOOLS
 from paa.coder.hooks import HookRegistry
 from paa.coder.journal import LedgerToolJournal
@@ -79,6 +79,23 @@ _PERMISSION_MODE_MAP: dict[PermissionMode, CoderPermissionMode] = {
     PermissionMode.AUTO: CoderPermissionMode.ACCEPT_EDITS,
     PermissionMode.SAFE: CoderPermissionMode.ACCEPT_EDITS,
 }
+
+
+def _ws_path_from(raw: Any) -> Path | None:
+    """Normalise one workspace source value into a ``Path``, or ``None``.
+
+    The metadata seam carries the projected workspace as a string
+    (``orchestrator.py`` sets ``state.workspace_path``); the payload
+    override and the constructor seam may carry either form. Anything
+    else — ``None``, an empty or blank string, a non-path value — is no
+    workspace rather than a raise: the specialist then runs on the bare
+    runtime catalogue, exactly as a task that declared nothing.
+    """
+    if isinstance(raw, Path):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        return Path(raw.strip())
+    return None
 
 
 class _ModelLikeToolAdapter:
@@ -209,18 +226,28 @@ class CodingSpecialist(Agent):
         if model_router is not None and self._model_router is None:
             self._model_router = model_router
 
-    def _resolve_workspace(self, message: AgentMessage) -> tuple[Path | None, Workspace | None]:
-        raw_ws = message.payload.get("workspace")
-        ws_path: Path | None = None
-        if isinstance(raw_ws, Path):
-            ws_path = raw_ws
-        elif isinstance(raw_ws, str) and raw_ws.strip():
-            ws_path = Path(raw_ws.strip())
-        elif self._workspace_path is not None:
+    def _resolve_workspace(
+        self, message: AgentMessage, ctx: AgentContext
+    ) -> tuple[Path | None, Workspace | None]:
+        """Resolve the jail this delegation works in — the standard seam first.
+
+        Resolution order: the task's declared workspace on
+        ``ctx.metadata[WORKSPACE_METADATA_KEY]`` — the seam the orchestrator
+        sets from the task's projected workspace and ``AgentContext.child()``
+        copies to every delegated child, so the specialist reads the code the
+        delegated task is about — then an explicit ``payload["workspace"]``
+        override, then the workspace the composition root threaded in at
+        construction. A path that is not a directory resolves the tools seam
+        to the bare runtime catalogue but still carries the path to the
+        caller.
+        """
+        ws_path = _ws_path_from(ctx.metadata.get(WORKSPACE_METADATA_KEY))
+        if ws_path is None:
+            ws_path = _ws_path_from(message.payload.get("workspace"))
+        if ws_path is None:
             ws_path = self._workspace_path
         if ws_path is None:
             return None, None
-        from paa.coder.workspace import Workspace
 
         return ws_path, Workspace(ws_path) if ws_path.is_dir() else None
 
@@ -245,7 +272,7 @@ class CodingSpecialist(Agent):
                 }
             )
 
-        ws_path, workspace_obj = self._resolve_workspace(message)
+        ws_path, workspace_obj = self._resolve_workspace(message, ctx)
         tools = self._resolve_tools(ws_path)
         tool_names = tuple(tools.keys()) if tools else CODING_TOOL_NAMES
         adapter = _ModelLikeToolAdapter(
