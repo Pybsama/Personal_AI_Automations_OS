@@ -326,9 +326,7 @@ class PlainChat:
     async def _setup_session(self) -> None:
         """Create or resume the session (same degrade as the TUI's setup)."""
         if self._session_id is None:
-            self._session_id = await self._wiring.service.create_session(
-                name=self._initial_name, mandate_ref="plain-chat"
-            )
+            self._session_id = await _create_session(self._wiring.service, name=self._initial_name, mandate_ref="plain-chat")
             self._session_name = self._initial_name
             self._session_name_source = (
                 NAME_SOURCE_USER if self._initial_name else None
@@ -343,9 +341,7 @@ class PlainChat:
         except SessionNotFoundError as exc:
             # A bad --resume id must not brick the loop: say what happened,
             # start fresh — the same degrade :meth:`ChatApp.setup_session` takes.
-            self._session_id = await self._wiring.service.create_session(
-                name=self._initial_name, mandate_ref="plain-chat"
-            )
+            self._session_id = await _create_session(self._wiring.service, name=self._initial_name, mandate_ref="plain-chat")
             self._session_name = self._initial_name
             self._session_name_source = (
                 NAME_SOURCE_USER if self._initial_name else None
@@ -387,7 +383,7 @@ class PlainChat:
         ``name`` (#62) is the operator's word for the fresh lineage —
         ``/new planning`` — written as its first ``CHAT_SESSION_NAMED`` row.
         """
-        sid = await self._wiring.service.create_session(name=name, mandate_ref="plain-chat")
+        sid = await _create_session(self._wiring.service, name=name, mandate_ref="plain-chat")
         self._session_id = sid
         self._session_name = name
         self._session_name_source = NAME_SOURCE_USER if name else None
