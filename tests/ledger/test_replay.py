@@ -570,6 +570,34 @@ class TestStepAttemptsProjection:
         proj = replay(events)
         assert proj.step_attempts == {3: 3, 5: 2}
 
+    def test_a_task_wide_execution_failure_does_not_fold_step_attempts(self) -> None:
+        """The orchestrator's task-wide ``EXECUTION_FAILED`` is not step-scoped.
+
+        It carries the task-level ``EXECUTION_STARTED`` count as its
+        ``attempt`` and no discriminator, while its payload can still name
+        the failing step (``PaaError.to_payload`` keeps ``step_index``) —
+        folding that row would write the task's count into the step's
+        budget: here ``step_attempts[2]`` would read 7, not the 3 the step
+        actually used. Only a row carrying the ``step-N`` discriminator
+        moves the map.
+        """
+        cid = uuid.uuid4()
+        events = [
+            make(cid, EventType.TASK_REQUESTED, version=1),
+            *[
+                make(cid, EventType.EXECUTION_STARTED, version=v, step_index=2).model_copy(
+                    update={"attempt": n, "discriminator": "step-2"}
+                )
+                for v, n in ((2, 0), (3, 1), (4, 2))
+            ],
+            make(cid, EventType.EXECUTION_FAILED, version=5, step_index=2).model_copy(
+                update={"attempt": 6}
+            ),
+        ]
+        proj = replay(events)
+        assert proj.step_attempts == {2: 3}
+        assert proj.attempts == 3
+
     def test_json_snapshot_string_keys_round_trip(self) -> None:
         from paa.ledger.replay import TaskProjection
 
