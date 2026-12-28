@@ -91,6 +91,11 @@ _LOG_READ_CHUNK_BYTES = 65536
 #: up without a restart, long enough that a dashboard redraw is free.
 _IMAGE_PRESENCE_TTL_SECONDS = 60.0
 
+#: Short cooldown after an indeterminate image-presence probe failure so
+#: repeated ``run()`` calls do not re-spawn ``_probe()`` and ``docker image
+#: inspect`` on every call, while still recovering promptly after the blip.
+_IMAGE_PROBE_INDETERMINATE_COOLDOWN_SECONDS = 5.0
+
 #: Matches the ledger's ``allocated_worker_image`` default so the recorded
 #: image and the executed image cannot drift apart.
 DEFAULT_IMAGE = "paa/base_worker:v4.1"
@@ -310,6 +315,9 @@ class DockerSandbox(Sandbox):
         #: inspect`` per keystroke is a cost with no benefit.
         self._image_present_at: float | None = None
         self._image_present_value: bool | None = None
+        #: Monotonic deadline until which an indeterminate healthcheck result is
+        #: reused before re-probing, avoiding a probe storm on every ``run()``.
+        self._indeterminate_until: float | None = None
         #: The image's declared ``USER``, as the daemon reports it. Read once
         #: per backend instance; it is the fallback identity when the
         #: workspace's owner cannot be used. ``None`` means "not read yet".
@@ -326,6 +334,46 @@ class DockerSandbox(Sandbox):
         silently fakes it for every other coroutine running in the process.
         """
         return await asyncio.create_subprocess_exec(*args, **kwargs)
+
+    async def _capture_outcome(
+        self,
+        *args: str,
+        stderr: int = asyncio.subprocess.DEVNULL,
+    ) -> tuple[tuple[int, bytes, bytes] | None, bool]:
+        """Run a command, capture its output, and report whether it timed out.
+
+        Returns ``(result, timed_out)`` where ``result`` is ``None`` when the
+        command could not be spawned (``timed_out=False``) or overran
+        :data:`_HEALTHCHECK_TIMEOUT_SECONDS` (``timed_out=True``).
+        """
+        try:
+            proc = await self._exec(
+                *args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr,
+            )
+        except OSError:
+            return None, False
+        try:
+            stdout, err = await asyncio.wait_for(
+                proc.communicate(), timeout=_HEALTHCHECK_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            # The child is still running. Kill it: a probe that outlives its
+            # timeout leaves a process behind and holds the event loop's
+            # transport table open.
+            await self._reap(proc)
+            return None, True
+        except asyncio.CancelledError:
+            # The wait was cancelled from the outside — the boot sequence
+            # gave up on the probe. The child is *still* running, and the
+            # cancellation is the one path that arrives with no timeout of
+            # its own to reap it, so it has to be handled explicitly.
+            # Without this, every boot against a wedged daemon leaked a
+            # `docker version` process.
+            await self._reap(proc)
+            raise
+        return (proc.returncode if proc.returncode is not None else -1, stdout, err), False
 
     async def _capture(
         self,
@@ -347,34 +395,8 @@ class DockerSandbox(Sandbox):
         to ``PROCESS``. A bug in the containment path must never look like
         a weaker configuration choice.
         """
-        try:
-            proc = await self._exec(
-                *args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=stderr,
-            )
-        except OSError:
-            return None
-        try:
-            stdout, err = await asyncio.wait_for(
-                proc.communicate(), timeout=_HEALTHCHECK_TIMEOUT_SECONDS
-            )
-        except TimeoutError:
-            # The child is still running. Kill it: a probe that outlives its
-            # timeout leaves a process behind and holds the event loop's
-            # transport table open.
-            await self._reap(proc)
-            return None
-        except asyncio.CancelledError:
-            # The wait was cancelled from the outside — the boot sequence
-            # gave up on the probe. The child is *still* running, and the
-            # cancellation is the one path that arrives with no timeout of
-            # its own to reap it, so it has to be handled explicitly.
-            # Without this, every boot against a wedged daemon leaked a
-            # `docker version` process.
-            await self._reap(proc)
-            raise
-        return proc.returncode if proc.returncode is not None else -1, stdout, err
+        result, _ = await self._capture_outcome(*args, stderr=stderr)
+        return result
 
     def host_path(self, path: Path | str) -> PurePosixPath:
         """Translate a path this process knows into one the *host* knows.
@@ -595,6 +617,13 @@ class DockerSandbox(Sandbox):
         facts["image_present"] = await self._image_present()
         return facts
 
+    async def _exists_outcome(self, kind: str, name: str) -> tuple[bool | None, bool]:
+        """Like :meth:`_exists`, also reporting whether the inspect timed out."""
+        result, timed_out = await self._capture_outcome("docker", kind, "inspect", name)
+        if result is None:
+            return None, timed_out
+        return result[0] == 0, False
+
     async def _exists(self, kind: str, name: str) -> bool | None:
         """Ask the daemon whether a named object exists.
 
@@ -603,10 +632,8 @@ class DockerSandbox(Sandbox):
         "absent", and the two demand different responses from a caller, so
         they are not collapsed here.
         """
-        result = await self._capture("docker", kind, "inspect", name)
-        if result is None:
-            return None
-        return result[0] == 0
+        exists, _ = await self._exists_outcome(kind, name)
+        return exists
 
     async def _network_exists(self, name: str) -> bool:
         """Whether the daemon has a network with this name.
@@ -620,6 +647,26 @@ class DockerSandbox(Sandbox):
         exists = await self._exists("network", name)
         # Cannot tell: let Docker produce the real error.
         return True if exists is None else exists
+
+    async def _image_present_outcome(self) -> tuple[bool | None, bool]:
+        """Like :meth:`_image_present`, also reporting whether the probe timed out."""
+        now = time.monotonic()
+        if (
+            self._image_present_at is not None
+            and now - self._image_present_at < _IMAGE_PRESENCE_TTL_SECONDS
+        ):
+            return self._image_present_value, False
+        observed_at = self._image_present_at
+        value, timed_out = await self._exists_outcome("image", self._image)
+        if value is not None:
+            self._image_present_at = time.monotonic()
+            self._image_present_value = value
+        elif self._image_present_at == observed_at:
+            # Do not cache a failed probe, and do not clobber a newer
+            # determinate entry written concurrently while we awaited.
+            self._image_present_at = None
+            self._image_present_value = None
+        return value, timed_out
 
     async def _image_present(self) -> bool | None:
         """Whether the daemon has the image the sandbox would run.
@@ -638,22 +685,7 @@ class DockerSandbox(Sandbox):
         cost with no benefit. The TTL is short enough that an image built
         after the first probe still shows up.
         """
-        now = time.monotonic()
-        if (
-            self._image_present_at is not None
-            and now - self._image_present_at < _IMAGE_PRESENCE_TTL_SECONDS
-        ):
-            return self._image_present_value
-        value = await self._exists("image", self._image)
-        if value is not None:
-            self._image_present_at = now
-            self._image_present_value = value
-        else:
-            # Do not cache a failed probe: callers (including healthcheck's
-            # retry and subsequent healthcheck()/run() calls) must re-probe
-            # rather than reuse an indeterminate failure for the full TTL.
-            self._image_present_at = None
-            self._image_present_value = None
+        value, _ = await self._image_present_outcome()
         return value
 
     async def healthcheck(self) -> bool:
@@ -671,38 +703,49 @@ class DockerSandbox(Sandbox):
 
         The image refusal is only on a **determinate absence**: a presence
         probe that itself failed (``None`` — "could not tell") is retried
-        once; if it is still indeterminate, the backend does not refuse a
-        daemon that just answered, logs a distinct warning, and leaves
-        ``_healthy`` unset so subsequent calls re-probe instead of caching
-        healthy forever.
+        once only when it failed fast (not on timeout, to stay inside the
+        outer probe bound); if it is still indeterminate, the backend does
+        not refuse a daemon that just answered, logs a distinct warning,
+        leaves ``_healthy`` unset, and applies a short cooldown so repeated
+        ``run()`` calls recover without spawning a probe storm.
         """
         if self._healthy is not None:
             return self._healthy
+        if self._indeterminate_until is not None:
+            if time.monotonic() < self._indeterminate_until:
+                return True
+            self._indeterminate_until = None
         if not await self._probe():
             self._healthy = False
             return self._healthy
-        present = await self._image_present()
-        if present is None:
-            present = await self._image_present()
+        present, timed_out = await self._image_present_outcome()
+        if present is None and not timed_out:
+            present, timed_out = await self._image_present_outcome()
         if present is False:
             log.warning(
                 "sandbox.docker.unavailable",
                 image=self._image,
                 reason="the daemon answered but the image is not present",
             )
+            self._indeterminate_until = None
             self._healthy = False
             return self._healthy
         if present is None:
             log.warning(
                 "sandbox.docker.image_probe_failed",
                 image=self._image,
+                timed_out=timed_out,
                 reason=(
                     "the daemon answered but the image presence probe failed "
                     "(indeterminate); not caching healthy"
                 ),
             )
             self._healthy = None
+            self._indeterminate_until = (
+                time.monotonic() + _IMAGE_PROBE_INDETERMINATE_COOLDOWN_SECONDS
+            )
             return True
+        self._indeterminate_until = None
         self._healthy = True
         return self._healthy
 

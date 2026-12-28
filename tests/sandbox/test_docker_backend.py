@@ -617,23 +617,89 @@ async def test_healthcheck_persistent_image_probe_failure_not_cached_and_logs(
     assert inspect_calls == 2
     assert sb._healthy is None
     assert sb._image_present_at is None
+    assert sb._image_present_value is None
+    assert sb._indeterminate_until is not None
     probe_warnings = [
         e for e in captured if e.get("event") == "sandbox.docker.image_probe_failed"
     ]
     assert probe_warnings, captured
     assert probe_warnings[0]["image"] == sb._image
+    assert probe_warnings[0]["timed_out"] is False
     assert "indeterminate" in probe_warnings[0]["reason"]
     assert not [e for e in captured if e.get("event") == "sandbox.docker.unavailable"]
 
-    # Subsequent healthcheck() MUST re-probe rather than trust a cached True.
+    # During the short indeterminate cooldown, repeated calls do not storm the daemon.
     fail_inspect = False
+    assert await sb.healthcheck() is True
+    assert inspect_calls == 2
+
+    # Once the cooldown expires, healthcheck() MUST re-probe rather than trust a cached True.
+    sb._indeterminate_until = time.monotonic() - 1.0
     with structlog.testing.capture_logs() as captured_next:
         assert await sb.healthcheck() is False
 
     assert inspect_calls == 3
     assert sb._healthy is False
+    assert sb._indeterminate_until is None
     unavailable = [e for e in captured_next if e.get("event") == "sandbox.docker.unavailable"]
     assert unavailable, captured_next
+
+
+async def test_healthcheck_does_not_retry_timed_out_image_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A timed-out image inspect is NOT retried (avoids doubling the 20s probe budget)."""
+    sb = DockerSandbox(SandboxSettings())
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(docker_backend, "_HEALTHCHECK_TIMEOUT_SECONDS", 0.01)
+    inspect_calls = 0
+
+    async def slow_inspect(*args: object, **_kwargs: object) -> Any:
+        nonlocal inspect_calls
+        if "version" in args:
+            return _FakeProc(b"29.9.0")
+        if "image" in args and "inspect" in args:
+            if "--format" in args:
+                return _FakeProc(b"paa\n")
+            inspect_calls += 1
+            return _SlowProc()
+        return _FakeProc(b"{}")
+
+    monkeypatch.setattr(sb, "_exec", slow_inspect)
+
+    with structlog.testing.capture_logs() as captured:
+        assert await sb.healthcheck() is True
+
+    assert inspect_calls == 1
+    assert sb._healthy is None
+    assert sb._image_present_at is None
+    assert sb._image_present_value is None
+    assert sb._indeterminate_until is not None
+    probe_warnings = [
+        e for e in captured if e.get("event") == "sandbox.docker.image_probe_failed"
+    ]
+    assert probe_warnings, captured
+    assert probe_warnings[0]["timed_out"] is True
+    assert "indeterminate" in probe_warnings[0]["reason"]
+
+
+async def test_image_present_failure_does_not_clobber_newer_cache_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed probe must not wipe a newer determinate result written concurrently."""
+    sb = DockerSandbox(SandboxSettings())
+    newer_ts = time.monotonic()
+
+    async def failing_that_races(*_args: object, **_kwargs: object) -> _FakeProc:
+        # Simulate another coroutine completing with a determinate True while we waited.
+        sb._image_present_at = newer_ts
+        sb._image_present_value = True
+        raise OSError("late inspect failure")
+
+    monkeypatch.setattr(sb, "_exec", failing_that_races)
+    assert await sb._image_present() is None
+    assert sb._image_present_at == newer_ts
+    assert sb._image_present_value is True
 
 
 async def test_the_doctor_still_says_reachable_when_the_health_check_says_no(
