@@ -237,8 +237,8 @@ def create_app(runtime: Runtime) -> FastAPI:
             )
         return TaskSubmitResponse(correlation_id=str(cid), phase="QUEUED", queued=True)
 
-    # Unlike the by-id reads, these enumerate every open task and its goal,
-    # so they require the token.
+    # Enumerate every open task and its goal — requires the bearer token
+    # (matching every other data-returning read route).
     @app.get("/tasks", response_model=list[TaskSummaryView], dependencies=_auth)
     async def list_tasks(
         phase: TaskPhase | None = None,
@@ -255,7 +255,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     ) -> list[OpenGateView]:
         return await list_open_gates(runtime.ledger, limit=limit)
 
-    @app.get("/tasks/{correlation_id}", response_model=TaskStatusResponse)
+    @app.get("/tasks/{correlation_id}", response_model=TaskStatusResponse, dependencies=_auth)
     async def task_status(correlation_id: str) -> TaskStatusResponse:
         cid = _parse_uuid(correlation_id)
         await _require_task_lineage(cid)
@@ -317,7 +317,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         return {"status": "recorded"}
 
     # -- ledger (explainability) --------------------------------------
-    @app.get("/ledger/{correlation_id}", response_model=list[LedgerEventView])
+    @app.get("/ledger/{correlation_id}", response_model=list[LedgerEventView], dependencies=_auth)
     async def ledger(correlation_id: str) -> list[LedgerEventView]:
         cid = _parse_uuid(correlation_id)
         events = await runtime.ledger.read_correlation(cid)
@@ -385,7 +385,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     from paa.memory.creator import MemoryCreator
     from paa.memory.facts import FactRepository
 
-    @app.get("/memory/facts", response_model=list[FactView])
+    @app.get("/memory/facts", response_model=list[FactView], dependencies=_auth)
     async def list_facts(entity: str | None = None) -> list[FactView]:
         """Live facts for an entity, ranked by effective confidence."""
         if not await _admit(runtime, essential=False):
@@ -405,7 +405,7 @@ def create_app(runtime: Runtime) -> FastAPI:
             for f in facts
         ]
 
-    @app.get("/memory/search", response_model=list[FactView])
+    @app.get("/memory/search", response_model=list[FactView], dependencies=_auth)
     async def search_facts(q: str) -> list[FactView]:
         """Keyword fallback over fact predicates and object values."""
         if not await _admit(runtime, essential=False):
@@ -428,7 +428,7 @@ def create_app(runtime: Runtime) -> FastAPI:
             for f in facts
         ]
 
-    @app.get("/memory/signals", response_model=list[SignalView])
+    @app.get("/memory/signals", response_model=list[SignalView], dependencies=_auth)
     async def list_signals(status: str | None = None) -> list[SignalView]:
         """Cold-lake signals, optionally filtered by sync_status."""
         if not await _admit(runtime, essential=False):
