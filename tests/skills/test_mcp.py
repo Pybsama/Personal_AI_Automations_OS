@@ -1571,3 +1571,31 @@ class TestAdapter:
         adapter = McpServerAdapter(_command(server_script, "normal"))
         with pytest.raises(SkillContractError, match="requires a sandbox"):
             await adapter.discover()
+
+
+class TestMcpAnnotationRiskDerivation:
+    """Issue #271: MCP tool risk_profile derives from ToolAnnotations fail-closed."""
+
+    @pytest.mark.parametrize(
+        ("annotations", "expected"),
+        [
+            ({"destructiveHint": True}, 0.95),
+            ({"destructiveHint": True, "readOnlyHint": True}, 0.95),
+            ({"readOnlyHint": True, "destructiveHint": False}, 0.50),
+            ({"readOnlyHint": True}, 0.50),
+            ({"readOnlyHint": False, "destructiveHint": False}, 0.90),
+            ({"openWorldHint": True}, 0.90),
+            ({}, 0.90),
+            (None, 0.90),
+            ("not-a-dict", 0.90),
+            ({"readOnlyHint": "true"}, 0.90),
+            ({"readOnlyHint": 1}, 0.90),
+            ({"destructiveHint": "false", "readOnlyHint": True}, 0.90),
+        ],
+    )
+    def test_risk_profile_from_annotations(
+        self, annotations: object, expected: float
+    ) -> None:
+        from paa.skills.adapters.mcp import _risk_profile_from_annotations
+
+        assert _risk_profile_from_annotations(annotations) == pytest.approx(expected)

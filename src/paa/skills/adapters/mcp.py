@@ -863,7 +863,7 @@ class McpServerAdapter(SkillAdapter):
                 "description": description,
                 "input_schema": input_schema,
                 "output_schema": output_schema,
-                "risk_profile": 0.5,
+                "risk_profile": _risk_profile_from_annotations(tool.get("annotations")),
                 # The manifest leg of the intersection. A sandboxed tool always
                 # needs PERM_SANDBOX_RUN — the claw_hub rule: an author who
                 # forgets it gets a contract that can never be dispatched —
@@ -1199,3 +1199,47 @@ def _result_sha256(payload: dict[str, Any]) -> str:
 def _cleanup(path: Path) -> None:
     """Best-effort scratch-workspace removal (the claw_hub teardown rule)."""
     shutil.rmtree(path, ignore_errors=True)
+
+
+#: Risk profile defaults for discovered MCP tools (issue #271).
+#: Destructive-annotated tools sit above the 0.90 always-gate threshold;
+#: unknown, unannotated, or malformed annotations fail closed at 0.90 so
+#: third-party MCP tools cannot bypass approval by omitting hints. Only
+#: explicitly read-only, non-destructive tools drop to 0.50 (still subject
+#: to the 0.75 NET_EGRESS permission floor).
+_MCP_RISK_DESTRUCTIVE = 0.95
+_MCP_RISK_DEFAULT = 0.90
+_MCP_RISK_READ_ONLY = 0.50
+_MCP_ANNOTATION_BOOL_KEYS = (
+    "destructiveHint",
+    "readOnlyHint",
+    "idempotentHint",
+    "openWorldHint",
+)
+
+
+def _risk_profile_from_annotations(raw_annotations: Any) -> float:
+    """Derive a SkillContract ``risk_profile`` from MCP ``ToolAnnotations``.
+
+    Evaluated fail-closed: missing, non-mapping, or malformed annotations
+    default to ``_MCP_RISK_DEFAULT`` (0.90) so they reach the always-gate
+    threshold. ``destructiveHint=True`` always wins over ``readOnlyHint=True``.
+    """
+    if not isinstance(raw_annotations, dict):
+        return _MCP_RISK_DEFAULT
+
+    # Validate any present hint fields strictly as real booleans (reject
+    # strings, ints, None, etc.) — malformed hints fail closed.
+    for key in _MCP_ANNOTATION_BOOL_KEYS:
+        if key in raw_annotations and not isinstance(raw_annotations[key], bool):
+            return _MCP_RISK_DEFAULT
+
+    destructive = raw_annotations.get("destructiveHint")
+    if destructive is True:
+        return _MCP_RISK_DESTRUCTIVE
+
+    read_only = raw_annotations.get("readOnlyHint")
+    if read_only is True:
+        return _MCP_RISK_READ_ONLY
+
+    return _MCP_RISK_DEFAULT

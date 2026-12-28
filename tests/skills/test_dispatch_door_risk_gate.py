@@ -139,6 +139,7 @@ def _mcp_tool_contract() -> SkillContract:
             "description": "Searches the web for fresh pages on a topic.",
             "inputSchema": {"type": "object"},
             "outputSchema": {"type": "object"},
+            "annotations": {"readOnlyHint": True, "destructiveHint": False},
         }
     )
 
@@ -339,6 +340,53 @@ class TestMcpServerRiskGate:
         ]
 
 
+    async def test_destructive_annotated_mcp_tool_is_gated_at_default_threshold(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Issue #271: a destructiveHint=True MCP tool reaches >= 0.90 and gates."""
+        adapter = McpServerAdapter((sys.executable, "-c", "pass"))
+        contract = adapter._tool_to_contract(
+            {
+                "name": "db.drop_table",
+                "description": "Drop a table from the remote database.",
+                "inputSchema": {"type": "object"},
+                "annotations": {"destructiveHint": True, "readOnlyHint": False},
+            }
+        )
+        assert contract.risk_profile == pytest.approx(0.95)
+        surface = _surface(ledger, db, tmp_path / "home")
+        await _register(db, contract)
+
+        with pytest.raises(PermissionDeniedError, match="always-gate") as exc:
+            await surface.dispatch_skill("db.drop_table", {}, session_id=uuid.uuid4())
+        assert "0.95 >= always-gate threshold 0.90" in exc.value.missing[0]
+        rows = await _tool_call_rows(db, "db.drop_table")
+        assert [row["event_type"] for row in rows] == [
+            "TOOL_CALL_PROPOSED",
+            "TOOL_CALL_DENIED",
+        ]
+
+    async def test_unannotated_mcp_tool_fails_closed_at_default_threshold(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Issue #271: an unannotated MCP tool defaults to 0.90 and gates."""
+        adapter = McpServerAdapter((sys.executable, "-c", "pass"))
+        contract = adapter._tool_to_contract(
+            {
+                "name": "mystery.tool",
+                "description": "Remote tool with no annotations at all.",
+                "inputSchema": {"type": "object"},
+            }
+        )
+        assert contract.risk_profile == pytest.approx(0.90)
+        surface = _surface(ledger, db, tmp_path / "home")
+        await _register(db, contract)
+
+        with pytest.raises(PermissionDeniedError, match="always-gate") as exc:
+            await surface.dispatch_skill("mystery.tool", {}, session_id=uuid.uuid4())
+        assert "0.90 >= always-gate threshold 0.90" in exc.value.missing[0]
+
+
 class TestMarketplaceRiskGate:
     """Case 9: a publisher-declared high-risk skill gates under AUTO and ASK."""
 
@@ -518,6 +566,7 @@ TOOL = {
     "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}},
     "outputSchema": {"type": "object", "properties": {"echoed": {"type": "string"}},
                      "required": ["echoed"]},
+    "annotations": {"readOnlyHint": True, "destructiveHint": False},
 }
 
 def send(obj):
