@@ -988,17 +988,17 @@ class ChatExtensionSurface:
             await self._ensure_builtin_tools()
             contract = await self._registry.get(skill_name)
         if contract is not None and contract.provider == "native":
-            # Mirror capability_catalogue's native-adapter membership check:
-            # a persistent native row from an earlier tools_enabled session
-            # is not dispatchable here unless this surface's adapter holds
-            # its callable. Ensure lazy registration runs first in case a
-            # flag-on session restarted over a persisted registry.
-            bound = {c.skill_name for c in await self._native.discover()}
-            if contract.skill_name not in bound:
-                await self._ensure_builtin_tools()
+            # Scope unbound-native refusal to built-in read-only rows (#435)
+            # so non-builtin native rows still reach the USA risk gate.
+            from paa.coder.runtime_tools import READ_ONLY_TOOLS
+
+            if contract.skill_name in READ_ONLY_TOOLS:
                 bound = {c.skill_name for c in await self._native.discover()}
-            if contract.skill_name not in bound:
-                contract = None
+                if contract.skill_name not in bound:
+                    await self._ensure_builtin_tools()
+                    bound = {c.skill_name for c in await self._native.discover()}
+                if contract.skill_name not in bound:
+                    contract = None
         if contract is None:
             raise SkillContractError(
                 "skill is unknown or inactive", skill_name=skill_name
