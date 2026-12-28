@@ -45,7 +45,6 @@ from paa.pipelines.builtin import (
     _MAX_FINDING_CHARS,
     BuiltinPipelineFacade,
     BuiltinPlanExecuteCritique,
-    CapabilityNotServedError,
     StageAgents,
     _ledger_safe,
 )
@@ -454,7 +453,7 @@ class TestTheServedTable:
         ``TestGrantedButUnservedDoors`` — this table is the third leg,
         the one the registry's registration check stands on (#411).
         """
-        assert BuiltinPipelineFacade.SERVED_CAPABILITIES == frozenset(
+        assert frozenset(
             {
                 Capability.CALL_AGENT,
                 Capability.GATE,
@@ -463,7 +462,7 @@ class TestTheServedTable:
                 Capability.COMMIT,
                 Capability.SUB_RUN,
             }
-        )
+        ) == BuiltinPipelineFacade.SERVED_CAPABILITIES
 
 
 class _RecordingHost:
