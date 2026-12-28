@@ -237,7 +237,12 @@ class ThreadJournal:
         )
 
     async def harness_swapped(
-        self, *, from_harness: str, to_harness: str, after_segment: str
+        self,
+        *,
+        from_harness: str,
+        to_harness: str,
+        after_segment: str,
+        ordinal: int | None = None,
     ) -> LedgerEvent:
         """Append ``THREAD_HARNESS_SWAPPED`` — the transition row.
 
@@ -247,6 +252,16 @@ class ThreadJournal:
         opens the new stint. Three rows, three facts — collapsing them
         into one would lose the question ``paa thread show`` answers with
         them: what ran, when it stopped, and what took over.
+
+        ``ordinal`` (#306) is for a swap that does *not* open a new segment
+        (the API's swap route): the engine's verb always runs a fresh segment
+        after the row, so ``after_segment`` advances and the
+        ``swap:<after_segment>:<to_harness>`` key never repeats — a swap
+        without a segment freezes ``after_segment``, and A→B→A would collide
+        the third row onto the first's key (the store suppresses it, and the
+        thread's ``default_harness`` changes on disk with no ledger row for
+        it). The ordinal keeps each such swap a distinct logical event;
+        ``None`` — the engine path — mints exactly the key it always did.
         """
         payload: dict[str, Any] = {
             "v": 1,
@@ -255,8 +270,11 @@ class ThreadJournal:
             "to_harness": to_harness,
             "after_segment": after_segment,
         }
+        discriminator = f"swap:{after_segment}:{to_harness}"
+        if ordinal is not None:
+            discriminator = f"{discriminator}:{ordinal}"
         return await self._append(
             EventType.THREAD_HARNESS_SWAPPED,
             payload,
-            f"swap:{after_segment}:{to_harness}",
+            discriminator,
         )

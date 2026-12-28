@@ -1349,7 +1349,18 @@ class ChatSettings(BaseModel):
     #: Whether ``/model save`` may persist ``PAA_CHAT__MODEL`` into ``.env``
     #: (default off; operator must opt in).
     save_model_choice: bool = False
+
+    #: Whether the chat surfaces offer the task-tools door (#306): a narrow,
+    #: bearer-authenticated HTTP client for the ingestion API the CLI uses
+    #: (submit parked-for-approval, status, thread harness swap, agent
+    #: steering message). Default off — the door is an operator opt-in, and
+    #: a chat boot without it is exactly the chat that always was.
     task_tools_enabled: bool = False
+
+    #: The door's base URL. ``None`` (the default) derives it from the flat
+    #: API bind ``api_host`` / ``api_port`` (127.0.0.1:8787) — the address
+    #: ``paa serve`` actually listens on — so the default needs no operator
+    #: input; an explicit value wins for a non-default topology.
     api_base_url: str | None = None
 
     #: The persisted palette the TUI doors boot through (issue #61):

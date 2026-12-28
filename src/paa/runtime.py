@@ -710,6 +710,7 @@ class Runtime:
         target_agent: str | None = None,
         mandate: Mandate | None = None,
         pipeline: str | None = None,
+        pending_approval: bool = False,
     ) -> CorrelationId:
         """Record a task and return its lineage id. Does not execute it.
 
@@ -744,6 +745,15 @@ class Runtime:
         A refusal is its own lineage (no work proceeded under it). Its
         correlation id is carried in the exception's ``details`` so the
         caller can find the refusal record again.
+
+        ``pending_approval`` records the task parked on the human gate —
+        ``AWAITING_HUMAN_ATTESTATION`` lands inside the orchestrator's
+        submit, *before* the queue leg, and no queue message is minted, so
+        an ambient daemon (``paa serve``) cannot claim and run it: the
+        release path — ``clear_human_gate`` — is the only door back into
+        flight (#306). It is a refusal-grade combination with ``run``-style
+        synchronous execution at the API edge, which checks the pair
+        before calling here.
         """
         effective = effective_policy_version(self.settings.policy)
         resolved = mandate if mandate is not None else implicit_mandate(self.settings.policy)
@@ -789,7 +799,8 @@ class Runtime:
                 target_agent=target_agent,
                 mandate=resolved,
                 pipeline=pipeline,
-            )
+            ),
+            pending_approval=pending_approval,
         )
 
     async def _refuse_mandate(self, mandate: Mandate, *, reason: str) -> CorrelationId:

@@ -225,6 +225,8 @@ The chat surface (SPEC 2 §3.1 C4.1–C4.3), offline-first by default.
 | `last_k_turns` | `6` (ge=0) | How many of this session's recent turns the bundle carries |
 | `recall_k` | `5` (ge=0) | How many semantic facts a turn's recall may consult |
 | `persona` | `"You are PAA, a local-first assistant with persistent memory."` | First thing packed into every bundle and first thing a small ceiling evicts |
+| `task_tools_enabled` | `False` | The #306 task-tools door: a narrow, bearer-authenticated HTTP client for the ingestion API (submit parked-for-approval, status, thread harness swap, agent steering message). Off by default — an operator opt-in; a chat boot with it off is exactly the chat that always was |
+| `api_base_url` | `None` | The door's base URL. `None` derives it from the flat API bind (`api_host`/`api_port`, 127.0.0.1:8787 — where `paa serve` listens); an explicit value wins for a non-default topology |
 
 ### `EffectsSettings` (`PAA_EFFECTS__*`)
 
@@ -253,7 +255,7 @@ never rests on an unbounded read.
 | `PAA_MODELS__*` | pydantic-settings | Model providers |
 | `PAA_QUEUE__*` | pydantic-settings | Queue/backpressure |
 | `PAA_OBSERVABILITY__*` | pydantic-settings | Logging/tracing |
-| `PAA_CHAT__*` | pydantic-settings | Chat surface (model, budget, session fence) |
+| `PAA_CHAT__*` | pydantic-settings | Chat surface (model, budget, session fence, task-tools door) |
 | `PAA_MCP__*` | pydantic-settings | MCP server (token env name, default session) |
 | `PAA_EFFECTS__*` | pydantic-settings | Effect prior-state capture cap (`max_capture_bytes`, the row above) |
 | `PAA_API_HOST` / `PAA_API_PORT` | pydantic-settings | API bind |

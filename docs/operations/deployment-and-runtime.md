@@ -26,7 +26,7 @@ live-server run still needs a pass (parity + backend verification pending).
 
 ## Runtime startup
 
-Programmatic: `Runtime.build()` (`src/paa/runtime.py:1395`):
+Programmatic: `Runtime.build()` (`src/paa/runtime.py:1406`):
 1. `Settings()` → `ensure_directories()` creates all state dirs
    (`config.py:1600`).
 2. `Database` connects + applies `schema_sqlite.sql`.
@@ -38,9 +38,9 @@ Programmatic: `Runtime.build()` (`src/paa/runtime.py:1395`):
 6. `_build_agents()` constructs planner, policy, worker, critic, context
    builders, router (`runtime.py:1975`).
 7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1913`).
-8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1581`).
+8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1592`).
 9. `boot_recovery()` runs `RecoveryEngine.boot_sweep()` before accepting work
-   (`runtime.py:1354`).
+   (`runtime.py:1365`).
 
 CLI one-shot commands build a `Runtime`, do one thing, print, and close
 (`cli/main.py:133`). `paa serve` builds one `Runtime`, starts the `Daemon` and

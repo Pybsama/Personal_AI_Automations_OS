@@ -509,11 +509,18 @@ def apply_tier_event(state: dict[str, str], event: LedgerEvent) -> dict[str, str
 #: no phase and are never terminal, and a thread-only history projects to the
 #: initial phase. The thread's own state (segments, packet hashes) lives in
 #: the thread record beside the chain, not in TaskProjection.
+#: #306 — TASK_STEERING_MESSAGE is operator guidance to a task's planner or
+#: executor, recorded by the API's message route. It is informational on the
+#: task lineage exactly like USER_CORRECTION is — it moves no phase, closes
+#: nothing, and never counts as a correction: the reflection engine reads
+#: only the event type, so the steering signal stays out of the friction
+#: tally entirely by being its own type (see core/types.py's member note).
 _NO_PHASE_CHANGE = frozenset(
     {
         EventType.HUMAN_GATE_CLEARED,
         EventType.VALIDATION_FAILED,
         EventType.USER_CORRECTION,
+        EventType.TASK_STEERING_MESSAGE,
         EventType.MODEL_ESCALATED,
         EventType.RECOVERY_REPLAY_COMPLETED,
         EventType.TIER_DEMOTED,

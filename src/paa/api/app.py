@@ -204,6 +204,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             raise HTTPException(
                 status_code=429, detail="runtime under backpressure; retry shortly"
             )
+        # Refused *before* submit so the combination leaves zero trace: a
+        # lineage minted and then refused (the shape this used to be) is a
+        # parked task on the ledger the caller was told nothing about.
+        if body.pending_approval and body.run:
+            raise HTTPException(
+                status_code=422,
+                detail="pending_approval cannot be combined with run=True",
+            )
         # The client's mandate asserts the requester and basis only; the
         # server stamps the effective policy version, so the authority
         # cannot claim a policy the runtime never had (N2.4). A refused
@@ -223,11 +231,19 @@ def create_app(runtime: Runtime) -> FastAPI:
                 workspace_path=body.workspace_path,
                 target_agent=body.target_agent,
                 mandate=mandate,
+                pending_approval=body.pending_approval,
             )
         except PaaError as exc:
             raise HTTPException(status_code=409, detail=redact(str(exc))) from exc
         if body.pending_approval:
-            return await _park_pending_approval(runtime, cid, run=body.run)
+            # The ``AWAITING_HUMAN_ATTESTATION`` row landed inside
+            # ``Runtime.submit`` — before the queue leg — so no queue
+            # message for this lineage exists for an ambient daemon to
+            # claim (#306): parked means parked on every path, not only the
+            # ones without a daemon. The release door is the gate route.
+            return TaskSubmitResponse(
+                correlation_id=str(cid), phase="AWAITING_HUMAN", queued=False
+            )
         if body.run:
             phase = (await runtime.run(cid)).phase.value
             return TaskSubmitResponse(correlation_id=str(cid), phase=phase, queued=False)
@@ -568,29 +584,6 @@ def _parse_uuid(value: str) -> uuid.UUID:
         raise HTTPException(status_code=400, detail="invalid correlation id") from exc
 
 
-async def _park_pending_approval(
-    runtime: Runtime, cid: uuid.UUID, *, run: bool
-) -> TaskSubmitResponse:
-    from fastapi import HTTPException
-
-    from paa.core.types import EventType
-    from paa.ledger.events import LedgerEvent
-
-    if run:
-        raise HTTPException(
-            status_code=422,
-            detail="pending_approval cannot be combined with run=True",
-        )
-    await runtime.ledger.append(
-        LedgerEvent.create(
-            cid,
-            EventType.AWAITING_HUMAN_ATTESTATION,
-            payload={"reason": "submitted pending human approval", "source": "api"},
-        )
-    )
-    return TaskSubmitResponse(correlation_id=str(cid), phase="AWAITING_HUMAN", queued=False)
-
-
 from paa.api.schemas import (  # noqa: E402
     TaskMessageRequest,
     TaskMessageResponse,
@@ -615,25 +608,56 @@ def _register_chat_task_routes(
     async def swap_thread_harness(
         thread_id: str, body: ThreadSwapRequest
     ) -> ThreadSwapResponse:
+        from paa.core.types import EventType
         from paa.thread.errors import ThreadError
         from paa.thread.harness import get_binding
         from paa.thread.journal import ThreadJournal
-        from paa.thread.record import load_thread, save_thread
+        from paa.thread.record import ThreadStatus, load_thread, save_thread
 
         _parse_uuid(thread_id)
         try:
             thread = load_thread(runtime.settings.home, thread_id)
+        except ThreadError as exc:
+            raise HTTPException(status_code=404, detail=redact(str(exc))) from exc
+        try:
             get_binding(body.to_harness, require_verified=True)
         except ThreadError as exc:
             raise HTTPException(status_code=404, detail=redact(str(exc))) from exc
-        from_harness = thread.default_harness or (
-            thread.segments[-1].harness if thread.segments else "none"
+        # The same two refusals the engine's swap verb makes (engine.py's
+        # ``_refuse_closed`` / "nothing to swap from"): a closed thread takes
+        # no further harness, and a thread with no segments has no stint for
+        # the handover row to name — 409 over 404 because both are a conflict
+        # with the thread's state, not an unknown thread.
+        if thread.status is ThreadStatus.CLOSED:
+            raise HTTPException(
+                status_code=409,
+                detail="the thread is closed — no further segments",
+            )
+        if not thread.segments:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "nothing to swap from — run a segment on the thread first"
+                ),
+            )
+        from_harness = thread.default_harness or thread.segments[-1].harness
+        after_segment = thread.segments[-1].segment_id
+        # This route swaps without running a segment, so ``after_segment``
+        # stays frozen across repeat swaps — the A→B→A→B cycle the review
+        # pinned — and the journal's swap:<after_segment>:<to_harness> key
+        # collides on every second round trip. The ordinal (one more than the
+        # swaps this lineage already carries) keeps each swap a distinct
+        # logical event; the engine path, which always opens a new segment
+        # after the row, passes no ordinal and keeps the key it always minted.
+        events = await runtime.ledger.read_correlation(thread.correlation_id())
+        ordinal = 1 + sum(
+            1 for e in events if e.event_type is EventType.THREAD_HARNESS_SWAPPED
         )
-        after_segment = thread.segments[-1].segment_id if thread.segments else "initial"
         await ThreadJournal(runtime.ledger, thread.correlation_id()).harness_swapped(
             from_harness=from_harness,
             to_harness=body.to_harness,
             after_segment=after_segment,
+            ordinal=ordinal,
         )
         thread.default_harness = body.to_harness
         save_thread(runtime.settings.home, thread)
@@ -656,10 +680,25 @@ def _register_chat_task_routes(
 
         cid = _parse_uuid(correlation_id)
         await require_task_lineage(cid)
+        # TASK_STEERING_MESSAGE, not USER_CORRECTION: the correction event is
+        # the reflection engine's friction signal, and guidance to a planner
+        # or executor mid-flight is not friction — tallied as corrections,
+        # every steered domain would drift toward the high-friction
+        # classification. Idempotency: the ordinal rides the ``attempt`` slot
+        # (the record_correction house pattern) so each message after the
+        # first mints a distinct key and lands — the attempt=0/
+        # discriminator=None shape suppressed all but the first row while the
+        # route still answered ``recorded: true``.
+        events = await runtime.ledger.read_correlation(cid)
+        ordinal = sum(
+            1 for e in events if e.event_type is EventType.TASK_STEERING_MESSAGE
+        )
         await runtime.ledger.append(
             LedgerEvent.create(
                 cid,
-                EventType.USER_CORRECTION,
+                EventType.TASK_STEERING_MESSAGE,
+                agent_role=body.target,
+                attempt=ordinal,
                 payload={
                     "v": 1,
                     "target": body.target,

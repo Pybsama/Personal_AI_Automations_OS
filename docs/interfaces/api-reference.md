@@ -17,12 +17,12 @@ minimal install.
 | Bind host | `Settings.api_host` / `--host` flag | `127.0.0.1` (loopback enforced by validator unless `PAA_ALLOW_NON_LOOPBACK=1`) |
 | Bind port | `Settings.api_port` / `--port` flag | `8787` |
 
-`api_host` validator: `config.py:476` (`_enforce_loopback`).
+`api_host` validator: `config.py:1564` (`_enforce_loopback`).
 
 ## Endpoints
 
 ### `GET /health`
-**Handler:** `api/app.py:147`
+**Handler:** `api/app.py:160`
 **Response:** `HealthResponse` (`api/schemas.py:165`)
 ```json
 {
@@ -40,7 +40,7 @@ minimal install.
 `open_tasks` = `len(await runtime.ledger.open_correlations(limit=10_000))`.
 
 ### `POST /tasks`
-**Handler:** `api/app.py:107`
+**Handler:** `api/app.py:202`
 **Request:** `TaskRequestBody` (`api/schemas.py:52`)
 ```json
 {
@@ -49,19 +49,28 @@ minimal install.
   "required_slots": ["string", ...] | null,
   "workspace_path": "string | null",
   "target_agent": "string | null",
-  "run": false
+  "run": false,
+  "pending_approval": false
 }
 ```
 **Behavior:**
 1. Calls `_admit(runtime, essential=False)`; if the queue is deep (SHEDDING),
    returns **HTTP 429** "runtime under backpressure; retry shortly"
-   (`api/app.py:511`).
+   (`api/app.py:532`).
 2. `runtime.submit(goal, modality, required_slots, workspace_path,
    target_agent)` → writes `TASK_REQUESTED` + `TASK_QUEUED`, enqueues to the
    queue, returns `correlation_id` (`src/paa/runtime.py:703`, `src/paa/agents/orchestrator.py:429`).
 3. If `body.run` is true: `runtime.run(cid)` drives to terminal; returns
    `queued=False` and the final phase. Otherwise returns `queued=True`,
    `phase="QUEUED"`.
+4. `pending_approval: true` (the #306 chat task-tools door's posture) parks
+   the task inside submit — the `AWAITING_HUMAN_ATTESTATION` row lands
+   **before the queue leg** and no queue message is minted, so an ambient
+   daemon (`paa serve`) can never claim and auto-execute it; the response is
+   `phase="AWAITING_HUMAN"`, `queued=false`, and the gate route
+   (`POST /tasks/{id}/gate`) is the one door back into flight.
+   `run=true` + `pending_approval=true` is refused **422 before submit**, so
+   the combination leaves zero trace.
 
 **Response:** `TaskSubmitResponse` (`api/schemas.py:68`)
 ```json
@@ -69,7 +78,7 @@ minimal install.
 ```
 
 ### `GET /tasks/{correlation_id}`
-**Handler:** `api/app.py:237`
+**Handler:** `api/app.py:253`
 **Response:** `TaskStatusResponse` (`api/schemas.py:82`)
 ```json
 {
@@ -91,7 +100,7 @@ minimal install.
 for the projection. Invalid UUID → 400.
 
 ### `POST /tasks/{correlation_id}/gate`
-**Handler:** `api/app.py:260`
+**Handler:** `api/app.py:274`
 **Request:** `GateRequest` (`api/schemas.py:89`) `{ "approved": bool, "note": "string|null", "approver": {"kind", "id"} }` (approver required; asserted, not authenticated)
 **Behavior:** `runtime.orchestrator.clear_human_gate(cid, approved, note, approver)`.
 409 if the task is not awaiting human attestation (`PaaError`). Returns the
@@ -101,13 +110,32 @@ Only an external caller reaches this; nothing in the automated path can clear
 its own gate (`src/paa/agents/orchestrator.py:707`).
 
 ### `POST /tasks/{correlation_id}/correction`
-**Handler:** `api/app.py:177`
+**Handler:** `api/app.py:292`
 **Body:** `{ "correction": "string" }` (arbitrary dict; reads `.get("correction", "")`)
 **Behavior:** `runtime.orchestrator.record_correction(cid, correction)` → writes
-`USER_CORRECTION` event. Returns 202 `{"status": "recorded"}`.
+`USER_CORRECTION` event — the reflection engine's friction signal. Returns 202
+`{"status": "recorded"}`.
+
+### `POST /tasks/{correlation_id}/message`
+**Handler:** `api/app.py:675`
+**Body:** `{ "target": "planner"|"executor", "content": "string (min 1)" }`
+**Behavior:** writes a `TASK_STEERING_MESSAGE` ledger event on the task's
+lineage (`agent_role` = the target, the message's ordinal on the `attempt`
+slot, so every message lands as its own row). Deliberately **not**
+`USER_CORRECTION` — that type is the self-improvement loop's friction signal,
+and steering guidance is not friction. Returns 200 with `recorded: true`.
+
+### `POST /threads/{thread_id}/swap`
+**Handler:** `api/app.py:608`
+**Body:** `{ "to_harness": "string (min 1)", "reason": "string|null" }`
+**Behavior:** swaps the thread's `default_harness`, journaling one
+`THREAD_HARNESS_SWAPPED` row per swap (a per-swap ordinal keeps repeat swaps
+distinct under the journal's idempotency key). Refuses **409** a closed
+thread and a thread with no segments — the same refusals the engine's swap
+verb makes. Returns `{thread_id, from_harness, to_harness}`.
 
 ### `GET /ledger/{correlation_id}`
-**Handler:** `api/app.py:301`
+**Handler:** `api/app.py:315`
 **Response:** list of `LedgerEventView` (`api/schemas.py:154`)
 ```json
 [
@@ -119,7 +147,7 @@ its own gate (`src/paa/agents/orchestrator.py:707`).
 explainability endpoint — walk the causal chain backwards via `causation_id`.
 
 ### `POST /signals`
-**Handler:** `api/app.py:327`
+**Handler:** `api/app.py:343`
 **Request:** `SignalRequest` (`api/schemas.py:112`)
 ```json
 { "channel": "string (min 1)", "payload": {...}, "external_id": "string|null" }
@@ -131,11 +159,11 @@ explainability endpoint — walk the causal chain backwards via `causation_id`.
 **Behavior:**
 1. `_admit(runtime, essential=False)` → 429 under backpressure.
 2. Builds `SignalRepository` over `runtime.db` + cold-lake CAS
-   (`_signal_repo`, `api/app.py:537`); 503 if cold lake not configured.
+   (`_signal_repo`, `api/app.py:553`); 503 if cold lake not configured.
 3. `repo.record(channel, payload, external_id)` → idempotent insert that
    reports insert-winner vs incumbent atomically
    (`SignalRecordResult.created`).
-4. `duplicate` is `not created` (`api/app.py:358`) — exactly one racing
+4. `duplicate` is `not created` (`api/app.py:374`) — exactly one racing
    redelivery of one `(channel, external_id)` answers `false`, even with
    both requests in flight before either writes (#292).
 
@@ -146,12 +174,14 @@ FastAPI):
 
 | Schema | Fields | File |
 |---|---|---|
-| `TaskRequestBody` | goal, modality?, required_slots?, workspace_path?, target_agent?, run (bool, default false) | `schemas.py:52` |
+| `TaskRequestBody` | goal, modality?, required_slots?, workspace_path?, target_agent?, run (bool, default false), pending_approval (bool, default false) | `schemas.py:52` |
 | `TaskSubmitResponse` | correlation_id, phase, queued | `schemas.py:68` |
 | `TaskStatusResponse` | correlation_id, phase, modality, plan_steps, completed_steps, current_step_index, attempts, tokens_consumed, awaiting_reason?, policy_reason?, errors[], is_terminal | `schemas.py:82` |
 | `GateRequest` | approved, note? | `schemas.py:89` |
 | `SignalRequest` | channel, payload, external_id? | `schemas.py:112` |
 | `SignalResponse` | signal_id, channel, duplicate | `schemas.py:112` |
+| `ThreadSwapRequest` / `ThreadSwapResponse` | to_harness (+reason?); thread_id, from_harness, to_harness (#306) | `schemas.py:188` |
+| `TaskMessageRequest` / `TaskMessageResponse` | target (planner\|executor), content; correlation_id, target, recorded (#306) | `schemas.py:203` |
 | `LedgerEventView` | sequence_id?, state_version?, event_type, agent_role?, recorded_at, payload | `schemas.py:154` |
 | `HealthResponse` | status, version, backends{}, open_tasks | `schemas.py:165` |
 
@@ -159,26 +189,27 @@ FastAPI):
 
 | Status | Condition | Source |
 |---|---|---|
-| 400 | Invalid correlation_id UUID | `_parse_uuid` (`api/app.py:557`) |
-| 404 | No such task (head is None / no events) | `task_status` (`api/app.py:237`), `ledger` (`api/app.py:301`) |
-| 409 | Task not awaiting human gate | `clear_gate` (`api/app.py:260`) |
-| 429 | Queue under backpressure (SHEDDING) | `_admit` (`api/app.py:511`) |
-| 503 | Cold lake not configured | `ingest_signal` (`api/app.py:421`) |
+| 400 | Invalid correlation_id UUID | `_parse_uuid` (`api/app.py:578`) |
+| 404 | No such task (head is None / no events) | `task_status` (`api/app.py:253`), `ledger` (`api/app.py:315`) |
+| 409 | Task not awaiting human gate; closed/segmentless thread swap | `clear_gate` (`api/app.py:274`), `swap_thread_harness` (`api/app.py:631`) |
+| 429 | Queue under backpressure (SHEDDING) | `_admit` (`api/app.py:532`) |
+| 503 | Cold lake not configured | `ingest_signal` (`api/app.py:351`) |
 
 Backpressure: essential control-plane traffic is always admitted; only
 discretionary ingestion (`/tasks` without `run`? actually all task submission and signals)
-is shed when depth ≥ `shed_load_depth` (`api/app.py:511`, `backpressure.py:115`).
+is shed when depth ≥ `shed_load_depth` (`api/app.py:532`, `backpressure.py:115`).
 
 ## Authentication / authorization
 
 None. The API is single-user, loopback-only. Access control is enforced by
-`Settings.api_host` loopback validation (`config.py:476`) and the network
+`Settings.api_host` loopback validation (`config.py:1564`) and the network
 topology (Docker publishes no host ports; only the ingestion API on
 `127.0.0.1:8787`, `AGENTS.md:132`).
 
 ## Verification status
 
-- All seven endpoints are implemented with handlers in `api/app.py`.
+- All documented endpoints are implemented with handlers in `api/app.py`
+  (the #306 chat task-tools routes among them).
 - `create_app` is tested via `tests/api/` (27 tests per README).
 - The API does not implement pagination, rate limiting beyond backpressure, or
   API keys — these are absent by design (single-user, loopback).

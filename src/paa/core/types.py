@@ -176,6 +176,23 @@ class EventType(str, enum.Enum):
     USER_CORRECTION = "USER_CORRECTION"
     MODEL_ESCALATED = "MODEL_ESCALATED"
 
+    # -- operator steering (#306) ------------------------------------------
+    # A steering message from the operator to a running task's planner or
+    # executor (the API's POST /tasks/{id}/message). Deliberately NOT
+    # USER_CORRECTION: that type is the reflection engine's friction signal
+    # (improvement/reflection.py tallies one per domain per event, and
+    # observability/runs.py joins it into the correction rate), and guidance
+    # mid-flight is not friction — recording steering as corrections would
+    # push every steered domain toward the high-friction classification the
+    # self-improvement loop acts on. It maps to `_NO_PHASE_CHANGE` in
+    # ledger/replay.py (never `_PHASE_MAP`) and is not in TERMINAL_EVENTS:
+    # a message neither closes a lineage nor advances its phase. Idempotency
+    # (ADR-0008): the message's ordinal within the lineage rides the
+    # `attempt` slot — the record_correction house pattern — so every
+    # message after the first mints a distinct key and lands, where the
+    # discriminator-less shape suppressed all but the first.
+    TASK_STEERING_MESSAGE = "TASK_STEERING_MESSAGE"
+
     # -- lifecycle ---------------------------------------------------------
     TASK_ABANDONED = "TASK_ABANDONED"
 

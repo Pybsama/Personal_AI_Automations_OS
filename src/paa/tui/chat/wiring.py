@@ -506,20 +506,37 @@ def _extension_surface(runtime: Runtime) -> ChatExtensionSurface | None:
 
 
 def _task_tools_door(runtime: Runtime, settings: ChatSettings) -> ChatTaskTools | None:
-    """Build the optional HTTP task-tools door when ``chat.task_tools_enabled`` is on (#306)."""
+    """Build the optional HTTP task-tools door when ``chat.task_tools_enabled`` is on (#306).
+
+    Degrade-never-raise, the ``_extension_surface`` shape: a door that
+    cannot be built (no token to authenticate with, a settings field gone
+    missing) costs the chat its task tools, never its boot — the same rule
+    the extension surface states for its own substrate.
+    """
     if not settings.task_tools_enabled:
         return None
-    from paa.api.auth import ensure_api_token
-    from paa.chat.task_tools import ChatTaskTools
+    try:
+        from paa.api.app import resolve_api_token
+        from paa.chat.task_tools import ChatTaskTools
 
-    api_cfg = getattr(runtime.settings, "api", None)
-    host = getattr(api_cfg, "host", "127.0.0.1")
-    port = getattr(api_cfg, "port", 8420)
-    base_url = settings.api_base_url or f"http://{host}:{port}"
-    token = ensure_api_token(runtime.settings.home)
-    return ChatTaskTools(
-        runtime.ledger,
-        base_url=base_url,
-        api_token=token,
-        blob_store=getattr(runtime, "blob_store", None),
-    )
+        # The bind ``paa serve`` actually listens on: the flat Settings
+        # fields ``api_host`` / ``api_port`` (default 127.0.0.1:8787 —
+        # there is no ``settings.api`` sub-object), so the door's default
+        # base URL is the address the ingestion API is on. The token is the
+        # one that same app resolves (``PAA_API_TOKEN``, else the
+        # ``PAA_HOME/api-token`` file, generated mode 0600 if absent), so
+        # the door and the API it calls agree on the bearer credential
+        # without a second resolution path to drift.
+        base_url = settings.api_base_url or (
+            f"http://{runtime.settings.api_host}:{runtime.settings.api_port}"
+        )
+        token = resolve_api_token(runtime.settings.home, runtime.settings.api_token)
+        return ChatTaskTools(
+            runtime.ledger,
+            base_url=base_url,
+            api_token=token,
+            blob_store=getattr(runtime, "blob_store", None),
+        )
+    except Exception as exc:
+        log.warning("chat_tui.task_tools_door_unavailable", error=str(exc))
+        return None
