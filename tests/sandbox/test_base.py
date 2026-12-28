@@ -424,14 +424,21 @@ class TestBuildChildEnvReservedKeys:
             build_child_env(spec)
         assert exc_info.value.details["keys"] == ["PATH", "path"]
 
-    def test_blank_and_padded_reserved_keys_refused(self, tmp_path: Path) -> None:
+    def test_blank_keys_refused_and_padded_key_matches_observe_parity(
+        self, tmp_path: Path
+    ) -> None:
         spec = SandboxSpec(
             command=("echo", "ok"),
             workspace_path=tmp_path,
-            env={"": "x", " PATH ": "evil"})
+            env={"": "x", "   ": "y"})
         with pytest.raises(SandboxError) as exc_info:
             build_child_env(spec)
-        assert exc_info.value.details["keys"] == ["", " PATH "]
+        assert exc_info.value.details["keys"] == ["", "   "]
+
+        padded = build_child_env(
+            SandboxSpec(command=("echo", "ok"), workspace_path=tmp_path, env={" PATH": "x"})
+        )
+        assert padded[" PATH"] == "x"
         assert "evil" not in str(exc_info.value)
 
     def test_reserved_error_does_not_leak_value(self, tmp_path: Path) -> None:

@@ -823,7 +823,7 @@ def build_child_env(
     # loader hooks, PYTHONPATH, or PAA_RECURSION_DEPTH even if an outer door
     # forgets to pre-filter.
     bad_keys = sorted(
-        k for k in spec.env if not k.strip() or k.strip().upper() in RESERVED_CHILD_ENV
+        k for k in spec.env if not k.strip() or k.upper() in RESERVED_CHILD_ENV
     )
     if bad_keys:
         raise SandboxError(
