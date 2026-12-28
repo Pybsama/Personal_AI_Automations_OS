@@ -244,6 +244,23 @@ def _adapter(
     return adapter, factory_argv
 
 
+def _skip_version_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neutralize the runner's version probe for the real vendor bindings.
+
+    The shipped ``opencode`` row carries a ``version_range``, so the shared
+    ``HarnessRunner.prepare`` probes the installed CLI through a one-shot
+    sandbox run — which ``_RecordingSandbox`` deliberately refuses (the fake
+    client never spawns, and these tests pin the child env, not the probe).
+    The fake ``fake-alpha`` row declares no range, so the default contexts
+    need no such patch.
+    """
+
+    async def _no_probe(self: HarnessBinding, sandbox: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(HarnessBinding, "verify_installed_version", _no_probe)
+
+
 class TestHappyPath:
     async def test_end_turn_completes_and_attests_the_turn(self, tmp_path, ledger) -> None:
         client = _FakeAcpClient(
@@ -286,6 +303,7 @@ class TestHappyPath:
         monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         monkeypatch.setenv("UNRELATED_HOST_SECRET", "top-secret-value")
         monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
+        _skip_version_probe(monkeypatch)
 
         opencode_manifest = shipped_registry().get("opencode")
         client = _FakeAcpClient()
@@ -323,6 +341,7 @@ class TestHappyPath:
         monkeypatch.delenv("XDG_STATE_HOME", raising=False)
         monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
+        _skip_version_probe(monkeypatch)
 
         opencode_manifest = shipped_registry().get("opencode")
         client = _FakeAcpClient()

@@ -244,11 +244,21 @@ async def test_acp_adapter_delegates_prepare_to_injected_runner(tmp_path: Path) 
     result = await adapter.invoke(ctx)
     assert result.outcome == InvocationOutcome.COMPLETED
     assert len(runner.prepared_requests) == 1  # type: ignore[attr-defined]
-    assert client.started_env == {"SAFE_VAR": "yes"}
+    # The ACP child's env is the release overlaid with the binding's own
+    # resolution — the fake row's attribution markers ride it (#422) — and
+    # the adapter hands the merged form to the runner as its override.
+    assert client.started_env == {
+        "SAFE_VAR": "yes",
+        "PAA_THREAD_ID": "corr-1",
+        "PAA_THREAD_SEGMENT": "inv-1",
+    }
     ctx_empty = replace(ctx, env_release={})
     result2 = await adapter.invoke(ctx_empty)
     assert result2.outcome == InvocationOutcome.COMPLETED
-    assert client.started_env == {}
+    assert client.started_env == {
+        "PAA_THREAD_ID": "corr-1",
+        "PAA_THREAD_SEGMENT": "inv-1",
+    }
 
 
 @pytest.mark.asyncio
