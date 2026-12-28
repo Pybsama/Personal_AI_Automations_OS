@@ -932,19 +932,16 @@ def test_the_postgres_healthcheck_quotes_variable_interpolations() -> None:
     )
 
     quoted_token = re.compile(
-        r'"\${1,2}(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"'
-        r"|'\${1,2}(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)'"
+        r'"\$\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"'
     )
     for var in ("POSTGRES_USER", "POSTGRES_DB"):
-        pattern = (
-            rf'(?:"\${{1,2}}(?:\{{{var}\}}|{var})"|\'\${{1,2}}(?:\{{{var}\}}|{var})\')'
-        )
+        pattern = rf'"\$\$(?:\{{{var}\}}|{var})"'
         assert re.search(pattern, raw), (
-            f"the postgres healthcheck does not quote {var}: {raw!r}"
+            f"the postgres healthcheck does not use double-quoted $${var}: {raw!r}"
         )
 
     remainder = quoted_token.sub("", raw)
     assert "$" not in remainder, (
-        f"the postgres healthcheck contains unquoted variable interpolation(s): {raw!r}"
+        f"the postgres healthcheck contains unquoted or improperly quoted "
+        f"variable interpolation(s): {raw!r}"
     )
-
