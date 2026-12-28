@@ -18,7 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, "/home/z/my-project/Personal_AI_Automations_OS/src")
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
 
 from paa.acp.client import AcpClient
 from paa.coder.permissions import ToolPermissionPolicy
@@ -26,7 +27,6 @@ from paa.core.types import PermissionMode
 from paa.sandbox.base import SandboxResult
 from paa.sandbox.subprocess_backend import SubprocessSandbox
 
-REPO = Path("/home/z/my-project/Personal_AI_Automations_OS")
 STUB = REPO / "scripts/acp_stub_agent.py"
 REPORT = REPO / "docs/agent-ops/reports/acp-live-smoke-20261221.md"
 
