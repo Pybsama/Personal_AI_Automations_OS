@@ -49,35 +49,9 @@ def _phase_colour(phase: TaskPhase, theme: Theme) -> str:
 
 
 def render_help(theme: Theme = DEFAULT_THEME) -> Panel:
-    lines = [
-        "paa tui — command reference",
-        "",
-        "new <goal>          submit a task and let the agent work",
-        "drive <id>          drive a queued task to completion right now",
-        # #119: the cancel command and the Ctrl+C contract are commands a
-        # reader of help must see to discover the abort path at all — the
-        # same reason the quit spellings are all listed (see #145).
-        "cancel              abort the in-flight drive",
-        "Ctrl+C              aborts the in-flight drive; at the prompt it quits",
-        "status <id>         show the projection of a lineage",
-        "ledger <id>         walk the event chain for <id>",
-        "gate <id> [--approve|--reject]   clear or reject a human gate",
-        "doctor              show which backends are live",
-        "refresh / r         refresh this snapshot",
-        "help                this message",
-        "dashboard refreshes after each command; status/ledger accept historical IDs",
-        # Every spelling the dispatcher answers with QUIT is listed here
-        # (#145): a user who reads help must see the same set the input
-        # accepts — the test pins the two surfaces together. The next line
-        # states the input model the issue tripped over: `q` is prompt
-        # input that quits only once Enter submits it.
-        "q / :q / :quit / quit / exit / quit!   exit the dashboard",
-        "press Enter to submit a command; Ctrl+D also leaves",
-        "",
-        "Tip: ``ledger`` shows every event in chronological order — that's the "
-        "'explain why' view.",
-    ]
-    body = Text("\n".join(lines), style=theme.colour("dashboard.text"))
+    from paa.tui.commands import dashboard_help_lines
+
+    body = Text("\n".join(dashboard_help_lines()), style=theme.colour("dashboard.text"))
     return Panel(
         body, title="[bold]help[/bold]", border_style=theme.colour("dashboard.border")
     )

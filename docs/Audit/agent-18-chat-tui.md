@@ -56,7 +56,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 5. **Memory integration call sites**: facade.recall (src/paa/chat/loop.py:1284-1294, MEMORY_RECALL_CONSULTED), episodic_turns fence (718-747), remember (637-716, user extracted / assistant episodic-only), _consult_semantic probes (796-825), quarantine exclusion (807-814; context_bundle.py:423-424).
 6. **Skill feedback loop**: parse_skill_directive (src/paa/chat/loop.py:338-362) -> bounded rounds (1117-1139) -> dispatch_skill (extensions.py:953-1059: TOOL_CALL_PROPOSED -> USA dispatch -> TOOL_CALL_DENIED/FAILED/after) -> render_skill_result (344-363, bounded 4000 chars).
 7. **Console install/activate**: screens.py:1354-1475 (discover -> install) and screens.py:1588-1605 (activate) -> ConsoleService.install (console.py:448-465) -> ChatExtensionSurface.install (extensions.py:565-645, five gates, zero-trace refusal).
-8. **Dashboard TUI (`paa tui`)**: run_tui loop (src/paa/tui/runner.py:850-966) -> dispatch (dispatcher.py:53-186) -> _execute gate/new/drive (672-778) -> clear_human_gate (orchestrator.py:1182-1253).
+8. **Dashboard TUI (`paa tui`)**: run_tui loop (src/paa/tui/runner.py:850-966) -> dispatch (dispatcher.py:54-186) -> _execute gate/new/drive (672-778) -> clear_human_gate (orchestrator.py:1182-1253).
 9. **Edge traces**: 10k-turn resume (bounded transcript window, widgets virtualization, full-lineage fold per send); huge paste (render bounded at 100k chars, prompt unbounded — src/paa/chat/loop.py:1075-1081); multibyte/CJK (render.py sanitize + Text.wrap display cells); rapid Enter (screens.py:208-228 clears input, sync guard in send_turn); tool output echo (sanitize at every block boundary — except plain deltas, see F-18-04).
 
 ## Findings
@@ -282,7 +282,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Category: ux
 - Component: paa.tui.chat.app
 - Location: src/paa/tui/chat/app.py:869-915 (the resume scan `_scan_session_turns`: `iter_by_channel(CHAT_CHANNEL, newest_first=True)` walked channel-wide with `limit=_RESUME_WINDOW * 2` when filed — it now breaks at `max_matches` session matches, which is the fix this finding asked for), same pattern at src/paa/tui/chat/app.py:1325-1335 for `/context` turns (`_recent_turns`)
-- Root cause: The bounded-window design (src/paa/tui/chat/app.py:137-140) is honest about the cap but the scan is channel-global, so a busy install with many sessions can show far fewer than 500 of this session's turns — without any "older history not shown" note.
+- Root cause: The bounded-window design (src/paa/tui/chat/app.py:138-141) is honest about the cap but the scan is channel-global, so a busy install with many sessions can show far fewer than 500 of this session's turns — without any "older history not shown" note.
 - Trigger: Resume a 500-turn session after other sessions wrote >1000 newer signals.
 - Expected: A per-session note when the window was truncated short of the available history (or a session-filtered query).
 - Actual: Silent partial history; the session cards above it still report full turn counts.

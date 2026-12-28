@@ -68,6 +68,7 @@ from paa.tui.chat.render import (
     truncate_cells,
 )
 from paa.tui.chat.wiring import ChatWiring
+from paa.tui.commands import Surface, resolve_command, slash_help_map
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Mapping
@@ -86,19 +87,10 @@ _PROMPT: Final = "you: "
 #: The assistant's streaming label, printed once per turn before the deltas.
 _REPLY_LABEL: Final = "assistant: "
 
-#: The slash set that makes sense without screens. Each entry is dispatched in
-#: :meth:`PlainChat._dispatch_slash`; anything else is a one-line error.
-PLAIN_SLASH_COMMANDS: Final[dict[str, str]] = {
-    "/new": "start a fresh session (optionally: /new <name>)",
-    "/rename": "show, set, or change this session's name (#62)",
-    "/naming": "show or set session naming: manual or auto (#62)",
-    "/sessions": "list sessions (resume with --session next time)",
-    "/memory": "memory snapshot — the substrate's own numbers",
-    "/details": "diagnostics for the last turn (/details full: memory rail)",
-    "/model": "show or set the model; save persists it (opt-in)",
-    "/help": "list the plain-mode slash commands",
-    "/quit": "leave paa chat",
-}
+#: The slash set that makes sense without screens, derived from the shared
+#: command table (:data:`paa.tui.commands.COMMANDS`). Each entry is dispatched
+#: in :meth:`PlainChat._dispatch_slash`; anything else is a one-line error.
+PLAIN_SLASH_COMMANDS: Final[dict[str, str]] = slash_help_map(Surface.PLAIN)
 
 #: Facts shown in the plain memory rail per turn (the TUI rail's own bound).
 _RAIL_FACT_LIMIT: Final[int] = 12
@@ -776,23 +768,24 @@ class PlainChat:
         self._journal.log(
             "ui.slash", surface="plain", command=command, argument=argument
         )
-        if command == "/new":
+        canonical = resolve_command(command, Surface.PLAIN)
+        if canonical == "new":
             self._submit_degrading(self._new_session(argument or None))
-        elif command == "/rename":
+        elif canonical == "rename":
             self._submit_degrading(self._rename_session(argument))
-        elif command == "/naming":
+        elif canonical == "naming":
             self._naming_command(argument)
-        elif command == "/sessions":
+        elif canonical == "sessions":
             self._submit_degrading(self._show_sessions())
-        elif command == "/memory":
+        elif canonical == "memory":
             self._submit_degrading(self._show_memory())
-        elif command == "/model":
+        elif canonical == "model":
             self._model_command(argument)
-        elif command == "/details":
+        elif canonical == "details":
             self._submit_degrading(self._show_details(full=argument == "full"))
-        elif command == "/help":
+        elif canonical == "help":
             self._print_help()
-        elif command == "/quit":
+        elif canonical == "quit":
             self._stop = True
         else:
             self._note(
