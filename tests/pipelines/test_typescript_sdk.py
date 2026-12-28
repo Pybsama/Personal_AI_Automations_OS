@@ -122,3 +122,19 @@ class TestTheWireParity:
         ~250 lines is the standing review gate that keeps it that way."""
         lines = _INDEX_TS.read_text(encoding="utf-8").splitlines()
         assert len(lines) <= 250, f"the SDK grew to {len(lines)} lines"
+
+
+class TestExitAndErrorHandling:
+    def test_exports_connection_error_and_handles_exit_and_stream_errors(self) -> None:
+        ts = _INDEX_TS.read_text(encoding="utf-8")
+        assert "export class ConnectionError extends Error" in ts
+        assert 'child.once("exit"' in ts
+        assert 'child.once("error"' in ts
+        assert 'child.once("close"' in ts
+        assert 'child.stdin?.on("error"' in ts
+        assert 'child.stdout?.on("error"' in ts
+        assert 'child.stderr?.on("error"' in ts
+        assert "this.failPending(" in ts
+        assert "this.exitReason !== undefined" in ts
+        assert "stdin.destroyed || stdin.writableEnded" in ts
+        assert "this.writeFrame(" in ts
