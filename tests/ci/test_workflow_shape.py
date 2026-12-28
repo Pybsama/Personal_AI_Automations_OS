@@ -733,3 +733,47 @@ class TestTheTrustedWorkflowRunGate:
         assert secrets == ["ATTEST_SIGNER_PUBLIC_KEY_B64"], (
             f"the trusted gate carries only the trust material, got {secrets}"
         )
+
+
+def _workflow_jobs(text: str) -> dict[str, str]:
+    """Extract top-level job blocks under ``jobs:`` using 2-space YAML indentation."""
+    match = re.search(r"^jobs:\n((?:(?:[ \t]+.*|#.*)?\n)*)", text, re.M)
+    if match is None:
+        return {}
+    block = match.group(1)
+    jobs: dict[str, str] = {}
+    current_id: str | None = None
+    current_lines: list[str] = []
+    for line in block.splitlines():
+        job_header = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if job_header is not None:
+            if current_id is not None:
+                jobs[current_id] = "\n".join(current_lines)
+            current_id = job_header.group(1)
+            current_lines = []
+        elif current_id is not None:
+            current_lines.append(line)
+    if current_id is not None:
+        jobs[current_id] = "\n".join(current_lines)
+    return jobs
+
+
+class TestWorkflowJobTimeouts:
+    """Every job across ``.github/workflows/*.yml`` declares ``timeout-minutes``."""
+
+    def test_every_workflow_job_declares_timeout_minutes(self):
+        workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+        assert workflows, "expected at least one workflow file"
+        missing: list[str] = []
+        seen_jobs = 0
+        for wf in workflows:
+            jobs = _workflow_jobs(wf.read_text(encoding="utf-8"))
+            assert jobs, f"{wf.name}: failed to parse any jobs under jobs:"
+            for job_id, body in jobs.items():
+                seen_jobs += 1
+                timeout_match = re.search(r"^    timeout-minutes:\s*(\d+)\s*(?:#.*)?$", body, re.M)
+                if timeout_match is None or int(timeout_match.group(1)) <= 0:
+                    missing.append(f"{wf.name}:{job_id}")
+        assert seen_jobs > 0
+        assert not missing, f"workflow jobs missing explicit timeout-minutes: {missing}"
+
