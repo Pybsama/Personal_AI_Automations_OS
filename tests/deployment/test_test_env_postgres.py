@@ -5,17 +5,18 @@ printed ``pg_trgm + vector present`` without ever downloading, compiling,
 installing, or loading ``pgvector`` (Issue #360).
 
 This module locks the PostgreSQL section shape between the documented
-``# ---- PostgreSQL`` and ``# ---- Two distinct S3 implementations`` seams (plus
-the ``generate_garage_secret`` helper boundary right before S3):
+``# ---- PostgreSQL`` and ``generate_garage_secret()`` boundaries:
 
-* ``PGVECTOR_VERSION`` is pinned to an explicit semver tag.
-* The build block checks for ``vector.control`` (symmetric to ``pg_trgm``),
-  downloads the pinned tarball with ``curl -fsSL --retry`` into a ``mktemp -d``
-  directory, compiles and installs with ``PG_CONFIG="$PGBIN/pg_config"``, and
-  cleans up the temp directory.
-* ``psql`` runs with ``ON_ERROR_STOP=1`` to execute both
-  ``CREATE EXTENSION IF NOT EXISTS pg_trgm;`` and
-  ``CREATE EXTENSION IF NOT EXISTS vector;`` strictly before echoing the
+* ``PGVECTOR_VERSION`` is pinned to an explicit semver tag and
+  ``PGVECTOR_SHA256`` is pinned to a 64-character lowercase hex digest.
+* The build block checks ``[ ! -f "$PGBIN/../share/postgresql/extension/vector.control" ]``,
+  runs inside a subshell with ``trap 'rm -rf "$pgv_tmp"' EXIT``, downloads the
+  pinned tarball with ``curl -fsSL --retry`` into a ``mktemp -d`` directory,
+  verifies the tarball with ``sha256sum -c -``, and compiles/installs with
+  ``PG_CONFIG="$PGBIN/pg_config"``.
+* The pgvector build block precedes ``"$PGBIN/psql"``, and ``psql`` runs with
+  ``ON_ERROR_STOP=1`` to execute both ``CREATE EXTENSION IF NOT EXISTS pg_trgm;``
+  and ``CREATE EXTENSION IF NOT EXISTS vector;`` strictly before echoing the
   ``pg_trgm + vector present`` status line.
 """
 
@@ -39,35 +40,57 @@ def _postgres_section() -> str:
 class TestPostgresPgvectorShape:
     """``up_postgres`` builds/installs pgvector and loads both extensions."""
 
-    def test_pgvector_version_is_pinned_semver(self) -> None:
+    def test_pgvector_version_and_sha256_are_pinned(self) -> None:
         section = _postgres_section()
-        match = re.search(r'^PGVECTOR_VERSION="([^"]+)"$', section, re.MULTILINE)
-        assert match is not None, "PGVECTOR_VERSION must be pinned in the PostgreSQL section"
-        version = match.group(1)
+        ver_match = re.search(r'^PGVECTOR_VERSION="([^"]+)"$', section, re.MULTILINE)
+        assert ver_match is not None, "PGVECTOR_VERSION must be pinned in the PostgreSQL section"
+        version = ver_match.group(1)
         assert re.fullmatch(r"\d+\.\d+\.\d+", version), (
             f"PGVECTOR_VERSION must be an explicit X.Y.Z release tag, got {version!r}"
         )
 
-    def test_pgvector_build_block_is_guarded_and_uses_pinned_tarball(self) -> None:
+        sha_match = re.search(r'^PGVECTOR_SHA256="([^"]+)"$', section, re.MULTILINE)
+        assert sha_match is not None, "PGVECTOR_SHA256 must be pinned in the PostgreSQL section"
+        digest = sha_match.group(1)
+        assert re.fullmatch(r"[0-9a-f]{64}", digest), (
+            f"PGVECTOR_SHA256 must be a 64-hex SHA-256 digest, got {digest!r}"
+        )
+
+    def test_pgvector_build_block_verifies_checksum_and_cleans_up_on_exit(self) -> None:
         section = _postgres_section()
-        assert 'grep -q "^vector.control"' in section
-        assert "mktemp -d" in section
-        assert "curl -fsSL --retry" in section
+        guard = '[ ! -f "$PGBIN/../share/postgresql/extension/vector.control" ]'
+        assert guard in section
+        assert 'grep -q "^vector.control"' not in section
+
+        guard_idx = section.index(guard)
+        psql_idx = section.index('"$PGBIN/psql"')
+        build_block = section[guard_idx:psql_idx]
+
+        assert re.search(r"\(\s*\n\s*pgv_tmp=\"\$\(mktemp -d ", build_block), (
+            "pgvector build must run in a subshell with mktemp -d"
+        )
+        assert """trap 'rm -rf "$pgv_tmp"' EXIT""" in build_block
+        assert "curl -fsSL --retry" in build_block
         assert (
             "https://github.com/pgvector/pgvector/archive/refs/tags/v${PGVECTOR_VERSION}.tar.gz"
-            in section
+            in build_block
         )
-        assert 'tar -xzf "$pgv_tmp/pgvector.tar.gz" -C "$pgv_tmp"' in section
-        assert 'make PG_CONFIG="$PGBIN/pg_config"' in section
-        assert 'make PG_CONFIG="$PGBIN/pg_config" install' in section
-        assert 'rm -rf "$pgv_tmp"' in section
+        sha_check = 'echo "${PGVECTOR_SHA256}  $pgv_tmp/pgvector.tar.gz" | sha256sum -c -'
+        extract = 'tar -xzf "$pgv_tmp/pgvector.tar.gz" -C "$pgv_tmp"'
+        assert sha_check in build_block
+        assert extract in build_block
+        assert build_block.index(sha_check) < build_block.index(extract)
+        assert 'make PG_CONFIG="$PGBIN/pg_config"' in build_block
+        assert 'make PG_CONFIG="$PGBIN/pg_config" install' in build_block
 
-    def test_extensions_are_created_before_success_banner(self) -> None:
+    def test_build_and_extensions_precede_success_banner(self) -> None:
         section = _postgres_section()
+        guard_idx = section.index('[ ! -f "$PGBIN/../share/postgresql/extension/vector.control" ]')
         psql_idx = section.index('"$PGBIN/psql"')
         pg_trgm_idx = section.index("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
         vector_idx = section.index("CREATE EXTENSION IF NOT EXISTS vector;")
         banner_idx = section.index("pg_trgm + vector present")
+        assert guard_idx < psql_idx
         assert "ON_ERROR_STOP=1" in section[psql_idx:banner_idx]
         assert psql_idx < pg_trgm_idx < banner_idx
         assert psql_idx < vector_idx < banner_idx
