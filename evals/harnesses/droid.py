@@ -27,7 +27,6 @@ Steps, each a named refusal when it cannot (the claude-code precedent):
 
 1. resolves the vendor binary — ``PAA_EVAL_HARNESS_BIN`` (repo-owned seam,
    must be an existing file) or the operator PATH; absent → exit 2;
-2. reads the run markers — ``PAA_RECORD_RUN_DIR``; absent → exit 1;
 3. reads the declared range — ``PAA_EVAL_HARNESS_RANGE``; absent → exit 2
    (never run ungated);
 4. gates the vendor version (``droid --version``) — the probe's exit
@@ -171,9 +170,6 @@ def main() -> int:
     )
     if not binary or not Path(binary).is_file():
         return _refuse(2, "no droid binary — set PAA_EVAL_HARNESS_BIN or put droid on PATH")
-    run_dir = os.environ.get("PAA_RECORD_RUN_DIR")
-    if not run_dir:
-        return _refuse(1, "no PAA_RECORD_RUN_DIR — the launcher runs inside the eval runner's recorded run, never by hand")
     range_str = os.environ.get("PAA_EVAL_HARNESS_RANGE")
     if not range_str:
         return _refuse(2, "no PAA_EVAL_HARNESS_RANGE — never run ungated")
@@ -194,10 +190,9 @@ def main() -> int:
     child_env = {
         key: value
         for key, value in os.environ.items()
-        # The BYOK door the spike named, plus the runner's own markers;
-        # everything else stays outside the child's environment.
+        # The BYOK door the spike named; everything else (including any
+        # recorder markers — droid runs observed/T1) stays outside the child.
         if key in (VENDOR_API_KEY_ENV,)
-        or key.startswith("PAA_RECORD_")
         or key in ("PATH", "HOME", "LANG", "TERM")
     }
     return _exit_code(_run_vendor(argv, child_env))
