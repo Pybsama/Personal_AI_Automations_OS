@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -145,22 +146,25 @@ class TestFacts:
         with zero facts (matching ``memory world-model`` and ``runs show``).
         """
         result = _invoke(["facts", "Does Not Exist"])
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
         assert result.exit_code == 1, result.output
-        assert "unknown entity: Does Not Exist" in result.output
-        assert "no facts" not in result.output
+        assert "unknown entity: Does Not Exist" in plain
+        assert "no facts" not in plain
 
     def test_unknown_entity_with_brackets_is_not_parsed_as_markup(
         self, paa_home: Path
     ) -> None:
         result = _invoke(["facts", "[/red]nope"])
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
         assert result.exit_code == 1, result.output
-        assert "unknown entity: [/red]nope" in result.output
+        assert "unknown entity: [/red]nope" in plain
 
     def test_missing_entity_arg_exits_with_usage_guidance(self, paa_home: Path) -> None:
         result = _invoke(["facts"])
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
         assert result.exit_code == 2, result.output
-        assert "Missing argument" in result.output
-        assert "--help" in result.output
+        assert "Missing argument" in plain
+        assert "--help" in plain
 
     def test_prints_no_facts_when_entity_has_none(self, paa_home: Path) -> None:
         asyncio.run(_seed_entity_fact(paa_home, "Acme Corp", "status", "active"))
