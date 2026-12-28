@@ -1911,8 +1911,23 @@ class ChiefOrchestrator:
         what they know. A lineage that never hydrated (SIMPLE modality, a
         hand-driven delegation) carries ``None``, and the caller degrades
         honestly.
+
+        Degrade, never raise — the rule the recall rung below states, for
+        the read it guards: this projection is a ledger read awaited after
+        the ``SUBAGENT_CHILD_STARTED`` row is journaled and outside the
+        adapter try that writes the terminal fate, so an outage here would
+        refuse the delegation with a started row and no terminal fate — the
+        exact outcome the guarded rungs exist to prevent. A read that
+        fails costs the prompt its packet section, never the delegation
+        its child.
         """
-        state = await self.project(ctx.correlation_id)
+        from paa.models.base import redact
+
+        try:
+            state = await self.project(ctx.correlation_id)
+        except Exception as exc:
+            log.warning("orchestrator.child_packet_degraded", error=redact(str(exc)))
+            return None
         packet = state.context_packet
         if isinstance(packet, dict):
             return packet

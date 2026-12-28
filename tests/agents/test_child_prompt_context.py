@@ -144,6 +144,7 @@ async def _delegate(
     *,
     fact_repository: FactRepository | None,
     hydrate: dict[str, Any] | None = None,
+    packet_projection_error: Exception | None = None,
 ) -> tuple[ChiefOrchestrator, _RecordingAdapter, uuid.UUID]:
     """Drive one external delegation and return the wired host and lineage id."""
     orchestrator = ChiefOrchestrator(
@@ -152,6 +153,16 @@ async def _delegate(
         subagent_registry=SubagentRegistry(rows=[_manifest()]),
         fact_repository=fact_repository,
     )
+    if packet_projection_error is not None:
+        # The outage under test: the host's R2 read fails while the packet
+        # rung composes the prompt — after the STARTED row is durable and
+        # outside the adapter try, the window the guard closes. Only
+        # ``_child_context_packet`` reads through the instance method, so
+        # replacing it fails exactly that read and nothing else.
+        async def _unreachable(correlation_id: uuid.UUID) -> Any:
+            raise packet_projection_error
+
+        orchestrator.project = _unreachable  # type: ignore[method-assign]
     orchestrator.register_adapter(AdapterKind.COMMAND, adapter)
     caller = _Caller(MANIFEST_ID)
     orchestrator.register(caller)
@@ -337,6 +348,49 @@ async def test_a_hub_outage_degrades_never_raises(
     prompt = adapter.contexts[0].task_prompt
     assert "Atlas runs the ingest pipeline" in prompt
     assert "RECALLED MEMORY" not in prompt
+
+
+async def test_a_packet_read_error_costs_the_packet_section_not_the_child(
+    ledger: LedgerStore, tmp_path
+) -> None:
+    """A ledger-read error in the packet rung degrades; the child still gets its fate.
+
+    The packet projection is a ledger read awaited after the
+    ``SUBAGENT_CHILD_STARTED`` row is journaled and outside the adapter try
+    that converts failures into terminal child rows — before the guard, an
+    outage there refused the delegation with a started row and no terminal
+    fate. The recall rung states the degrade-never-raise rule for its own
+    repository reads; this pins the packet rung to the same shape: the
+    section is lost, the lineage still holds one started row and exactly
+    one terminal row, and the prompt degrades to the pre-context goal.
+    """
+    adapter = _RecordingAdapter()
+    _, adapter, correlation_id = await _delegate(
+        ledger,
+        adapter,
+        tmp_path,
+        fact_repository=None,
+        hydrate=_packet([_element("Atlas runs the ingest pipeline")]),
+        packet_projection_error=RuntimeError("ledger unreadable"),
+    )
+
+    assert adapter.contexts[0].task_prompt == _GOAL
+    events = await ledger.read_correlation(correlation_id)
+    child_rows = [
+        event
+        for event in events
+        if event.event_type
+        in {
+            EventType.SUBAGENT_CHILD_STARTED,
+            EventType.SUBAGENT_CHILD_FINISHED,
+            EventType.SUBAGENT_CHILD_FAILED,
+            EventType.SUBAGENT_CHILD_OUTCOME_UNKNOWN,
+        }
+    ]
+    assert [row.event_type for row in child_rows] == [
+        EventType.SUBAGENT_CHILD_STARTED,
+        EventType.SUBAGENT_CHILD_FINISHED,
+    ], "the started row gets its terminal fate, not a refusal"
 
 
 async def test_a_packet_fact_is_not_rendered_twice(
