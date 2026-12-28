@@ -237,7 +237,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Confidence: confirmed
 - Category: ux / consistency
 - Component: paa.tui.chat.app
-- Location: src/paa/tui/chat/app.py:931-935 (`except Exception` -> `chat.stream.mark_cancelled()`), src/paa/tui/chat/app.py:954-963 (ledger-failed turns -> `finalize_streaming("")`, leaving an empty assistant block), widgets.py:375-383 (mark_cancelled only stops the caret)
+- Location: src/paa/tui/chat/app.py:931-935 (`except Exception` -> `chat.stream.mark_cancelled()`), src/paa/tui/chat/app.py:959-968 (ledger-failed turns -> `finalize_streaming("")`, leaving an empty assistant block), widgets.py:375-383 (mark_cancelled only stops the caret)
 - Root cause: One visual path ("caret off, keep partial text") serves both cancelled and failed turns; differentiation is only in the system line text.
 - Trigger: Model failure mid-stream vs operator Esc.
 - Expected: A distinct failed marker on the block (the ledger vocabulary separates CANCELLED/FAILED exactly so the UI can).
