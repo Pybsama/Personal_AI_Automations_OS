@@ -623,10 +623,9 @@ class Runtime:
 
     async def close(self) -> None:
         """Release every resource, in reverse dependency order."""
-        # The OTLP BatchSpanProcessor owns a worker thread. Close it with
-        # the runtime rather than relying on the Tracer's atexit fallback:
-        # runtimes are often released before process exit, and the fallback
-        # deliberately holds only a weak reference.
+        # Close the OTLP BatchSpanProcessor worker thread with the runtime
+        # rather than relying on the Tracer's weak-ref atexit fallback
+        # (runtimes are often released before process exit).
         try:
             self.tracer.shutdown()
         except Exception as exc:  # telemetry teardown must not mask runtime shutdown
@@ -638,6 +637,7 @@ class Runtime:
             (getattr(self.queue, "close", None), "queue"),
             (self._close_model_layer, "model_router"),
             (getattr(self.specialist_registry, "close", None), "specialist_registry"),
+            (lambda: _close_sandbox(self.sandbox), "sandbox"),
             (self.db.close, "db"),
         ):
             if closer is None:
@@ -2068,3 +2068,21 @@ def _load_anti_goals(settings: Settings) -> list[str]:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     return [line for line in lines if line]
+
+
+async def _close_sandbox(sandbox: Any) -> None:
+    """Release the sandbox backend, supporting both async and sync closers.
+
+    Prefers ``aclose`` over ``close`` when present, awaits any awaitable
+    result, and safely skips backends (or test doubles) that omit both.
+    """
+    if sandbox is None:
+        return
+    closer = getattr(sandbox, "aclose", None) or getattr(sandbox, "close", None)
+    if closer is None:
+        return
+    import inspect
+
+    result = closer()
+    if inspect.isawaitable(result):
+        await result
