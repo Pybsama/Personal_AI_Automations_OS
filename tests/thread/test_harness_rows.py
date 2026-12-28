@@ -455,14 +455,24 @@ class TestThirdPartyAcpBridgePinning:
         with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
             get_binding(row.name, require_verified=True)
 
-    @pytest.mark.parametrize("package_name", [None, "", "   "])
-    def test_missing_package_name_is_refused(
+    @pytest.mark.parametrize(
+        "package_name",
+        [
+            None,
+            "",
+            "   ",
+            " example-scope/synthetic-claude-code-acp",
+            "example-scope/synthetic-claude-code-acp ",
+            " example-scope/synthetic-claude-code-acp ",
+        ],
+    )
+    def test_missing_or_whitespace_padded_package_name_is_refused(
         self, package_name: str | None
     ) -> None:
         with pytest.raises(ThreadError, match="ACP_BRIDGE_UNPINNED"):
             HarnessBinding(
                 name="bad-bridge-name",
-                description="missing package name",
+                description="missing or whitespace-padded package name",
                 argv_factory=_stub_argv,
                 third_party_acp_bridge=True,
                 package_name=package_name,

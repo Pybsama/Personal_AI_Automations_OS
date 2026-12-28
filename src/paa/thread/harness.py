@@ -503,10 +503,15 @@ class HarnessBinding:
                 approval_mode=self.approval_mode,
             )
         if self.third_party_acp_bridge:
-            if self.package_name is None or not self.package_name.strip():
+            if (
+                self.package_name is None
+                or not self.package_name.strip()
+                or self.package_name != self.package_name.strip()
+            ):
                 raise ThreadError(
                     "ACP_BRIDGE_UNPINNED: third-party ACP bridge bindings must "
-                    "declare a non-empty package_name",
+                    "declare a non-empty package_name without leading or trailing "
+                    "whitespace",
                     harness=self.name,
                 )
             if _EXACT_VERSION_PIN_RE.fullmatch(self.version_range.strip()) is None:
