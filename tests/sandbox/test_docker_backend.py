@@ -1217,21 +1217,15 @@ def test_a_windows_host_path_does_not_leak_into_the_linux_container(
     assert f"PATH={docker_backend._CONTAINER_DEFAULT_PATH}" in envs
 
 
-def test_a_caller_allowlisted_linux_path_survives_the_remap(
+def test_a_caller_allowlisted_linux_path_is_refused_at_env_boundary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A ``PATH`` the spec allowlisted deliberately is not clobbered.
-
-    The remap exists for the Windows bootstrap value, not for the caller:
-    ``spec.env`` is the documented way to hand a workload a toolchain, and a
-    Linux-shaped allowlisted value must reach the container verbatim.
-    """
+    """Passing ``PATH`` through ``spec.env`` is refused at ``build_child_env`` (#338)."""
     monkeypatch.setattr(sandbox_base, "IS_WINDOWS", True)
     sb = DockerSandbox(SandboxSettings())
     spec = _spec_with(tmp_path, env={"PATH": "/opt/tools:/usr/bin:/bin"})
-    args = sb._build_args(spec, tmp_path, "paa-test")
-
-    assert "PATH=/opt/tools:/usr/bin:/bin" in _env_assignments(args)
+    with pytest.raises(SandboxError, match="PATH"):
+        sb._build_args(spec, tmp_path, "paa-test")
 
 
 def test_windows_bootstrap_keys_never_reach_the_container_env(

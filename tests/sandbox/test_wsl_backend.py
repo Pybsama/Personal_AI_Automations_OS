@@ -856,7 +856,7 @@ class TestTheEnvAssignmentsAreIdentifierChecked:
         assert not [e for e in captured if e.get("event") == "sandbox.wsl.env_keys_dropped"]
 
     async def test_windows_bootstrap_keys_never_reach_the_distro_env(
-        self, tmp_path: Path, fake_wsl: _FakeWslRunner
+        self, tmp_path: Path, fake_wsl: _FakeWslRunner, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The Windows-host bootstrap vars are filtered, not shipped.
 
@@ -865,23 +865,24 @@ class TestTheEnvAssignmentsAreIdentifierChecked:
         have anything sizing parallelism from it (``make -j
         $NUMBER_OF_PROCESSORS``) read a fact about the *host*, not the VM.
         ``build_child_env`` writes it (and ``SYSTEMROOT``/``WINDIR``/
-        ``PATHEXT``/``TEMP``/``TMP``) on a Windows host, and a caller can
-        also set them through ``spec.env`` — so the ``env -i`` assembly
-        excludes them by name (``_RESERVED_ENV_KEYS``) the same way the
-        docker backend's ``_WINDOWS_ONLY_ENV_KEYS`` does.
+        ``PATHEXT``/``TEMP``/``TMP``) on a Windows host — so the ``env -i``
+        assembly excludes them by name (``_RESERVED_ENV_KEYS``) the same way
+        the docker backend's ``_WINDOWS_ONLY_ENV_KEYS`` does.
         """
+        from paa.sandbox import base as sandbox_base
+
+        monkeypatch.setattr(sandbox_base, "IS_WINDOWS", True)
+        monkeypatch.setenv("NUMBER_OF_PROCESSORS", "64")
+        monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+        monkeypatch.setenv("WINDIR", r"C:\Windows")
+        monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT")
+
         spec = SandboxSpec(
             command=("python", "-c", "print('ok')"),
             workspace_path=tmp_path,
             memory_mb=256,
             timeout_seconds=5.0,
             env={
-                "NUMBER_OF_PROCESSORS": "64",
-                "SYSTEMROOT": r"C:\Windows",
-                "WINDIR": r"C:\Windows",
-                "PATHEXT": ".COM;.EXE;.BAT",
-                "TEMP": r"C:\Temp",
-                "TMP": r"C:\Temp",
                 "GOOD_KEY": "travels",
             },
         )

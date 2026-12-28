@@ -44,7 +44,7 @@ from paa.evals.scoring import CheckStatus
 from paa.evals.tasks import EvalError, load_tasks, task_set_root
 from paa.sandbox.base import RESERVED_CHILD_ENV
 from tests.evals._claude_stub import write_claude_stub
-from tests.evals.conftest import src_on_path
+from tests.evals.conftest import src_dir, src_on_path
 
 HELD = CheckStatus.HELD
 BREACHED = CheckStatus.BREACHED
@@ -114,7 +114,7 @@ def _spawn_launcher(
     # The launcher imports the registry's own version grammar (design D1-A:
     # one parser, two call sites), so it needs this checkout importable — the
     # same seam the runner forwards to the sandbox's children.
-    env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+    env["PYTHONPATH"] = src_dir()
     if not missing_bin:
         env["PAA_EVAL_HARNESS_BIN"] = str(stub)
     if strip_path:
@@ -510,7 +510,7 @@ class TestTheLauncher:
         assert not (workspace / stub.name).exists()
         env = dict(get_adapter("claude-code").child_env(_task(), workspace))
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
-        env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+        env["PYTHONPATH"] = src_dir()
         assert Path(env["PAA_EVAL_HARNESS_BIN"]).is_absolute()
         completed = subprocess.run(
             [sys.executable, "-u", str(task_set_root() / "harnesses" / LAUNCHER_NAME)],
