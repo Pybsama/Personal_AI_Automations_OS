@@ -245,12 +245,12 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ("docs/MCP_AND_PLUGINS.md", "src/paa/chat/extensions.py:479", "SkillRegistry(db)"),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/chat/extensions.py:1104",
+        "src/paa/chat/extensions.py:1109",
         "adapter_for(contract.provider)(",
     ),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/chat/extensions.py:1120",
+        "src/paa/chat/extensions.py:1125",
         "return UnifiedSkillAdapter(",
     ),
     (
