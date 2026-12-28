@@ -530,7 +530,7 @@ class ChatApp(App[None]):
         Binding("ctrl+o", "show_sessions", "sessions"),
         Binding("f12", "log_drawer", "logs"),
         Binding("f2", "toggle_theme", "theme", show=False),
-        Binding("escape", "escape", "stop / back", show=False, priority=True),
+        Binding("escape", "escape", "stop / back", show=False),
     ]
 
     def __init__(
@@ -2180,10 +2180,15 @@ class ChatApp(App[None]):
         self.theme = HC_THEME_NAME if self.theme == CHAT_THEME_NAME else CHAT_THEME_NAME
 
     def action_escape(self) -> None:
-        """Let the modal handle Esc, otherwise stop the turn or return to chat."""
+        """Esc: close an open modal, else stop the streaming turn, else go back.
+
+        The app binding carries no ``priority``, so a modal with its own Esc
+        binding answers first and dismisses with its own result (#391's
+        rule); this branch is the fallback for a modal without one.
+        """
         if isinstance(self.screen, ModalScreen):
-            # App priority bindings run first. The modal must dismiss with its own result.
-            raise SkipAction
+            self.screen.dismiss(None)
+            return
         if self._turn_task is not None and not self._turn_task.done():
             self._turn_task.cancel()
             return
