@@ -207,7 +207,7 @@ def _report(matches: int, rows: list[dict[str, object]]) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
+def main() -> int:
     matches, rows = asyncio.run(_run())
     report = _report(matches, rows)
     with open(REPORT_MD, "w", encoding="utf-8") as fh:
@@ -219,7 +219,8 @@ def main() -> None:
         print(f"MISMATCH {row['task_id']}: expected {row['expected']}, "
               f"got {row['actual']} :: {row['detail']}")
     print(f"{matches}/50 match — report written")
+    return 0 if not mismatches else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
