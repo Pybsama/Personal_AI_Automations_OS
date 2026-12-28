@@ -112,7 +112,7 @@ new facts, `creator.py:1516`), context gatherer semantic search
 - Explicit `"kuzu"`: raises `ImportError` if kuzu absent.
 - `"sqlite"`: always succeeds (recursive CTE traversal).
 
-Consumers: `Runtime._try_graph` (`src/paa/runtime.py:1658`), context builder graph
+Consumers: `Runtime._try_graph` (`src/paa/runtime.py:1665`), context builder graph
 neighbours (`context_agents.py:206`, bounded by `graph_hops` from modality
 profile).
 
