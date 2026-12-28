@@ -34,6 +34,26 @@ def test_an_unparseable_banner_is_not_copied_into_the_refusal(
     assert SENTINEL not in str(refused.value)
 
 
+def test_a_mismatched_banner_is_not_copied_into_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The out-of-range refusal reports the banner's length, never its bytes.
+
+    This is the refusal every operator of a wrong-version build actually
+    hits, so the sentinel guard the unparseable refusal got covers it too.
+    """
+    banner = f"{SENTINEL} opencode v2.4.4"
+    _fake_opencode(tmp_path / "bin", banner)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    with pytest.raises(PaaError, match="outside the verified ACP adapter range") as refused:
+        resolve_opencode_acp_command()
+
+    assert SENTINEL not in repr(refused.value.details)
+    assert SENTINEL not in str(refused.value)
+    assert refused.value.details["output_chars"] == len(banner)
+
+
 def test_the_returned_command_is_the_real_path_the_probe_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

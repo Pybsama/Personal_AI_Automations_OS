@@ -35,10 +35,14 @@ def resolve_opencode_acp_command(
     quotes the parser's own X.Y.Z match — the exact token the range was
     checked against, digits and dots by construction, so no bracket from a
     vendor banner can ride into the message — alongside the verified range
-    and the install-the-verified-build remedy. A probe that exits nonzero,
-    or a banner with no parseable triple, each get their own refusal rather
-    than being folded into the mismatch; only a probe that cannot run at
-    all stays the generic capability failure.
+    and the install-the-verified-build remedy. Neither that refusal nor the
+    unparseable-banner one copies the raw probe output into its details: the
+    details merge into the ledger event payload verbatim, so both report the
+    output's length instead, and the operator can run `--version` to see the
+    banner itself (#290). A probe that exits nonzero, or a banner with no
+    parseable triple, each get their own refusal rather than being folded
+    into the mismatch; only a probe that cannot run at all stays the generic
+    capability failure.
     """
     found = shutil.which(binary_name)
     if found is None:
@@ -78,8 +82,8 @@ def resolve_opencode_acp_command(
             )
             # A real newline joins the two streams, the same join the thread
             # harness gate uses: a literal backslash-n here survives .strip(),
-            # so the raw banner rode into the refusal's actual for every
-            # operator of a mismatched build.
+            # so the banner length the refusals report would count it too
+            # for every operator of a mismatched build.
             output = (version.stdout + "\n" + version.stderr).strip()
             if version.returncode != 0:
                 raise PaaError(
@@ -102,11 +106,14 @@ def resolve_opencode_acp_command(
                     f"verified ACP adapter range {binding.version_range}; "
                     "install the verified OpenCode build and retry"
                 )
+                # The raw banner stays out of this error too, the second site
+                # issue #290 named: it can carry vendor text the ledger and
+                # logs should never see. Its length is enough.
                 raise PaaError(
                     message,
                     expected=binding.version_range,
                     observed=observed,
-                    actual=output[:160],
+                    output_chars=len(output),
                     hint=f"required version range: {binding.version_range}",
                 )
 
