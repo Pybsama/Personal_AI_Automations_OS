@@ -1098,8 +1098,8 @@ class ChatApp(App[None]):
             return
         if self._wiring.resilient.breaker_open:
             self.system_line(
-                "model circuit open — 3 consecutive failures reached. Next: "
-                "/doctor (resets it) or /model echo for the offline path."
+                "model calls are paused — 3 turns in a row failed. Next: "
+                "/doctor (resumes them) or /model echo for the offline path."
             )
             return
         stream = chat.stream
@@ -1301,8 +1301,8 @@ class ChatApp(App[None]):
             # The breaker counts failures inside the seam; mirror its state.
             self.system_line(
                 "model failures so far: "
-                f"{self._wiring.resilient.consecutive_failures} (circuit opens at "
-                "3) — /doctor resets it"
+                f"{self._wiring.resilient.consecutive_failures} (model calls pause "
+                "at 3) — /doctor resumes them"
             )
 
     def report_operation_error(

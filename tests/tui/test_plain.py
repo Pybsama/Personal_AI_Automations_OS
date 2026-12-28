@@ -899,6 +899,8 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
     # and /naming + /rename joined it with issue #62; /tasks + /gates with
     # issue #307).
     offers = [_slash_completer("/", state) for state in range(12)]
+    # /naming + /rename joined it with issue #62, and /policy with #318).
+    offers = [_slash_completer("/", state) for state in range(11)]
     assert offers == [
         "/details",
         "/gates",
@@ -907,6 +909,7 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
         "/model",
         "/naming",
         "/new",
+        "/policy",
         "/quit",
         "/rename",
         "/sessions",
@@ -1464,3 +1467,58 @@ def test_slash_tasks_and_gates_are_in_the_dispatched_set(
     out = _out(chat)
     assert "queued goal" in out
     assert "requester devansh" in out
+# Issue #318: the plain surface speaks the same plain vocabulary as the
+# rewritten microcopy, and the door the POLICY tail advertises opens here.
+# ---------------------------------------------------------------------------
+
+
+def test_policy_is_in_the_plain_set_and_names_the_mode_and_the_door_out(
+    loop_thread: Any,
+) -> None:
+    """/policy renders the active permission mode, in plain terms (#318).
+
+    The POLICY microcopy's tail says "see the active policy with /policy" —
+    on this surface the door has to open, not answer "unknown command".
+    The rendering mirrors the TUI policy screen's grants block: the
+    permission mode, the session fence, the capabilities minted per turn,
+    and the env key that actually changes the mode.
+    """
+    chat, out = _chat_with_output(loop_thread, _FoldingService())
+
+    chat._dispatch_slash("/policy")
+
+    rendered = out.getvalue()
+    assert "unknown command '/policy'" not in rendered
+    assert "policy in effect — permission mode: ask" in rendered
+    assert "session fence: isolated" in rendered
+    assert "recall, remember, think" in rendered
+    assert "PAA_POLICY__MODE" in rendered
+    # The command is journaled like every slash this surface dispatches.
+    assert any(
+        row.get("event") == "ui.slash" and row.get("command") == "/policy"
+        for row in chat._journal.ring
+    )
+
+
+def test_the_open_breaker_refusal_is_plain_terms(
+    loop_thread: Any,
+) -> None:
+    """The paused-models refusal speaks plain terms, not the breaker's name (#318).
+
+    The shared MODEL_RETRYABLE microcopy already says the app "pauses model
+    calls; /doctor resumes them" — the gate a paused surface renders for the
+    next turn must describe the same mechanism with the same words. This
+    surface has no /doctor, so the recovery doors it names are the ones it
+    owns: /model echo, or restarting the chat.
+    """
+    chat, out = _chat_with_output(loop_thread, _FoldingService())
+    chat._wiring.resilient.breaker_open = True  # type: ignore[attr-defined]
+    chat._session_id = uuid.uuid4()
+
+    chat._run_turn("hello")
+
+    rendered = out.getvalue()
+    assert "model calls are paused — 3 turns in a row failed" in rendered
+    assert "/model echo for the offline path, or restart paa chat" in rendered
+    assert "circuit" not in rendered
+    assert chat._turn_fut is None  # refused at the gate: no turn was submitted

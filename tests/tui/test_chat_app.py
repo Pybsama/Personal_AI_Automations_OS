@@ -1669,9 +1669,95 @@ async def test_microcopy_next_action_is_reachable_at_80_cols(
         strips = _last_system_strips(chat)
         surface = _strips_surface(strips)
         assert "Next:" in surface
-        assert "grant it" in surface  # the tail's actual next action
+        assert "/policy" in surface  # the tail's actual next action
+        assert "recorded either way" in surface  # the tail's last words
         assert not any(strip.text.rstrip().endswith("…") for strip in strips)
         assert len(strips) > 1
+
+
+async def test_breaker_open_refusal_is_plain_terms_not_internal_names(
+    paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
+) -> None:
+    """Issue #318: the breaker-open refusal speaks the plain vocabulary.
+
+    The MODEL_RETRYABLE microcopy says the app "pauses model calls; /doctor
+    resumes them" — the refusal a paused surface renders for the next turn
+    must describe the same mechanism with the same words, not re-introduce
+    the breaker's internal name ("circuit") the rewrite exists to remove
+    from the chat.
+    """
+    resilient = SimpleNamespace(
+        breaker_open=True, consecutive_failures=3, reset=lambda: None
+    )
+    wiring = dataclasses.replace(
+        _wiring(ledger, db, paa_home, tmp_path), resilient=resilient
+    )
+    app = ChatApp(wiring)
+    async with app.run_test() as pilot:
+        await _wait_for_setup(app)
+        await app.handle_input("hello")
+        await pilot.pause()
+        chat = app.chat_screen
+        assert chat is not None
+        notes = _system_messages(chat)
+        assert any(
+            "model calls are paused — 3 turns in a row failed" in note
+            and "/doctor (resumes them)" in note
+            and "/model echo for the offline path" in note
+            for note in notes
+        ), notes
+        assert not any("circuit" in note for note in notes), notes
+        assert app._turn_task is None  # refused at the gate: no turn submitted
+
+
+async def test_retryable_failure_mirror_line_is_plain_terms(
+    paa_home: Path,
+    db: Database,
+    ledger: LedgerStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #318: the failure-count mirror under a retryable failure is plain.
+
+    The microcopy above it explains the mechanism ("pauses model calls;
+    /doctor resumes them"); the mirror line that follows every retryable
+    failure must use the same vocabulary, not the breaker's internal name.
+    """
+    resilient = SimpleNamespace(
+        breaker_open=False, consecutive_failures=2, reset=lambda: None
+    )
+    wiring = dataclasses.replace(
+        _wiring(ledger, db, paa_home, tmp_path), resilient=resilient
+    )
+
+    async def failing_send(
+        session_id: uuid.UUID,
+        text: str,
+        on_delta: object = None,
+        on_status: object = None,
+    ) -> object:
+        raise TimeoutError("provider timed out")
+
+    monkeypatch.setattr(wiring.service, "send", failing_send)
+    app = ChatApp(wiring)
+    async with app.run_test() as pilot:
+        await _wait_for_setup(app)
+        await app.handle_input("hello")
+        deadline = time.monotonic() + _TURN_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            await pilot.pause()
+            if app._turn_task is not None and app._turn_task.done():
+                break
+
+        chat = app.chat_screen
+        assert chat is not None
+        notes = _system_messages(chat)
+        assert any(
+            "model failures so far: 2 (model calls pause at 3)" in note
+            and "/doctor resumes them" in note
+            for note in notes
+        ), notes
+        assert not any("circuit" in note for note in notes), notes
 
 
 async def test_short_system_note_still_renders_one_line(
