@@ -76,7 +76,7 @@ import hashlib
 import json
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -110,6 +110,7 @@ __all__ = [
     "CheckResult",
     "VerificationResult",
     "read_section",
+    "validate_observed_row_against_evidence",
     "verify_bundle",
 ]
 
@@ -160,6 +161,32 @@ _OBSERVE_SCHEMA = "paa-observe-bundle/1"
 #: T1-only derivation needs to know whether a recorded (T2) flight record
 #: is embedded without importing the recorder into the verifier.
 _RECORD_SCHEMA = "paa-record/1"
+_IMPROVE_VALIDATION_SCHEMA = "improve-validation/1"
+_SUPPORTED_OBSERVED_EVIDENCE_KINDS = frozenset(
+    {_OBSERVE_SCHEMA, _RECORD_SCHEMA, _IMPROVE_VALIDATION_SCHEMA}
+)
+_RECORD_GENESIS = "genesis"
+#: The event envelope's fields, mirrored the same way: the chain check
+#: recomputes the digest over exactly the fields record.py's ``_event_digest``
+#: hashes, so the tuple is pinned equal to ``record._ENVELOPE`` by the
+#: consistency tests — a silent drift breaks every honest record's chain.
+_RECORD_ENVELOPE = ("schema", "seq", "at", "kind", "data", "prev")
+_RECORD_EVENT_KINDS = frozenset(
+    {
+        "run_started",
+        "policy_config",
+        "snapshot_before",
+        "child_spawned",
+        "proxy_started",
+        "tool_call",
+        "tool_result",
+        "policy_denied",
+        "proxy_closed",
+        "child_exit",
+        "snapshot_after",
+        "record_finalised",
+    }
+)
 
 #: The redaction rule document's schema tag and target vocabulary, mirrored
 #: as literals the same way: the redaction door validates the signed summary
@@ -546,10 +573,213 @@ def _expected_head_check(
     )
 
 
+def _expected_command_green(exit_code: Any) -> bool | None:
+    if isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        return exit_code == 0
+    return None
+
+
+def _extract_witnessed_commands(
+    kind: str,
+    data: bytes,
+    *,
+    allow_redacted_chain: bool = False,
+) -> tuple[list[tuple[list[str], Any, Any]], str | None]:
+    """Parse and validate an evidence blob, returning witnessed (command, exit_code, state) rows.
+
+    Returns ``(witnessed_rows, error_reason)``. Only the three supported evidence
+    kinds are accepted; unsupported kinds, malformed payloads, and broken
+    ``paa-record/1`` hash chains fail closed with an explicit reason string.
+    """
+    if kind not in _SUPPORTED_OBSERVED_EVIDENCE_KINDS:
+        return [], f"unsupported evidence kind {kind!r} for observed row"
+
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return [], f"{kind} blob is not valid UTF-8"
+
+    if kind == _RECORD_SCHEMA:
+        # Event lines are separated by "\n" alone, the way the recorder
+        # writes and reads them (record.py's _scan_events): canonical_json
+        # is ensure_ascii=False, so U+0085/U+2028/U+2029 ride a JSON string
+        # literally, and a str.splitlines() split would cut such an honest
+        # line mid-JSON (#298). The trailing empty line a final "\n" leaves
+        # behind is dropped, and interior blank lines are skipped below —
+        # the recorder's own reader behaves the same way.
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines = lines[:-1]
+        if not lines:
+            return [], "paa-record/1 blob is empty"
+        prev_sha = _RECORD_GENESIS
+        expected_seq = 0
+        witnessed: list[tuple[list[str], Any, Any]] = []
+        for idx, raw_line in enumerate(lines):
+            if not raw_line.strip():
+                continue
+            try:
+                ev = json.loads(raw_line)
+            except (json.JSONDecodeError, ValueError, RecursionError):
+                return [], f"paa-record/1 line {idx} is not valid JSON"
+            if not isinstance(ev, dict):
+                return [], f"paa-record/1 line {idx} is not a JSON object"
+            if ev.get("schema") != _RECORD_SCHEMA:
+                return [], f"paa-record/1 line {idx} has wrong schema {ev.get('schema')!r}"
+            if ev.get("kind") not in _RECORD_EVENT_KINDS:
+                return [], f"paa-record/1 line {idx} has unknown event kind {ev.get('kind')!r}"
+            seq = ev.get("seq")
+            if not isinstance(seq, int) or isinstance(seq, bool) or seq != expected_seq:
+                return [], f"paa-record/1 line {idx} has bad seq {seq!r}"
+            expected_seq += 1
+            missing_env = [k for k in _RECORD_ENVELOPE if k not in ev]
+            if missing_env or not isinstance(ev.get("sha256"), str) or not ev.get("sha256"):
+                return [], f"paa-record/1 line {idx} missing required envelope field(s)"
+            if not allow_redacted_chain:
+                if ev.get("prev") != prev_sha:
+                    return [], f"paa-record/1 line {idx} prev link does not match chain"
+                envelope = {k: ev.get(k) for k in _RECORD_ENVELOPE}
+                expected_sha = hashlib.sha256(
+                    canonical_json(envelope).encode("utf-8")
+                ).hexdigest()
+                if ev.get("sha256") != expected_sha:
+                    return [], f"paa-record/1 line {idx} sha256 does not match envelope"
+                prev_sha = expected_sha
+            if ev.get("kind") == "tool_result":
+                ev_data = ev.get("data")
+                if isinstance(ev_data, dict) and ev_data.get("tool") == "bash":
+                    argv = ev_data.get("argv")
+                    if isinstance(argv, list) and all(isinstance(p, str) for p in argv):
+                        state = "tool_executed" if ev_data.get("ok") else "tool_failed"
+                        witnessed.append((list(argv), ev_data.get("exit_code"), state))
+        if expected_seq == 0:
+            return [], "paa-record/1 blob is empty"
+        return witnessed, None
+
+    try:
+        payload = json.loads(text)
+    except (json.JSONDecodeError, ValueError, RecursionError):
+        return [], f"{kind} blob is not valid JSON"
+    if not isinstance(payload, dict):
+        return [], f"{kind} blob is not a JSON object"
+
+    if kind == _OBSERVE_SCHEMA:
+        run = _mapping(payload.get("run"))
+        child = _mapping(payload.get("child"))
+        classification = _mapping(payload.get("classification"))
+        if (
+            payload.get("schema") != _OBSERVE_SCHEMA
+            or payload.get("phase") != "final"
+            or run.get("evidence_tier") != "T1"
+            or run.get("resume") != "none"
+            or not isinstance(run.get("run_id"), str)
+            or not run.get("run_id")
+        ):
+            return [], "paa-observe-bundle/1 blob failed schema validation"
+        cmd = run.get("command")
+        if not isinstance(cmd, list) or not cmd or not all(isinstance(p, str) for p in cmd):
+            return [], "paa-observe-bundle/1 blob has invalid run.command"
+        return [(list(cmd), child.get("exit_code"), classification.get("state"))], None
+
+    # improve-validation/1
+    version = payload.get("v")
+    if (
+        isinstance(version, bool)
+        or version != 1
+        or payload.get("kind") != _IMPROVE_VALIDATION_SCHEMA
+    ):
+        return [], "improve-validation/1 blob failed schema validation"
+    cmd_obj = payload.get("command")
+    if not isinstance(cmd_obj, dict):
+        return [], "improve-validation/1 blob missing command object"
+    argv = cmd_obj.get("argv")
+    if not isinstance(argv, list) or not argv or not all(isinstance(p, str) for p in argv):
+        return [], "improve-validation/1 blob has invalid command.argv"
+    return [(list(argv), cmd_obj.get("exit_code"), None)], None
+
+
+def _same_scalar(a: Any, b: Any) -> bool:
+    """Exact type-and-value equality so ``bool`` never aliases ``int`` (True != 1)."""
+    return type(a) is type(b) and bool(a == b)
+
+
+def _valid_exit_code(value: Any) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _check_row_against_witnessed(
+    kind: str,
+    witnessed: list[tuple[list[str], Any, Any]],
+    row: Mapping[str, Any],
+) -> str | None:
+    cmd = row.get("command")
+    exit_code = row.get("exit_code")
+    state = row.get("state")
+
+    if not _valid_exit_code(exit_code):
+        return f"observed row has invalid exit_code {exit_code!r}"
+
+    if "command_green" in row:
+        expected_green = _expected_command_green(exit_code)
+        if not _same_scalar(row.get("command_green"), expected_green):
+            return (
+                f"command_green={row.get('command_green')!r} disagrees with "
+                f"exit_code={exit_code!r}"
+            )
+
+    if not isinstance(cmd, list) or not all(isinstance(p, str) for p in cmd):
+        return f"observed row has invalid command {cmd!r}"
+
+    cmd_list = list(cmd)
+    matched = any(
+        w_cmd == cmd_list and _same_scalar(w_exit, exit_code) and _same_scalar(w_state, state)
+        for w_cmd, w_exit, w_state in witnessed
+    )
+    if not matched:
+        return (
+            f"observed row (command={cmd!r}, exit_code={exit_code!r}, state={state!r}) "
+            f"is not witnessed by cited {kind} evidence"
+        )
+    return None
+
+
+def validate_observed_row_against_evidence(
+    kind: str,
+    data: bytes,
+    row: Mapping[str, Any],
+    *,
+    allow_redacted_chain: bool = False,
+) -> str | None:
+    """Verify one ``source: observed`` row matches its cited evidence blob.
+
+    Returns ``None`` on match, or a human-readable defect description on mismatch.
+    Shared by :func:`paa.attest.bundle.build_bundle` and :func:`verify_bundle`
+    so the producer and offline verifier enforce the exact same contract (#298).
+    """
+    witnessed, err = _extract_witnessed_commands(
+        kind, data, allow_redacted_chain=allow_redacted_chain
+    )
+    if err is not None:
+        return err
+    return _check_row_against_witnessed(kind, witnessed, row)
+
+
+def _redacted_evidence_digests(redaction_raw: object) -> frozenset[str]:
+    """Return the signed set of evidence blob digests rewritten by redaction."""
+    if not isinstance(redaction_raw, dict):
+        return frozenset()
+    digests = redaction_raw.get("redacted_evidence_digests")
+    if not isinstance(digests, list):
+        return frozenset()
+    return frozenset(d for d in digests if isinstance(d, str) and d)
+
+
 def _consistency_check(
     bundle_dir: Path,
     parsed_sections: dict[str, dict[str, Any]],
     evidence_rows: list[dict[str, Any]],
+    *,
+    redacted_digests: frozenset[str] = frozenset(),
 ) -> CheckResult:
     """Cross-check every embedded observe bundle against the attested diff.
 
@@ -635,13 +865,86 @@ def _consistency_check(
         if drift:
             problems.append(f"evidence:{run_id}: " + "; ".join(drift))
 
+    # Issue #298: verify every source='observed' command/test row against its
+    # cited evidence blob's witnessed events/records (command, exit_code, state,
+    # command_green), rejecting unsupported evidence kinds.
+    evidence_by_digest: dict[str, dict[str, Any]] = {}
+    conflicting_digests: set[str] = set()
+    for erow in evidence_rows:
+        edigest = str(erow.get("sha256") or "")
+        if not edigest:
+            continue
+        existing_row = evidence_by_digest.get(edigest)
+        if existing_row is not None:
+            existing_kind = str(existing_row.get("kind") or _OBSERVE_SCHEMA)
+            new_kind = str(erow.get("kind") or _OBSERVE_SCHEMA)
+            if existing_kind != new_kind:
+                conflicting_digests.add(edigest)
+                problems.append(
+                    f"evidence digest {edigest[:12]!r} declared with conflicting kinds "
+                    f"({existing_kind!r} vs {new_kind!r})"
+                )
+        else:
+            evidence_by_digest[edigest] = erow
+
+    parsed_cache: dict[tuple[str, str], tuple[list[tuple[list[str], Any, Any]], str | None]] = {}
+    observed_checked = 0
+    for section_name in ("commands", "tests"):
+        entries = _rows((parsed_sections.get(section_name) or {}).get("entries"))
+        for idx, crow in enumerate(entries):
+            if crow.get("source") != "observed":
+                continue
+            observed_checked += 1
+            ref = str(crow.get("evidence_sha256") or "")
+            if ref in conflicting_digests:
+                continue
+            cited_erow = evidence_by_digest.get(ref)
+            if cited_erow is None:
+                problems.append(
+                    f"{section_name}[{idx}]: observed row cites undeclared evidence {ref[:12]!r}"
+                )
+                continue
+            ekind = str(cited_erow.get("kind") or _OBSERVE_SCHEMA)
+            cache_key = (ref, ekind)
+            if cache_key not in parsed_cache:
+                try:
+                    blob_bytes = _read_blob(bundle_dir, ref)
+                except _BlobProblem as exc:
+                    parsed_cache[cache_key] = ([], f"unreadable evidence blob ({exc})")
+                else:
+                    parsed_cache[cache_key] = _extract_witnessed_commands(
+                        ekind,
+                        blob_bytes,
+                        allow_redacted_chain=ref in redacted_digests,
+                    )
+            witnessed, parse_err = parsed_cache[cache_key]
+            if parse_err is not None:
+                problems.append(f"{section_name}[{idx}]: {parse_err}")
+                continue
+            defect = _check_row_against_witnessed(ekind, witnessed, crow)
+            if defect is not None:
+                problems.append(f"{section_name}[{idx}]: {defect}")
+
     if problems:
         return CheckResult("consistency", False, _summary(problems))
-    if compared == 0:
+    if compared == 0 and observed_checked == 0:
         return CheckResult(
             "consistency",
             True,
             "no embedded observe bundles to cross-check (not applicable)",
+        )
+    if compared == 0:
+        return CheckResult(
+            "consistency",
+            True,
+            f"{observed_checked} observed row(s) match their cited evidence payloads",
+        )
+    if observed_checked > 0:
+        return CheckResult(
+            "consistency",
+            True,
+            f"{compared} embedded observe bundle(s) match the attested identity; "
+            f"{observed_checked} observed row(s) match their cited evidence payloads",
         )
     return CheckResult(
         "consistency",
@@ -1231,7 +1534,14 @@ def verify_bundle(
         )
 
     # -- the consistency door: evidence bound to the attested identity -------
-    checks.append(_consistency_check(bundle_dir, parsed_sections, evidence_rows))
+    checks.append(
+        _consistency_check(
+            bundle_dir,
+            parsed_sections,
+            evidence_rows,
+            redacted_digests=_redacted_evidence_digests(raw.get("redaction")),
+        )
+    )
 
     # -- the expected-head door (P4-1): the signed identity bound to the run --
     if expect_head is not None:

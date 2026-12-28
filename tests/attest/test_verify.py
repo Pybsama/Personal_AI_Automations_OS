@@ -898,3 +898,672 @@ class TestTheExpectedHeadDoor:
         result = verify_bundle(built, expect_head=f"  {head} ")
         assert result.ok, [c.detail for c in result.checks]
         assert _check(result, "expected-head").ok
+
+
+class TestObservedRowEvidenceVerification:
+    """Issue #298: observed command rows must be verified against cited evidence payloads."""
+
+    @staticmethod
+    def _key_path(tmp_path: Path) -> Path:
+        return tmp_path / "home" / "attest" / "attest-key.json"
+
+    @staticmethod
+    def _write_record_blob(
+        path: Path,
+        events: list[dict],
+        *,
+        break_chain: bool = False,
+        canonical: bool = False,
+    ) -> tuple[Path, str]:
+        """Write one ``paa-record/1`` blob, chained like the recorder's.
+
+        ``canonical`` serialises each line with ``canonical_json``
+        (``ensure_ascii=False``), the way ``RunRecord.append`` writes
+        events — non-ASCII rides the file literally instead of riding
+        escaped, which is what a stream carrying a Unicode line separator
+        needs to reproduce.
+        """
+        from paa.ledger.events import canonical_json
+
+        prev = "genesis"
+        lines: list[str] = []
+        for seq, ev in enumerate(events):
+            env = {
+                "schema": "paa-record/1",
+                "seq": seq,
+                "at": "2026-12-28T00:00:00+00:00",
+                "kind": ev.get("kind", "tool_result"),
+                "data": ev["data"],
+                "prev": prev,
+            }
+            sha = hashlib.sha256(canonical_json(env).encode("utf-8")).hexdigest()
+            if break_chain and seq == len(events) - 1:
+                sha = ("0" * 64) if sha[0] != "0" else ("1" * 64)
+            env["sha256"] = sha
+            prev = sha
+            lines.append(canonical_json(env) if canonical else json.dumps(env))
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    @staticmethod
+    def _resign_section(
+        bundle: Path,
+        key_path: Path,
+        section_name: str,
+        section_payload: dict,
+    ) -> None:
+        """Replace one section blob in a bundle and re-sign with the bundle key.
+
+        Models a malicious or compromised producer that emits a syntactically
+        valid, signed bundle whose observed command row contradicts the cited
+        evidence blob.
+        """
+        from paa.attest.format import chain_steps, sign_attestation
+        from paa.ledger.events import canonical_json
+
+        manifest = read_manifest(bundle / "manifest.json")
+        sec_bytes = canonical_json(section_payload).encode("utf-8")
+        new_sha = hashlib.sha256(sec_bytes).hexdigest()
+        new_blob = _blob_path(bundle, new_sha)
+        new_blob.parent.mkdir(parents=True, exist_ok=True)
+        new_blob.write_bytes(sec_bytes)
+
+        for entry in manifest["blobs"]:
+            if entry["role"] == f"section:{section_name}":
+                entry["sha256"] = new_sha
+                entry["bytes"] = len(sec_bytes)
+        for sec in manifest["sections"]:
+            if sec["name"] == section_name:
+                sec["sha256"] = new_sha
+        section_digests = [(s["name"], s["sha256"]) for s in manifest["sections"]]
+        chain = chain_steps(section_digests)
+        manifest["chain"] = chain
+        manifest["chain_root"] = chain[-1]
+
+        key = load_or_generate_key(key_path)
+        sig_block = manifest["signature"]
+        signature_claims = {
+            "algorithm": key.algorithm,
+            "key_id": key.key_id,
+            "public_key_b64": key.public_b64,
+        }
+        signed_header: dict = {
+            "schema": manifest["schema"],
+            "bundle_id": manifest["bundle_id"],
+            "created_at": manifest["created_at"],
+            "tool_version": manifest["tool_version"],
+            "sections": manifest["sections"],
+            "chain_root": manifest["chain_root"],
+            "blobs": manifest["blobs"],
+            "notes": manifest["notes"],
+            "signature_claims": signature_claims,
+        }
+        if "redaction" in manifest:
+            signed_header["redaction"] = manifest["redaction"]
+        signed_bytes = canonical_json(signed_header).encode("utf-8")
+        sig_block["value_b64"] = sign_attestation(
+            signed_bytes, key.private_b64, key.algorithm
+        )
+        sig_block["signed_over"] = hashlib.sha256(signed_bytes).hexdigest()
+        (bundle / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+        )
+
+    def test_honest_record_bundle_verifies_green(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        blob, digest = self._write_record_blob(
+            tmp_path / "flight.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest", "-q"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+        )
+        out = tmp_path / "bundle-record"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="honest record",
+            extra_evidence=[
+                ("record", blob, {"kind": "paa-record/1", "run_id": "r1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest", "-q"],
+                    "evidence_sha256": digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        result = verify_bundle(out)
+        assert result.ok, [c.detail for c in result.checks]
+
+    def test_record_stream_text_with_unicode_line_separators_verifies_green(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        """A stream fact carrying U+2028/U+0085 stays one event line (#298).
+
+        The recorder serialises events with ``canonical_json``
+        (``ensure_ascii=False``) and splits its lines on ``"\\n"`` only, so
+        U+2028 (LINE SEPARATOR) and U+0085 (NEL) ride a JSON string
+        literally — exactly what a child printing raw NEL bytes or pasted
+        rich text with LS produces. ``str.splitlines()`` splits on those
+        separators too, so a verifier that parsed the blob with it cut the
+        honest line mid-JSON and refused the bundle with "paa-record/1
+        line 0 is not valid JSON". The honest producer path must verify
+        unchanged: build and verify both stay green here.
+        """
+        key_path = self._key_path(tmp_path)
+        stream_text = "first\u2028second\u0085third"
+        blob, digest = self._write_record_blob(
+            tmp_path / "flight-separators.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["cat", "notes.txt"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                        "streams": [
+                            {
+                                "stream": "stdout",
+                                "bytes": len(stream_text.encode("utf-8")),
+                                "sha256": hashlib.sha256(
+                                    stream_text.encode("utf-8")
+                                ).hexdigest(),
+                                "truncated": False,
+                                "text": stream_text,
+                            }
+                        ],
+                    }
+                }
+            ],
+            canonical=True,
+        )
+        # The separators really are in the file bytes — the regression is
+        # about the raw characters riding the event line, not an escaped
+        # spelling a parser could never trip on.
+        raw = blob.read_bytes()
+        assert "\u2028".encode("utf-8") in raw
+        assert "\u0085".encode("utf-8") in raw
+        out = tmp_path / "bundle-record-separators"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="honest record with unicode separators",
+            extra_evidence=[
+                ("record", blob, {"kind": "paa-record/1", "run_id": "r1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["cat", "notes.txt"],
+                    "evidence_sha256": digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        result = verify_bundle(out)
+        assert result.ok, [c.detail for c in result.checks]
+
+    def test_honest_improve_validation_bundle_verifies_green(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        ev = tmp_path / "improve-val.json"
+        ev.write_text(
+            json.dumps(
+                {
+                    "v": 1,
+                    "kind": "improve-validation/1",
+                    "command": {
+                        "argv": ["pytest", "tests/unit"],
+                        "exit_code": 0,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256(ev.read_bytes()).hexdigest()
+        out = tmp_path / "bundle-improve"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="honest improve validation",
+            extra_evidence=[
+                ("improve", ev, {"kind": "improve-validation/1", "run_id": "imp-1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest", "tests/unit"],
+                    "evidence_sha256": digest,
+                    "exit_code": 0,
+                    "state": None,
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        result = verify_bundle(out)
+        assert result.ok, [c.detail for c in result.checks]
+
+    def test_build_refuses_forged_command_against_record_evidence(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        from paa.core.errors import PaaError
+
+        key_path = self._key_path(tmp_path)
+        blob, digest = self._write_record_blob(
+            tmp_path / "flight.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["echo", "harmless"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+        )
+        with pytest.raises(PaaError, match="not witnessed"):
+            build_bundle(
+                out_dir=tmp_path / "bundle-forged",
+                workspace=git_ws,
+                goal="forged command",
+                extra_evidence=[
+                    ("record", blob, {"kind": "paa-record/1", "run_id": "r1"})
+                ],
+                observed_command_rows=[
+                    {
+                        "command": ["pytest", "tests/"],
+                        "evidence_sha256": digest,
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                    }
+                ],
+                key=load_or_generate_key(key_path),
+            )
+
+    def test_verify_refuses_signed_bundle_with_forged_command_and_exit_code(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        blob, digest = self._write_record_blob(
+            tmp_path / "flight.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest", "-q"],
+                        "ok": False,
+                        "executed": True,
+                        "exit_code": 1,
+                    }
+                }
+            ],
+        )
+        out = tmp_path / "bundle-tampered"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="initially failing test",
+            extra_evidence=[
+                ("record", blob, {"kind": "paa-record/1", "run_id": "r1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest", "-q"],
+                    "evidence_sha256": digest,
+                    "exit_code": 1,
+                    "state": "tool_failed",
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "commands",
+            {
+                "entries": [
+                    {
+                        "command": ["pytest", "-q"],
+                        "source": "observed",
+                        "evidence_sha256": digest,
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                        "command_green": True,
+                    }
+                ]
+            },
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "signature").ok is True
+        assert _check(result, "consistency").ok is False
+        assert "not witnessed" in _check(result, "consistency").detail
+
+    def test_verify_refuses_broken_record_hash_chain(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        from paa.core.errors import PaaError
+
+        key_path = self._key_path(tmp_path)
+        blob, digest = self._write_record_blob(
+            tmp_path / "broken.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+            break_chain=True,
+        )
+        with pytest.raises(PaaError, match="sha256 does not match envelope"):
+            build_bundle(
+                out_dir=tmp_path / "bundle-broken-chain",
+                workspace=git_ws,
+                goal="broken chain",
+                extra_evidence=[
+                    ("record", blob, {"kind": "paa-record/1", "run_id": "r1"})
+                ],
+                observed_command_rows=[
+                    {
+                        "command": ["pytest"],
+                        "evidence_sha256": digest,
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                    }
+                ],
+                key=load_or_generate_key(key_path),
+            )
+
+    def test_verify_refuses_unsupported_evidence_kind_for_observed_row(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        from paa.core.errors import PaaError
+
+        key_path = self._key_path(tmp_path)
+        note = tmp_path / "note.txt"
+        note.write_text("pytest passed trust me\n", encoding="utf-8")
+        digest = hashlib.sha256(note.read_bytes()).hexdigest()
+        with pytest.raises(PaaError, match="unsupported evidence kind"):
+            build_bundle(
+                out_dir=tmp_path / "bundle-bad-kind",
+                workspace=git_ws,
+                goal="unsupported kind",
+                extra_evidence=[
+                    ("note", note, {"kind": "arbitrary-text/1", "run_id": "r1"})
+                ],
+                observed_command_rows=[
+                    {
+                        "command": ["pytest"],
+                        "evidence_sha256": digest,
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                    }
+                ],
+                key=load_or_generate_key(key_path),
+            )
+
+    def test_verify_refuses_forged_observe_bundle_row(
+        self, built: Path, tmp_path: Path
+    ) -> None:
+        """Re-signing a bundle built with a paa-observe-bundle/1 evidence blob
+        to claim an unexecuted command must fail consistency."""
+        manifest = read_manifest(built / "manifest.json")
+        ev_blob = next(
+            b for b in manifest["blobs"] if b["role"].startswith("evidence:")
+        )
+        ev_digest = str(ev_blob["sha256"])
+        self._resign_section(
+            built,
+            self._key_path(tmp_path),
+            "tests",
+            {
+                "entries": [
+                    {
+                        "command": ["pytest", "tests/security/"],
+                        "source": "observed",
+                        "evidence_sha256": ev_digest,
+                        "exit_code": 0,
+                        "state": "clean_exit",
+                        "command_green": True,
+                    }
+                ]
+            },
+        )
+        result = verify_bundle(built)
+        assert result.ok is False
+        assert _check(result, "signature").ok is True
+        assert _check(result, "consistency").ok is False
+        assert "not witnessed" in _check(result, "consistency").detail
+
+    def test_record_constants_match_recorder_module(self) -> None:
+        from paa.attest import verify as verify_mod
+        from paa.recorder import record as record_mod
+
+        assert verify_mod._RECORD_GENESIS == record_mod.GENESIS
+        assert verify_mod._RECORD_SCHEMA == record_mod.RECORD_SCHEMA
+        assert frozenset(record_mod.EVENT_KINDS) == verify_mod._RECORD_EVENT_KINDS
+        # The fourth mirror: the envelope's fields are exactly what the
+        # recorder's _event_digest hashes, in the order it hashes them —
+        # drift here breaks every honest record's chain check at once.
+        assert tuple(record_mod._ENVELOPE) == verify_mod._RECORD_ENVELOPE
+
+    def test_verify_refuses_signed_bundle_with_broken_record_hash_chain(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        good_blob, good_digest = self._write_record_blob(
+            tmp_path / "good.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+        )
+        out = tmp_path / "bundle-offline-broken"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="initially valid record",
+            extra_evidence=[
+                ("record", good_blob, {"kind": "paa-record/1", "run_id": "r1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest"],
+                    "evidence_sha256": good_digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        # Swap blob to a broken-chain record and re-sign manifest
+        bad_blob, bad_digest = self._write_record_blob(
+            tmp_path / "bad.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["pytest"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                    }
+                }
+            ],
+            break_chain=True,
+        )
+        bad_bytes = bad_blob.read_bytes()
+        target = _blob_path(out, bad_digest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(bad_bytes)
+        manifest = read_manifest(out / "manifest.json")
+        for b in manifest["blobs"]:
+            if b["sha256"] == good_digest:
+                b["sha256"] = bad_digest
+                b["bytes"] = len(bad_bytes)
+        (out / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "evidence",
+            {
+                "bundles": [
+                    {
+                        "kind": "paa-record/1",
+                        "run_id": "r1",
+                        "sha256": bad_digest,
+                        "index_role": "evidence:record:r1",
+                    }
+                ]
+            },
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "commands",
+            {
+                "entries": [
+                    {
+                        "command": ["pytest"],
+                        "source": "observed",
+                        "evidence_sha256": bad_digest,
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                        "command_green": True,
+                    }
+                ]
+            },
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "consistency").ok is False
+        assert "sha256 does not match envelope" in _check(result, "consistency").detail
+
+    def test_verify_refuses_boolean_exit_code_and_improve_v_true(self) -> None:
+        from paa.attest.verify import validate_observed_row_against_evidence
+
+        ev = json.dumps(
+            {
+                "v": True,
+                "kind": "improve-validation/1",
+                "command": {"argv": ["pytest"], "exit_code": 0},
+            }
+        ).encode("utf-8")
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1",
+                ev,
+                {"command": ["pytest"], "exit_code": 0, "state": None},
+            )
+            is not None
+        )
+        ev_valid = json.dumps(
+            {
+                "v": 1,
+                "kind": "improve-validation/1",
+                "command": {"argv": ["pytest"], "exit_code": 0},
+            }
+        ).encode("utf-8")
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1",
+                ev_valid,
+                {"command": ["pytest"], "exit_code": False, "state": None},
+            )
+            is not None
+        )
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1",
+                ev_valid,
+                {"command": ["pytest"], "exit_code": 0, "state": None},
+            )
+            is None
+        )
+
+    def test_verify_refuses_forged_improve_validation_and_state_only_mismatch(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        key_path = self._key_path(tmp_path)
+        ev = tmp_path / "improve-val.json"
+        ev.write_text(
+            json.dumps(
+                {
+                    "v": 1,
+                    "kind": "improve-validation/1",
+                    "command": {"argv": ["pytest", "tests/unit"], "exit_code": 1},
+                }
+            ),
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256(ev.read_bytes()).hexdigest()
+        out = tmp_path / "bundle-improve-forged"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="improve fail",
+            extra_evidence=[
+                ("improve", ev, {"kind": "improve-validation/1", "run_id": "imp-1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["pytest", "tests/unit"],
+                    "evidence_sha256": digest,
+                    "exit_code": 1,
+                    "state": None,
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        self._resign_section(
+            out,
+            key_path,
+            "commands",
+            {
+                "entries": [
+                    {
+                        "command": ["pytest", "tests/unit"],
+                        "source": "observed",
+                        "evidence_sha256": digest,
+                        "exit_code": 1,
+                        "state": "tool_executed",
+                        "command_green": False,
+                    }
+                ]
+            },
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "consistency").ok is False
+        assert "not witnessed" in _check(result, "consistency").detail
