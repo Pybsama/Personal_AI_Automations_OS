@@ -177,6 +177,18 @@ class TestFacts:
         assert "status" in result.stdout
         assert "active" in result.stdout
 
+    def test_prints_table_for_leading_dash_entity_after_separator(
+        self, paa_home: Path
+    ) -> None:
+        # The help text promises "use '--' before a leading '-'": without the
+        # separator Click would read "-Project" as an option and exit 2.
+        asyncio.run(_seed_entity_fact(paa_home, "-Project Alpha", "status", "active"))
+        result = _invoke(["facts", "--", "-Project", "Alpha"])
+        assert result.exit_code == 0, result.output
+        assert "facts for -Project Alpha" in result.stdout
+        assert "status" in result.stdout
+        assert "active" in result.stdout
+
     @pytest.mark.parametrize("tokens", [[""], ["   "], ["  ", ""]])
     def test_empty_and_whitespace_entity_prints_no_facts(
         self, paa_home: Path, monkeypatch: pytest.MonkeyPatch, tokens: list[str]

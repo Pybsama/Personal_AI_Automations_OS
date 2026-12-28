@@ -37,6 +37,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `paa memory facts` accepts a multi-word entity name unquoted (`paa memory facts Project
+  Alpha` now lists its facts instead of exiting 2 with a usage error); a name starting with
+  `-` needs `--` before it, and blank input prints "no facts" (#324).
 
 ### Removed
 
