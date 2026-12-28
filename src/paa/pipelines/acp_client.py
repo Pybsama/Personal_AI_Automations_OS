@@ -138,8 +138,8 @@ class AcpExchangeFacade:
         self._sandbox = sandbox
         self._journal = journal
         self._workspace = Path(workspace)
-        # The mediation ledger: the run's ledger, handed through so every
-        # mediated ask/read is journalled on the lineages AcpClient mints.
+        # The mediation ledger: the run's ledger, handed through with the
+        # run's correlation id so mediated asks/reads join the run's lineage.
         self._ledger = ledger
         # The deterministic permission policy the agent's asks are answered
         # by. ``None`` means the unattended default: ASK-mode verdicts on an
@@ -303,9 +303,12 @@ class AcpExchangeFacade:
         """
         from paa.acp.client import AcpClient
 
-        client = AcpClient(tuple(command), policy=self._policy or ToolPermissionPolicy(
-            mode=ToolPermissionMode.ASK
-        ), ledger=self._ledger)
+        client = AcpClient(
+            tuple(command),
+            policy=self._policy or ToolPermissionPolicy(mode=ToolPermissionMode.ASK),
+            ledger=self._ledger,
+            correlation_id=self.correlation_id,
+        )
         await client.start(
             self._sandbox,
             workspace=self._workspace,

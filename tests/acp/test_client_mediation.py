@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -768,3 +769,75 @@ class TestTheLedgerAttestsTheSelectedOption:
         denied = await tool_events(ledger, EventType.TOOL_CALL_DENIED)
         assert denied, "the cancelled allow was not journalled"
         assert "cancelled" in denied[0].payload["reason"]
+
+
+class TestJournalLineageCorrelation:
+    """Mediated tool calls link to the spawning invocation's correlation_id."""
+
+    @staticmethod
+    def _client(
+        ledger: Any,
+        workspace: Path,
+        *,
+        correlation_id: uuid.UUID | None = None,
+    ) -> AcpClient:
+        client = AcpClient(
+            ("unused-agent",),
+            policy=ToolPermissionPolicy(mode=PermissionMode.BYPASS),
+            ledger=ledger,
+            correlation_id=correlation_id,
+        )
+        client._workspace = workspace
+        return client
+
+    @staticmethod
+    def _ask() -> dict[str, Any]:
+        return {
+            "sessionId": "agent-session-corr",
+            "toolCall": {
+                "toolCallId": "call-corr",
+                "name": "bash",
+                "rawInput": {"command": "git status --short"},
+            },
+            "options": [{"kind": "allow_once", "optionId": "allow-1"}],
+        }
+
+    async def test_provided_correlation_id_links_permission_and_fs_read_events(
+        self, ledger, tmp_path
+    ) -> None:
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        (workspace / "note.txt").write_text("hello")
+        lineage = uuid.uuid4()
+        client = self._client(ledger, workspace, correlation_id=lineage)
+
+        await client._mediate_permission(1, self._ask())
+        await client._serve_fs_read(
+            2,
+            {"sessionId": "agent-session-corr", "path": str(workspace / "note.txt")},
+        )
+
+        proposed = await tool_events(ledger, EventType.TOOL_CALL_PROPOSED)
+        completed = await tool_events(ledger, EventType.TOOL_CALL_COMPLETED)
+        assert len(proposed) == 2
+        assert len(completed) == 2
+        assert {event.correlation_id for event in proposed} == {lineage}
+        assert {event.correlation_id for event in completed} == {lineage}
+
+    async def test_omitted_correlation_id_keeps_fresh_lineage_per_call(
+        self, ledger, tmp_path
+    ) -> None:
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        (workspace / "note.txt").write_text("hello")
+        client = self._client(ledger, workspace)
+
+        await client._mediate_permission(1, self._ask())
+        await client._serve_fs_read(
+            2,
+            {"sessionId": "agent-session-corr", "path": str(workspace / "note.txt")},
+        )
+
+        proposed = await tool_events(ledger, EventType.TOOL_CALL_PROPOSED)
+        assert len(proposed) == 2
+        assert proposed[0].correlation_id != proposed[1].correlation_id
