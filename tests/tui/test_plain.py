@@ -919,7 +919,7 @@ def test_prime_readline_registers_the_completer_and_binds_tab() -> None:
     readline = pytest.importorskip("readline")
     from paa.tui.chat.plain import _prime_readline, _slash_completer
 
-    assert _prime_readline(None) is True
+    _prime_readline(None)
     assert readline.get_completer() is _slash_completer
 
 

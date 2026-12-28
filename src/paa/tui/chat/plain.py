@@ -128,13 +128,12 @@ _THINKING_AFTER_SECONDS: Final[float] = 0.3
 _THINKING_PREFIX: Final = "thinking… "
 
 
-def _prime_readline(home: Path | None) -> bool:
+def _prime_readline(home: Path | None) -> None:
     """Enable readline line-editing for ``input()`` when the platform has it.
     Importing :mod:`readline` is what wires the GNU hooks into ``input()`` —
     there is nothing to call for the editing itself; the calls here bound the
     history so a long session cannot eat memory and bind Tab to the plain
-    slash set's completer. Returns whether the editing is active (Windows
-    without pyreadline: it is not).
+    slash set's completer.
 
     With a home, the previous run's history file (``_HISTORY_FILE``) is
     folded in at boot so ↑ recalls across runs, not just within one; a
@@ -144,7 +143,7 @@ def _prime_readline(home: Path | None) -> bool:
     try:
         import readline
     except ImportError:  # pragma: no cover — platform-specific
-        return False
+        return
     with contextlib.suppress(Exception):
         readline.set_history_length(_HISTORY_LINES)
         readline.set_completer(_slash_completer)
@@ -154,7 +153,6 @@ def _prime_readline(home: Path | None) -> bool:
         # whole; the cap bounds what this run writes back out.
         with contextlib.suppress(OSError):
             readline.read_history_file(str(home / _HISTORY_FILE))
-    return True
 
 
 def _write_history(home: Path | None) -> None:
@@ -954,38 +952,6 @@ class PlainChat:
             self._print_dim(f"  {name}  —  {help_text}")
 
     # -- output --------------------------------------------------------------------
-
-    def _print_header(self, readline_active: bool) -> None:
-        fence = (
-            "isolated"
-            if not self._wiring.settings.cross_session_episodic
-            else "cross-session episodic ON"
-        )
-        from paa.config import chat_model_source_label
-
-        label = chat_model_source_label(getattr(self._wiring, "model_source", None))
-        model_bit = f"model:{self._wiring.settings.model}"
-        if label:
-            model_bit += f" ({label})"
-        # The session's name rides the boot header when it has one (#62) —
-        # the header is printed once, so the name shown is the name the boot
-        # landed on; /rename's note and /sessions are the live views.
-        name_bit = f" · {self._session_name}" if self._session_name else ""
-        self._console.print(
-            f"paa chat — plain surface · session {self._short_id()}{name_bit} · "
-            f"{fence} · {model_bit} · "
-            f"policy:{self._wiring.permission_mode.value}",
-            markup=False,
-        )
-        hints = (
-            "type a message; /help for commands; /details for diagnostics; "
-            "Ctrl+C stops a streaming reply; Ctrl+D leaves"
-        )
-        if readline_active:
-            hints += "; Tab completes the slash set"
-        else:
-            hints += " (no readline on this terminal)"
-        self._print_dim(hints)
 
     def _write_raw(self, text: str) -> None:
         """Stream text without a newline (reply deltas). Never raises."""
