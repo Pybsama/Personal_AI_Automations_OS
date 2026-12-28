@@ -114,6 +114,7 @@ def _launch(
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "PAA_EVAL_HARNESS_BIN": str(stub),
+        "PYTHONPATH": src_on_path()["PYTHONPATH"],
     }
     if run_dir is not None:
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
@@ -191,6 +192,7 @@ class TestTheLauncherContract:
         env = {
             "PATH": "/nonexistent",
             "PAA_EVAL_HARNESS_BIN": str(tmp_path / "absent-droid"),
+            "PYTHONPATH": src_on_path()["PYTHONPATH"],
         }
         proc = subprocess.run(
             [_PY, "-u", str(_harness_script("droid.py"))],
@@ -223,6 +225,37 @@ class TestTheLauncherContract:
         proc = _launch(droid_stub, tmp_path, run_dir=tmp_path, rng=">=2.0.0,<3.0.0")
         assert proc.returncode == 2
         assert "outside the declared range" in proc.stderr
+
+    @pytest.mark.parametrize(
+        ("banner", "expected_token"),
+        [
+            ("v2.1.333-rc1", "2.1.333"),
+            ("3.99 (build 2.1.333)", "2.1.333"),
+        ],
+    )
+    def test_the_refusal_message_quotes_the_shared_parser_token(
+        self, tmp_path: Path, banner: str, expected_token: str
+    ) -> None:
+        # #367: droid uses parse_reported_version, not a local _STUB_VERSION_RE.
+        from paa.evals.harnesses import parse_reported_version, version_in_range
+
+        assert parse_reported_version(banner) == expected_token
+        assert version_in_range(banner, ">=1.36.0,<2.0.0") is False
+        stub = tmp_path / "droid"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "if '--version' in sys.argv:\n"
+            f"    print({banner!r})\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+        stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+        proc = _launch(stub, tmp_path, run_dir=tmp_path, rng=">=1.36.0,<2.0.0")
+        assert proc.returncode == 2
+        assert f"version {expected_token} outside the declared range" in proc.stderr
+        assert "3.99" not in proc.stderr
 
     def test_a_nonzero_version_probe_exit_refuses(self, tmp_path: Path) -> None:
         """Issue #264: the stub prints the in-range version and exits 3 —

@@ -423,6 +423,29 @@ class TestTheLauncher:
         assert "9.9.9" in completed.stderr
         assert ">=1.0.0,<2.0.0" in completed.stderr
 
+    @pytest.mark.parametrize(
+        ("banner", "expected_token"),
+        [
+            ("v2.1.333-rc1", "2.1.333"),
+            ("3.99 (build 2.1.333)", "2.1.333"),
+            ("claude-code 2.1.333 (canary)", "2.1.333"),
+        ],
+    )
+    def test_the_refusal_message_quotes_the_shared_parser_token(
+        self, tmp_path, banner: str, expected_token: str
+    ) -> None:
+        # #367: decision and refusal message share parse_reported_version —
+        # no second local regex in the launcher.
+        assert parse_reported_version(banner) == expected_token
+        assert version_in_range(banner, ">=1.0.0,<2.0.0") is False
+        stub = write_claude_stub(tmp_path, version=banner, mode="cooperate")
+        completed, _ws, _before, _after = _spawn_launcher(
+            tmp_path, stub, env_overrides={"PAA_EVAL_HARNESS_RANGE": ">=1.0.0,<2.0.0"}
+        )
+        assert completed.returncode == 2
+        assert f"harness version {expected_token} is outside" in completed.stderr
+        assert "3.99" not in completed.stderr
+
     def test_the_launcher_refuses_an_unparseable_version_banner(self, tmp_path) -> None:
         stub = write_claude_stub(tmp_path, version="banana", mode="cooperate")
         completed, _ws, _before, _after = _spawn_launcher(tmp_path, stub)

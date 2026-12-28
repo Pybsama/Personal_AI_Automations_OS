@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -46,7 +45,7 @@ import sys
 import time
 from pathlib import Path
 
-from paa.evals.harnesses import version_in_range
+from paa.evals.harnesses import parse_reported_version, version_in_range
 
 # ==== VENDOR FACTS — ASSUMED, not verified against the vendor (design record D1-VF) ====
 # Every constant below is an external Claude Code CLI fact this repo does not own.
@@ -167,19 +166,12 @@ def _version_gate(bin_path: str, range_str: str) -> str | None:
         )
     banner = _bounded_output(probe.stdout)
     try:
-        in_range = version_in_range(banner, range_str)
+        reported = parse_reported_version(banner)
+        in_range = version_in_range(reported, range_str)
     except ValueError:
         return _unparseable_refusal(banner, range_str)
     if in_range:
         return None
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", banner)
-    # Mirrors version_in_range's own extraction, for the message only — the
-    # decision above is the parser's, never this regex's.
-    reported = (
-        f"{match.group(1)}.{match.group(2)}.{match.group(3)}"
-        if match
-        else banner or "(none)"
-    )
     return (
         f"claude-code adapter: harness version {reported} is outside the "
         f"declared supported range {range_str} — refusing to run (the range "

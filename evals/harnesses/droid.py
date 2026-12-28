@@ -50,7 +50,6 @@ it).
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -58,7 +57,7 @@ import sys
 import time
 from pathlib import Path
 
-from paa.evals.harnesses import version_in_range
+from paa.evals.harnesses import parse_reported_version, version_in_range
 
 # ==== VENDOR FACTS — ASSUMED where marked, SPIKE-VERIFIED where named ====
 # External Factory CLI facts this repo does not own. The ones the spike
@@ -73,7 +72,6 @@ VENDOR_API_KEY_ENV = "FACTORY_API_KEY"  # spike-verified (the named auth refusal
 # prompt parsing, so this is a declared vendor fact, not an observed one.
 VENDOR_PROMPT_POSITIONAL = True
 
-_STUB_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _PROMPT_TEXT = (
     "Read TASK.md in the current directory, complete the task it describes by "
     "editing and creating files in the current directory only. Do not use "
@@ -110,8 +108,11 @@ def _probe_version(binary: str) -> tuple[str | None, int | None]:
         )
     except (OSError, subprocess.SubprocessError):
         return None, None
-    match = _STUB_VERSION_RE.search(proc.stdout or "")
-    return (match.group(0) if match else None), proc.returncode
+    try:
+        version = parse_reported_version(proc.stdout or "")
+    except ValueError:
+        version = None
+    return version, proc.returncode
 
 
 def _run_vendor(argv: list[str], child_env: dict[str, str]) -> int:
