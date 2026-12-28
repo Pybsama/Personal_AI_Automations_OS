@@ -655,8 +655,9 @@ CLAUDE_CODE = HarnessBinding(
         "network egress: the model API and any URL a tool fetches leave unmediated",
         "package managers reachable through the native shell (npm, pip)",
         (
-            "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
-            "unless the agent asks permission (CLI posture: --permission-mode acceptEdits)"
+            "if driven via ACP, client advertises fs.readTextFile only; writes and terminals are "
+            "unmediated unless the agent asks permission "
+            "(CLI posture: --permission-mode acceptEdits)"
         ),
     ),
     verified=True,
@@ -703,9 +704,9 @@ CODEX = HarnessBinding(
         "network egress: the model API and any URL a tool fetches leave unmediated",
         "package managers reachable through the model's shell (npm, pip)",
         (
-            "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
-            "unless the agent asks permission (CLI posture: -s workspace-write default, "
-            "--approve-for-me opt-in)"
+            "if driven via ACP, client advertises fs.readTextFile only; writes and terminals are "
+            "unmediated unless the agent asks permission (CLI posture: -s workspace-write default; "
+            "--approve-for-me opt-in unverified on codex-cli 0.179.0, #421)"
         ),
     ),
     verified=True,
