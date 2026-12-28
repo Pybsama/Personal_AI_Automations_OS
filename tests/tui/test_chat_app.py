@@ -2628,9 +2628,11 @@ async def test_the_tool_confirm_modal_answers_an_ask(
     """The work door's ASK is answered by the modal: one bool out.
 
     The TUI binds its modal as the door's confirm at mount; the modal
-    shows the tool and the policy's reason (never raw args — the ledger's
-    redacted preview rides in), ``y`` dismisses True, ``n`` dismisses
-    False, and the awaiting dispatch coroutine gets exactly that answer.
+    shows the tool, the policy's reason, and the full non-secret args —
+    secret-named keys masked at every nesting level, shown locally only
+    while the ledger's own rows stay redacted (issue #314's split) —
+    ``y`` dismisses True, ``n`` dismisses False, and the awaiting
+    dispatch coroutine gets exactly that answer.
     """
     from paa.chat.work_tools import ChatWorkTools
     from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
@@ -2666,6 +2668,14 @@ async def test_the_tool_confirm_modal_answers_an_ask(
         assert (
             str(app.screen.query_one("#tool-confirm-tool", Static).render()) == "bash"
         )
+        # Issue #314's acceptance criterion: the operator sees the command
+        # text itself on the approval surface — the modal's args line is
+        # the full non-secret rendering, so reverting it to the ledger's
+        # redacted preview fails here.
+        assert (
+            str(app.screen.query_one("#tool-confirm-args", Static).render())
+            == "bash(command=ls)"
+        )
         await pilot.press("y")
         assert await asyncio.wait_for(_wait, 10) is True
 
@@ -2691,6 +2701,23 @@ async def test_the_tool_confirm_modal_answers_an_ask(
         assert not isinstance(app.screen, ToolConfirmModal)
         await asyncio.wait_for(app._turn_task, 10)
         assert not (ws / "new.txt").exists()
+        # The same surface cuts an over-budget rendering with a visible
+        # marker rather than the sanitizer's silent 100k stop: the args
+        # line ends in the marker, so the operator sees that the display
+        # was cut and how long the whole rendering was.
+        giant = "echo " + "a" * 150_000
+        _wait = asyncio.create_task(
+            app._confirm_tool_call("bash", {"command": giant}, "ask mode")
+        )
+        await pilot.pause()
+        assert isinstance(app.screen, ToolConfirmModal)
+        args_line = str(app.screen.query_one("#tool-confirm-args", Static).render())
+        rendered = f"bash(command={giant})"
+        assert args_line.startswith("bash(command=echo ")
+        assert args_line.endswith(f"… [truncated; {len(rendered)} chars total]")
+        assert len(args_line) < len(rendered)
+        await pilot.press("n")
+        assert await asyncio.wait_for(_wait, 10) is False
 
 
 async def test_theme_save_with_opt_in_persists_the_choice(

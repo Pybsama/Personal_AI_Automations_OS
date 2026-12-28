@@ -511,10 +511,11 @@ class ChatApp(App[None]):
     #console-forks { padding: 0 1; color: $foreground-muted; }
     #console-status { padding: 0 1; color: $foreground; }
     #tool-confirm-title { padding: 0 1; color: $trust; text-style: bold; }
-    #tool-confirm-tool, #tool-confirm-reason, #tool-confirm-args, #tool-confirm-keys {
+    #tool-confirm-tool, #tool-confirm-reason, #tool-confirm-note,
+    #tool-confirm-args, #tool-confirm-keys {
         padding: 0 1; color: $foreground;
     }
-    #tool-confirm-keys { color: $foreground-muted; }
+    #tool-confirm-note, #tool-confirm-keys { color: $foreground-muted; }
     """
 
     COMMANDS: ClassVar[set[type[Provider] | Callable[[], type[Provider]]]] = {
@@ -738,12 +739,12 @@ class ChatApp(App[None]):
         ``push_screen`` with a dismissal callback resolves an ordinary
         future the dispatch coroutine awaits — ``push_screen_wait``
         itself would refuse to run outside a worker. The args reach the
-        modal through the ledger's own redaction vocabulary (never the
-        raw values), the same rule the TOOL_CALL rows follow. A
-        shutdown-cancelled turn unwinds through this await into the
-        door's shielded FAILED row.
+        modal as the full non-secret rendering — shown locally only,
+        secret-named keys masked, nothing persisted (issue #314); the
+        ledger's TOOL_CALL rows stay redacted. A shutdown-cancelled turn
+        unwinds through this await into the door's shielded FAILED row.
         """
-        from paa.coder.journal import args_preview_redacted
+        from paa.coder.journal import args_for_display
         from paa.tui.chat.screens import ToolConfirmModal
 
         loop = asyncio.get_running_loop()
@@ -757,7 +758,7 @@ class ChatApp(App[None]):
             ToolConfirmModal(
                 tool=tool,
                 reason=reason,
-                args_preview=args_preview_redacted(tool, args),
+                args_preview=args_for_display(tool, args),
             ),
             callback=_answer,
         )

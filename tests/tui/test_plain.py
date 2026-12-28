@@ -1274,6 +1274,42 @@ def test_the_plain_consent_reads_y_and_n(
     out = chat._console.file.getvalue()
     assert "bash wants to run" in out
     assert "allow? [y/N]" in out
+    # Issue #314's acceptance criterion on the plain surface: the args line
+    # renders the command text itself (full non-secret values, the "shown
+    # locally only — not stored" label), not the ledger's redacted preview.
+    assert "args (shown locally only — not stored): bash(command=ls)" in out
+
+
+def test_the_plain_consent_marks_an_over_budget_args_line(
+    loop_thread: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A giant args line is cut with a visible marker on the plain surface.
+
+    ``sanitize`` alone stops emitting at ``MAX_TEXT_CHARS`` with no sign,
+    so an operator approving a 150k-char ``write_file`` body would read a
+    silently-truncated prefix as the whole argument — the nominal-consent
+    harm issue #314 exists to remove. The consent line renders through
+    ``sanitize_tool_args`` instead, and pinning that on the surface (not
+    only on the helper) is what keeps a revert to plain ``sanitize`` from
+    passing the suite.
+    """
+    chat = _chat(loop_thread, _DoorAwareService())
+    giant = "echo " + "a" * 150_000
+    rendered = f"bash(command={giant})"
+    _feed(monkeypatch, ["n"])
+
+    async def refuse() -> bool:
+        return await chat._confirm_tool_call("bash", {"command": giant}, "ask mode")
+
+    assert not asyncio.run_coroutine_threadsafe(refuse(), loop_thread).result(10)
+    # The console folds the line at its width; with the fold's newlines
+    # removed, the args line — everything before the raw prompt — ends in
+    # the marker. The 10 s wait doubles as the guard on the quadratic
+    # default highlighter the line opts out of (``_print_dim``).
+    shown = chat._console.file.getvalue().replace("\n", "")
+    args_line = shown.split("allow? [y/N]", 1)[0]
+    assert "args (shown locally only — not stored): bash(command=echo " in args_line
+    assert args_line.rstrip().endswith(f"… [truncated; {len(rendered)} chars total]")
 
 
 def test_plain_naming_shows_and_switches_the_mode(

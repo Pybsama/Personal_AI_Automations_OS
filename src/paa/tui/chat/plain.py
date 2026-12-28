@@ -593,17 +593,18 @@ class PlainChat:
         Runs on the loop thread — printing here is the same thread every
         turn line already prints from — but the read must not block the
         loop the turns run on, so it happens on a worker thread. The args
-        are shown through the ledger's own redaction vocabulary (never
-        the raw values), the same rule the TOOL_CALL rows follow. EOF or
-        any read error is a refusal: a prompt that cannot be answered
-        must not silently approve.
+        line is the full non-secret rendering — shown locally only, secret
+        keys masked, the ledger's TOOL_CALL rows still redacted. An
+        unreadable prompt is a refusal — never a silent approval.
         """
-        from paa.coder.journal import args_preview_redacted
+        from paa.coder.journal import args_for_display
+        from paa.tui.chat.render import sanitize_tool_args
 
         self._print_dim(
             f"? {tool} wants to run — {reason or 'policy asks for confirmation'}"
         )
-        self._print_dim(f"  args: {args_preview_redacted(tool, args)}")
+        shown = sanitize_tool_args(args_for_display(tool, args))
+        self._print_dim(f"  args (shown locally only — not stored): {shown}", highlight=False)
         self._write_raw("  allow? [y/N] ")
         try:
             answer = await asyncio.to_thread(input)
@@ -1049,10 +1050,18 @@ class PlainChat:
             self._write_raw("\n")
         self._reply_open = False
 
-    def _print_dim(self, text: str) -> None:
-        """One indented, dim line — the rail's and hints' house shape."""
+    def _print_dim(self, text: str, *, highlight: bool = True) -> None:
+        """One indented, dim line — the rail's and hints' house shape.
+
+        ``highlight=False`` is for the one line that can run to the
+        sanitizer's whole budget — the consent's args line. The default
+        highlighter is a regex pass whose cost grows with the square of
+        the run it scans, so a 100k-char ``write_file`` body would hold
+        the prompt for the better part of a minute before the operator
+        saw the very line they are being asked to approve.
+        """
         with contextlib.suppress(OSError, ValueError):
-            self._console.print(text, style="dim", markup=False)
+            self._console.print(text, style="dim", markup=False, highlight=highlight)
 
     def _note(self, text: str) -> None:
         """One system note line — sanitized, like the TUI's system lines."""
