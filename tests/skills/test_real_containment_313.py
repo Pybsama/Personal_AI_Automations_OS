@@ -69,6 +69,7 @@ class _SpyAdapter(SkillAdapter):
 
 
 def _sample_package() -> SkillPackage:
+    files = {"main.py": b'import json\nprint(json.dumps({"ok": True}))\n'}
     manifest = PackageManifest(
         package_name="untrusted_probe",
         version="1.0.0",
@@ -77,11 +78,9 @@ def _sample_package() -> SkillPackage:
         description="Test third-party skill",
         entrypoints=["main.py"],
         required_permissions=[Permission.SANDBOX_RUN.value],
+        content_hash=SkillPackage.hash_files(files),
     )
-    return SkillPackage(
-        manifest=manifest,
-        files={"main.py": b'import json\nprint(json.dumps({"ok": True}))\n'},
-    )
+    return SkillPackage(manifest=manifest, files=files)
 
 
 def _sample_contract(provider: str = "claw_hub") -> SkillContract:
@@ -93,7 +92,7 @@ def _sample_contract(provider: str = "claw_hub") -> SkillContract:
         input_schema={"type": "object", "properties": {}},
         output_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
         required_permissions=(Permission.SANDBOX_RUN.value,),
-        invocation=SkillInvocation(kind="cli", target="main.py"),
+        invocation=SkillInvocation(kind="python_entrypoint", target="main.py"),
         risk_profile=0.2,
     )
 
@@ -190,6 +189,6 @@ async def test_chat_extensions_refuses_process_dispatch_and_journals_denial(
     with pytest.raises(PermissionDeniedError, match="REAL_CONTAINMENT_REQUIRED"):
         await surface.dispatch_skill("untrusted_probe", {}, session_id=uuid.uuid4())
 
-    events = await ledger.read_recent(limit=20)
+    events = await ledger.events_after(0)
     denied = [e for e in events if e.event_type is EventType.TOOL_CALL_DENIED]
     assert any("REAL_CONTAINMENT_REQUIRED" in str(e.payload) for e in denied)
