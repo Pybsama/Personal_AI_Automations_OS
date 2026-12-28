@@ -653,6 +653,13 @@ class ChiefOrchestrator:
         )
 
         try:
+            # #412's review: the run door marks the lineage's worker jail
+            # un-evictable for this run's duration — the mirror of the release
+            # the finally below performs — so the LRU cap cannot delete a
+            # mid-run lineage's idle jail between worker calls. First
+            # statement of the try for the same reason the release is the
+            # finally's: one seam, both halves, no path between them.
+            _retain_worker_scratch(self, agent_ctx.correlation_id)
             async with self._drive_span(agent_ctx):
                 await self._pipeline.run(task, self._facade(agent_ctx))
                 # The pipeline's PipelineResult (status/summary/metrics) is
@@ -1470,7 +1477,10 @@ class ChiefOrchestrator:
         # discard — the run that owned this lineage is over, so the fallback
         # jail a workspace-less step ran in goes with the rest of the
         # per-lineage state instead of living in ``WorkerCell._scratch`` (and
-        # on disk) for the process lifetime. The worker is reached through
+        # on disk) for the process lifetime. This is the *closing* half of
+        # the seam: the run's opening retain is ``_retain_worker_scratch``,
+        # taken at the run door's start, so the release below also drops the
+        # mid-run protection it armed. The worker is reached through
         # the registry and checked by type because a host may register any
         # Agent under ``worker`` (the fakes in this module's own tests do),
         # and only the WorkerCell owns scratch to release; the inline import
@@ -3168,3 +3178,25 @@ def _spawn_fate(
     if result.exit_state == "spawn_refused":
         _abandon_child_budget(orchestrator, child_ctx)
     return _child_terminal_fate(result)
+
+
+def _retain_worker_scratch(orchestrator: Any, correlation_id: uuid.UUID) -> None:
+    """Mark the run's lineage active in the worker's scratch bookkeeping.
+
+    The run door's opening half of the #412 seam whose closing half — the
+    jail's release — rides ``_discard_dispatch_lineage_state``: the
+    worker's fallback jail for a workspace-less task lives between worker
+    calls for the run's duration (awaiting the critic, the ledger emit, a
+    retry), so the run marks it un-evictable until the same ``finally``
+    that discards the lineage's dispatch state releases it. Module-level
+    and at the file's tail, mirroring ``_abandon_child_budget``'s shape,
+    because the dispatch-authority region above is pinned by the docs'
+    line citations and this module keeps its tail as the insertion zone.
+    Reached through the registry and checked by type for the same reason
+    the discard is: only the WorkerCell owns scratch to retain.
+    """
+    from paa.agents.reasoning import WorkerCell
+
+    worker = orchestrator._agents.get("worker")
+    if isinstance(worker, WorkerCell):
+        worker.retain_scratch(str(correlation_id))

@@ -949,6 +949,101 @@ class TestWorkerScratchLifecycle:
         assert not Path(jail).exists(), "the deferred release never disposed of the dir"
         assert worker._scratch == {}, "the deferred release left the dict entry behind"
 
+    async def test_a_step_that_fails_spec_construction_releases_its_retain(self) -> None:
+        """A malformed step must not pin its lineage's jail forever (#412's review).
+
+        ``SandboxSpec`` construction sat between the retain and the ``try``
+        whose ``finally`` returns it: a command list holding a non-string
+        (pydantic rejects it, the base class turns the raise into a
+        structured failure) never reached the sandbox, and the unpaired
+        retain left ``in_flight`` stuck at one — the jail un-evictable
+        under the cap and undeletable by the release, i.e. the exact leak
+        #412 was filed to close, reintroduced through the malformed-step
+        path. The construction now sits inside the try, so its raise takes
+        the same finally a sandbox failure does.
+        """
+        worker = WorkerCell(sandbox=DryRunSandbox(), scratch_cap=1)
+        ctx = _ctx()
+        malformed = {"action": "run", "command": ["python3", 42]}
+
+        result = await worker.run(
+            _msg(MessageType.EXECUTION_REQUEST, {"step": malformed, "index": 0}), ctx
+        )
+
+        assert not result.ok, "pydantic accepted a non-string command element"
+        jail = worker._scratch[str(ctx.correlation_id)]
+        assert jail.in_flight == 0, "the failed construction pinned the jail"
+
+        # The release takes the dispose branch, not the deferred one.
+        worker.release_scratch(str(ctx.correlation_id))
+        assert not Path(jail.path).exists(), "the release deferred on a phantom step"
+        assert worker._scratch == {}
+
+    async def test_a_string_command_shlex_cannot_split_releases_its_retain(self) -> None:
+        """The other raise on the construction path: the unbalanced quote.
+
+        ``_command_for`` runs ``shlex.split`` inside the try now, so the
+        ValueError a malformed string command raises takes the same
+        finally a pydantic rejection does — pinned here so neither half of
+        the construction window can reopen alone, and the jail it would
+        have pinned stays evictable under a cap that would otherwise take
+        it.
+        """
+        worker = WorkerCell(sandbox=DryRunSandbox(), scratch_cap=1)
+        ctx = _ctx()
+        malformed = {"action": "run", "command": "python3 -c 'never closed"}
+
+        result = await worker.run(
+            _msg(MessageType.EXECUTION_REQUEST, {"step": malformed, "index": 0}), ctx
+        )
+
+        assert not result.ok, "shlex.split accepted an unbalanced quote"
+        jail = worker._scratch[str(ctx.correlation_id)]
+        assert jail.in_flight == 0, "the failed split pinned the jail"
+
+        # Evictable under cap pressure: the next lineage's allocation under
+        # scratch_cap=1 must be able to take this jail as its victim.
+        second = _ctx()
+        result = await worker.run(self._request(), second)
+        assert result.ok, result
+        assert set(worker._scratch) == {str(second.correlation_id)}
+        assert not Path(jail.path).exists(), "the leaked jail was un-evictable"
+
+    async def test_a_mid_run_lineage_s_jail_survives_cap_pressure(self) -> None:
+        """Idle is not finished: a retained jail outlives cap pressure (#412's review).
+
+        Between worker calls — awaiting the critic, the ledger emit, a
+        step retry — a mid-run lineage's jail is idle while its earlier
+        steps' files still sit in it, so the run door marks the lineage
+        active for the run's duration (:meth:`retain_scratch`, the mirror
+        of the release the orchestrator's run end already calls). The
+        eviction must then take the *finished* lineage's idle jail, not the
+        mid-run one — and the release at the run's end still disposes it.
+        """
+        worker = WorkerCell(sandbox=DryRunSandbox(), scratch_cap=2)
+        mid_run, finished, third = _ctx(), _ctx(), _ctx()
+
+        worker.retain_scratch(str(mid_run.correlation_id))
+        result = await worker.run(self._request(), mid_run)  # the run's step one
+        assert result.ok, result
+        jail_mid = worker._scratch[str(mid_run.correlation_id)].path
+
+        result = await worker.run(self._request(), finished)  # a finished lineage
+        assert result.ok, result
+        jail_finished = worker._scratch[str(finished.correlation_id)].path
+
+        result = await worker.run(self._request(), third)  # allocation beyond the cap
+        assert result.ok, result
+
+        assert not Path(jail_finished).exists(), "the finished idle jail survived the cap"
+        assert Path(jail_mid).exists(), "the cap evicted a mid-run lineage's jail"
+        assert set(worker._scratch) == {str(mid_run.correlation_id), str(third.correlation_id)}
+
+        worker.release_scratch(str(mid_run.correlation_id))
+        assert not Path(jail_mid).exists(), "the run's end left the retained jail on disk"
+        assert set(worker._scratch) == {str(third.correlation_id)}
+        assert worker._scratch_run_retains == {}, "the run's retain outlived its run"
+
 
 class TestWorkerWorkspaceMetadataKey:
     """The metadata key is a contract between two modules, so it has one name.

@@ -587,6 +587,16 @@ class WorkerCell(Agent):
         #: The safety-net ceiling on retained jails (issue #412); the
         #: rationale is on ``_SCRATCH_CAP``.
         self._scratch_cap = scratch_cap
+        #: Run-level retains — the run door's half of the jail's lifecycle.
+        #: The orchestrator marks a lineage active for its run's duration
+        #: (:meth:`retain_scratch`) and drops the mark in the same
+        #: ``finally`` that releases the jail (:meth:`release_scratch`).
+        #: A lineage that is mid-run sits *between* worker calls — awaiting
+        #: the critic, the ledger emit, a step retry — with ``in_flight``
+        #: at zero while its earlier steps' files still sit in the jail,
+        #: so the eviction skips these keys exactly as it skips an
+        #: in-flight one: idle is not finished (issue #412's review).
+        self._scratch_run_retains: dict[str, int] = {}
         self.required_permissions = (Permission.SANDBOX_RUN,)
 
     async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[dict[str, Any]]:
@@ -616,35 +626,42 @@ class WorkerCell(Agent):
         profile = ctx.profile
         workspace = self._workspace_for(ctx)
         self._scratch_retain(str(ctx.correlation_id), workspace)
-        spec = SandboxSpec(
-            # ``python`` is not guaranteed on modern Linux (PEP 394); ``python3``
-            # is the reliable name and already lives in the sandbox's minimal,
-            # non-widened PATH (``/usr/local/bin:/usr/bin:/bin``). Using it keeps
-            # the security property of ``build_child_env`` intact while letting a
-            # host that only ships ``python3`` run sandboxed steps.
-            command=self._command_for(step) or ["python3", "-c", "pass"],
-            workspace_path=workspace,
-            env={},  # never inherit the host environment
-            memory_mb=profile.memory_mb,
-            cpu_cores=profile.cpu_cores,
-            # Passed through untouched. ``None`` (MAX) is the documented
-            # "no wall-clock kill — the step blocks on a human" contract
-            # (ModalityProfile.timeout_seconds, SandboxSpec.timeout_seconds);
-            # the ``or 30.0`` that used to sit here silently armed a kill on
-            # exactly the one modality that forbids one, and would also have
-            # remapped any future 0.0 profile value to 30.0.
-            timeout_seconds=profile.timeout_seconds,
-            allow_network=False,
-            recursion_depth=ctx.recursion_depth,
-            parent_task_id=str(ctx.parent_task_id) if ctx.parent_task_id else None,
-        )
-
         # The reference taken above goes back on *every* exit from this run:
         # success and failure return below, an exception the base class will
         # catch, and a cancellation of the run — the finally runs for all of
         # them, so a step that never finished cannot pin its lineage's jail
-        # past the lineage's own end (issue #412's in-flight guarantee).
+        # past the lineage's own end (issue #412's in-flight guarantee). The
+        # spec construction sits inside the try for the same reason: a
+        # malformed model-authored step — a command list holding a
+        # non-string (pydantic rejects it) or a string command with an
+        # unbalanced quote (``shlex.split`` raises) — never reaches the
+        # sandbox, and an unpaired retain on that path would leave
+        # ``in_flight`` stuck at one: the jail un-evictable under the cap,
+        # undeletable by the release, pinned for the process lifetime —
+        # the exact leak #412 was filed to close.
         try:
+            spec = SandboxSpec(
+                # ``python`` is not guaranteed on modern Linux (PEP 394); ``python3``
+                # is the reliable name and already lives in the sandbox's minimal,
+                # non-widened PATH (``/usr/local/bin:/usr/bin:/bin``). Using it keeps
+                # the security property of ``build_child_env`` intact while letting a
+                # host that only ships ``python3`` run sandboxed steps.
+                command=self._command_for(step) or ["python3", "-c", "pass"],
+                workspace_path=workspace,
+                env={},  # never inherit the host environment
+                memory_mb=profile.memory_mb,
+                cpu_cores=profile.cpu_cores,
+                # Passed through untouched. ``None`` (MAX) is the documented
+                # "no wall-clock kill — the step blocks on a human" contract
+                # (ModalityProfile.timeout_seconds, SandboxSpec.timeout_seconds);
+                # the ``or 30.0`` that used to sit here silently armed a kill on
+                # exactly the one modality that forbids one, and would also have
+                # remapped any future 0.0 profile value to 30.0.
+                timeout_seconds=profile.timeout_seconds,
+                allow_network=False,
+                recursion_depth=ctx.recursion_depth,
+                parent_task_id=str(ctx.parent_task_id) if ctx.parent_task_id else None,
+            )
             result = await self._sandbox.run(spec)
         finally:
             self._scratch_step_done(str(ctx.correlation_id), workspace)
@@ -740,7 +757,10 @@ class WorkerCell(Agent):
         it ends, and a bounded LRU — ``scratch_cap`` — is the safety net for
         a lineage whose discard never fires. Both cleanup paths refuse to
         delete a directory while a step is still running in it, so neither
-        the release nor the eviction can break an in-flight run.
+        the release nor the eviction can break an in-flight run — and the
+        run-door retain (:meth:`retain_scratch`) keeps the eviction from
+        taking a mid-run lineage's idle jail between worker calls, so
+        step two still finds step one's files.
         """
         declared = ctx.metadata.get(WORKSPACE_METADATA_KEY)
         if declared:
@@ -803,22 +823,62 @@ class WorkerCell(Agent):
             self._scratch.pop(correlation_id, None)
             self._remove_scratch_dir(jail.path)
 
+    def retain_scratch(self, correlation_id: str) -> None:
+        """Mark the lineage's jail un-evictable for one run's duration (#412).
+
+        The orchestrator's run door calls this when the run opens, and the
+        same door's ``finally`` calls :meth:`release_scratch` — the retain
+        and the release are a pair on the one seam that already owns the
+        jail's end. Why a run needs one at all: between its worker calls —
+        awaiting the critic, the ledger emit, a step retry — a mid-run
+        lineage's jail is idle (``in_flight == 0``) while the files its
+        earlier steps wrote still sit in it, so a victim predicate that
+        checked only ``in_flight`` would hand that jail to the cap's
+        eviction and silently empty step two's workspace mid-plan,
+        breaking the step-on-step contract the per-lineage jail exists to
+        keep. A retained key is skipped by the eviction, so the cap only
+        ever selects a lineage that is genuinely finished — which is what
+        the LRU comment's "oldest *finished* lineage" already promised.
+
+        Counted rather than boolean, so concurrent runs of one lineage
+        pair cleanly. A host that drives the worker without the run door
+        takes no retain and keeps the cap's safety net, exactly as before.
+        The jail need not exist yet when this is called — the first worker
+        step may still be plans away — because the retain is keyed on the
+        lineage, not on the jail.
+        """
+        self._scratch_run_retains[correlation_id] = (
+            self._scratch_run_retains.get(correlation_id, 0) + 1
+        )
+
     def release_scratch(self, correlation_id: str) -> None:
         """Drop one finished lineage's scratch jail (issue #412).
 
         The orchestrator's run door calls this from the same ``finally``
         that discards the lineage's dispatch state: the lineage is over, the
         jail has no future reader, and the directory and its dict entry go
-        now instead of living for the process lifetime. In-flight-safe by
-        construction — a jail with a step still running is *deferred* (the
-        last step's exit disposes it) rather than deleted under the step's
-        feet — and idempotent: a lineage that never allocated one is a
-        no-op, and the LRU cap, not this method's caller, is the safety net
-        for the lineages whose discard never fires. The id is the same
-        string form the scratch map keys on (``str(correlation_id)``), so
-        the orchestrator passes exactly what it discarded.
+        now instead of living for the process lifetime. The run retain the
+        door's opening took (:meth:`retain_scratch`) goes back here too, in
+        the same call, so the mid-run protection never outlives the run
+        that needed it. In-flight-safe by construction — a jail with a step
+        still running is *deferred* (the last step's exit disposes it)
+        rather than deleted under the step's feet — and idempotent: a
+        lineage that never allocated one is a no-op, and the LRU cap, not
+        this method's caller, is the safety net for the lineages whose
+        discard never fires. The id is the same string form the scratch
+        map keys on (``str(correlation_id)``), so the orchestrator passes
+        exactly what it discarded.
         """
         key = correlation_id
+        # The run-door retain goes back first: the run is over, so the jail
+        # is neither mid-run nor worth pinning against the cap for a
+        # lineage that may never return — and the pairing holds even when
+        # the jail below is deferred to an in-flight step's exit.
+        runs = self._scratch_run_retains.get(key, 0) - 1
+        if runs > 0:
+            self._scratch_run_retains[key] = runs
+        else:
+            self._scratch_run_retains.pop(key, None)
         jail = self._scratch.get(key)
         if jail is None:
             return
@@ -840,25 +900,29 @@ class WorkerCell(Agent):
     def _evict_idle_scratch_beyond_cap(self, *, protected: str | None = None) -> None:
         """The LRU safety net (issue #412): evict oldest *idle* jails.
 
-        Eviction is deliberately not deletion-by-age of anything busy: the
-        first idle entry in LRU order goes, and a set whose every jail is in
-        flight is retained — with a warning — rather than cleaned, because
-        the cap bounds a leak, not a workload, and a workload of ``cap``
-        concurrent undeclared-workspace lineages is legitimate load.
+        Eviction is deliberately not deletion-by-age of anything busy or
+        mid-run: the first idle, un-retained entry in LRU order goes, and a
+        set whose every jail is in flight or retained by a live run is
+        retained — with a warning — rather than cleaned, because the cap
+        bounds a leak, not a workload, and a workload of ``cap`` concurrent
+        undeclared-workspace lineages is legitimate load.
 
         ``protected`` is the key the allocation that triggered this eviction
         just inserted: its jail is not yet in flight (the step that will run
         in it has not started), so it is exempt — otherwise a set whose every
         *older* jail is busy would select the new jail itself and delete the
         directory the caller is about to run in (the review's reproduced
-        defect).
+        defect). A run-door-retained key (:meth:`retain_scratch`) is skipped
+        for the same reason a busy one is: idle is not finished.
         """
         while len(self._scratch) > self._scratch_cap:
             victim = next(
                 (
                     key
                     for key, jail in self._scratch.items()
-                    if jail.in_flight == 0 and key != protected
+                    if jail.in_flight == 0
+                    and key != protected
+                    and key not in self._scratch_run_retains
                 ),
                 None,
             )

@@ -1814,3 +1814,57 @@ class TestWorkerScratchReleasedAtLineageEnd:
         assert allocated, "the worker never ran in a scratch jail"
         assert worker._scratch == {}, "the correlation id is retained past the run"
         assert not Path(allocated[0]).exists(), "the lineage's scratch jail outlived its run"
+
+
+class _RetainRecordingWorker(WorkerCell):
+    """A ``WorkerCell`` that records the run door's scratch retain/release pair.
+
+    The mid-run protection (#412's review) rests on the *pairing* the run
+    door performs — retain when the run opens, release in the ``finally``
+    that discards the lineage's dispatch state — so the pair is pinned by
+    recording both calls on the subclass the orchestrator's registry
+    lookup still recognises, rather than inferring it from state only
+    visible after the run is already over.
+    """
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.retained: list[str] = []
+        self.released: list[str] = []
+
+    def retain_scratch(self, correlation_id: str) -> None:
+        self.retained.append(correlation_id)
+        super().retain_scratch(correlation_id)
+
+    def release_scratch(self, correlation_id: str) -> None:
+        self.released.append(correlation_id)
+        super().release_scratch(correlation_id)
+
+
+class TestWorkerScratchRetainedForTheRunSDuration:
+    """#412's review: the run door marks the lineage's jail mid-run, and unmarks it.
+
+    The finally that releases the jail is the *closing* half of the seam —
+    the opening half retains it for the run's duration, which is what keeps
+    the worker's LRU cap from deleting a mid-run lineage's idle jail
+    between worker calls (awaiting the critic, the ledger emit, a retry)
+    while its earlier steps' files still sit in it. Recorded on the
+    subclass above because the property is the call pair on the one seam,
+    not any state observable after the fact.
+    """
+
+    async def test_the_run_door_retains_the_lineage_then_releases_it(
+        self, ledger: LedgerStore
+    ) -> None:
+        sandbox = DryRunSandbox()
+        worker = _RetainRecordingWorker(sandbox=sandbox)
+        orch = _orchestrator(ledger, worker=worker)
+        cid = await orch.submit(TaskRequest(goal="scratch mid-run retain"))
+
+        outcome = await orch.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED
+        assert worker.retained == [str(cid)], "the run door did not retain the lineage"
+        assert worker.released == [str(cid)], "the run door did not release the retain"
+        assert worker._scratch_run_retains == {}, "the retain outlived its run"
+        assert worker._scratch == {}, "the jail outlived its run"
