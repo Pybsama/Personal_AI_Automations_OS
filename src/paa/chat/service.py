@@ -68,22 +68,25 @@ log = structlog.get_logger(__name__)
 
 
 def _routed_dispatcher(
-    work: ChatWorkTools | ChatTaskTools, skills: SkillDispatcher
+    door: ChatWorkTools | ChatTaskTools, skills: SkillDispatcher
 ) -> SkillDispatcher:
     """Route a closed-set tool door's names before falling through to skills.
-    routing is a set membership check, not a registry read: a name the
-    coder catalogue holds runs the coder gate order (policy, confirm,
-    coder journal), every other name falls through to the skills door
-    unchanged — the USA pipeline, its own policy legs, its own journal
-    rows. One ``@use-skill`` convention, two vocabularies behind it, the
-    routing stated in exactly one place.
+
+    One dispatcher over a door and the skills. The door's names are a closed
+    set built at wiring time, so routing is a set membership check, not a
+    registry read: a name the door holds runs that door's own gate order —
+    the coder door's policy, confirm and coder journal; the API door's
+    ledger journal — and every other name falls through to the skills door
+    unchanged (the USA pipeline, its own policy legs, its own journal rows).
+    One ``@use-skill`` convention, three vocabularies behind it (work tools,
+    task tools, skills), the routing stated in exactly one place.
     """
 
     async def dispatch(
         name: str, args: Mapping[str, Any], /, *, session_id: uuid.UUID
     ) -> str:
-        if name in work.tool_names:
-            return await work.dispatch(name, args, session_id=session_id)
+        if name in door.tool_names:
+            return await door.dispatch(name, args, session_id=session_id)
         return await skills(name, args, session_id=session_id)
 
     return dispatch
@@ -158,8 +161,10 @@ class ChatService:
         self._ledger = ledger
         self._db = db
         self._creator = creator
-        # Stateless second FactRepository over the same backend so recall
-        # reads hot tables without reaching through creator internals.
+        # A second FactRepository instance over the same backend: the class
+        # is a stateless door to the hot tables (the creator holds its own
+        # instance for its writes), and the recall path needs the same door
+        # without reaching through the creator's private attribute.
         self._facts = FactRepository(db)
         self._settings = settings
         self._permission_mode = permission_mode
@@ -174,8 +179,12 @@ class ChatService:
         # The extension surface (C8.4): ``None`` keeps the turn exactly
         # what it always was — no capability section, no skill door.
         self._extensions = extensions
-        # The work-tools door (#64) and optional API task-tools door (#306).
-        # Each carries its own policy/audit; this service only routes names.
+        # The work-tools door (issue #64, M3): ``None`` keeps the work half
+        # of the catalogue away from chat — no workspace, no fs/shell/git
+        # tools offered or dispatched. The API task-tools door (#306) is the
+        # same opt-in shape. The work door carries its own policy and
+        # confirm, the task door its ledger journal; this service only
+        # routes names to them.
         self._work_tools = work_tools
         self._task_tools = task_tools
 

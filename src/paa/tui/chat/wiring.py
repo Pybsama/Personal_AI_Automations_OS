@@ -511,7 +511,9 @@ def _task_tools_door(runtime: Runtime, settings: ChatSettings) -> ChatTaskTools 
     Degrade-never-raise, the ``_extension_surface`` shape: a door that
     cannot be built (no token to authenticate with, a settings field gone
     missing) costs the chat its task tools, never its boot — the same rule
-    the extension surface states for its own substrate.
+    the extension surface states for its own substrate. The blob store is
+    one notch softer still (the ``_work_tools_door`` rule): a misconfigured
+    cold lake costs the journal its size-offload leg, not the door.
     """
     if not settings.task_tools_enabled:
         return None
@@ -522,21 +524,41 @@ def _task_tools_door(runtime: Runtime, settings: ChatSettings) -> ChatTaskTools 
         # The bind ``paa serve`` actually listens on: the flat Settings
         # fields ``api_host`` / ``api_port`` (default 127.0.0.1:8787 —
         # there is no ``settings.api`` sub-object), so the door's default
-        # base URL is the address the ingestion API is on. The token is the
-        # one that same app resolves (``PAA_API_TOKEN``, else the
-        # ``PAA_HOME/api-token`` file, generated mode 0600 if absent), so
-        # the door and the API it calls agree on the bearer credential
-        # without a second resolution path to drift.
+        # base URL is the address the ingestion API is on. An explicit
+        # ``api_base_url`` wins for a non-default topology, and carries the
+        # API bind's own loopback rule (``Settings._enforce_loopback``): the
+        # bearer below travels to whatever host it names, so a non-loopback
+        # one needs ``PAA_ALLOW_NON_LOOPBACK=1``. The token is the one that
+        # same app resolves (``PAA_API_TOKEN``, else the ``PAA_HOME/api-token``
+        # file, generated mode 0600 if absent), so the door and the API it
+        # calls agree on the bearer credential without a second resolution
+        # path to drift.
+        api_host = runtime.settings.api_host
+        # An IPv6 literal is only a host inside a URL when bracketed, and
+        # ``::1`` is in the loopback set the settings validator allows.
+        host = f"[{api_host}]" if ":" in api_host else api_host
         base_url = settings.api_base_url or (
-            f"http://{runtime.settings.api_host}:{runtime.settings.api_port}"
+            f"http://{host}:{runtime.settings.api_port}"
         )
         token = resolve_api_token(runtime.settings.home, runtime.settings.api_token)
+        blob_store = None
+        try:
+            from paa.storage.coldlake import get_blob_store
+
+            blob_store = get_blob_store(runtime.settings.storage)
+        except Exception as exc:
+            # Fidelity only (``Runtime._try_blob_store``'s contract): the
+            # journal offloads oversized rows through this store, and every
+            # other path degrades without it.
+            log.warning(
+                "chat_tui.task_tools_blob_store_unavailable", error=redact(str(exc))
+            )
         return ChatTaskTools(
             runtime.ledger,
             base_url=base_url,
             api_token=token,
-            blob_store=getattr(runtime, "blob_store", None),
+            blob_store=blob_store,
         )
     except Exception as exc:
-        log.warning("chat_tui.task_tools_door_unavailable", error=str(exc))
+        log.warning("chat_tui.task_tools_door_unavailable", error=redact(str(exc)))
         return None

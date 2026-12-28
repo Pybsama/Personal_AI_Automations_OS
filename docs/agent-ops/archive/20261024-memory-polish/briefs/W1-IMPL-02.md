@@ -12,7 +12,7 @@ Your role: implementer.
 5. docs/agent-ops/archive/20261024-memory-polish/01-work-ledger.md (task table, wave 1)
 6. docs/agent-ops/archive/20261024-memory-polish/templates/report-implementation.md (your report template)
 7. docs/agent-ops/archive/20261024-memory-polish/COMMS.md (read from the last WAVE-START line)
-8. Source entry points: src/paa/api/app.py:172-196 (`/signals` route shape + `_signal_repo`), src/paa/api/app.py:205-223 (`_admit` backpressure gate), src/paa/api/app.py:248-254 (`_parse_uuid`), src/paa/api/schemas.py:72-80 (`SignalRequest`/`SignalResponse` schema shape), src/paa/memory/facts.py:914-1033 (`query_facts`, `search_facts_by_text`), src/paa/memory/creator.py:791-830 (`run_batch`), src/paa/storage/coldlake/signals.py:102-120 (`SignalRepository`)
+8. Source entry points: src/paa/api/app.py:184-208 (`/signals` route shape + `_signal_repo`), src/paa/api/app.py:217-235 (`_admit` backpressure gate), src/paa/api/app.py:260-266 (`_parse_uuid`), src/paa/api/schemas.py:85-92 (`SignalRequest`/`SignalResponse` schema shape), src/paa/memory/facts.py:914-1033 (`query_facts`, `search_facts_by_text`), src/paa/memory/creator.py:791-830 (`run_batch`), src/paa/storage/coldlake/signals.py:102-120 (`SignalRepository`)
 
 ## 3. Task and acceptance criteria
 Task T-002 (P-002 + P-009): Add four memory routes to the FastAPI app and add tests/api/test_memory.py proving each route.

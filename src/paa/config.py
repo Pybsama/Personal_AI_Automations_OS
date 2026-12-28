@@ -18,7 +18,8 @@ import tempfile
 import warnings
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -1346,8 +1347,10 @@ class ChatSettings(BaseModel):
     #: network (SPEC 2 §3.2 "Offline-first").
     model: str = "echo"
 
-    #: Whether ``/model save`` may persist ``PAA_CHAT__MODEL`` into ``.env``
-    #: (default off; operator must opt in).
+    #: Whether ``/model save`` may persist the current model into the CWD
+    #: ``.env`` as ``PAA_CHAT__MODEL``. Default off: rewriting a config file
+    #: is the operator's word, not a side effect of a slash command — flip it
+    #: on deliberately (env or ``.env``) and the save door stops refusing.
     save_model_choice: bool = False
 
     #: Whether the chat surfaces offer the task-tools door (#306): a narrow,
@@ -1360,7 +1363,11 @@ class ChatSettings(BaseModel):
     #: The door's base URL. ``None`` (the default) derives it from the flat
     #: API bind ``api_host`` / ``api_port`` (127.0.0.1:8787) — the address
     #: ``paa serve`` actually listens on — so the default needs no operator
-    #: input; an explicit value wins for a non-default topology.
+    #: input; an explicit value wins for a non-default topology. It must be
+    #: an absolute ``http(s)`` URL (checked below), and — because the API's
+    #: bearer token travels to whatever host it names — a non-loopback host
+    #: is refused unless ``PAA_ALLOW_NON_LOOPBACK=1`` (``Settings._enforce_loopback``,
+    #: the rule the API bind itself is held to).
     api_base_url: str | None = None
 
     #: The persisted palette the TUI doors boot through (issue #61):
@@ -1433,8 +1440,34 @@ class ChatSettings(BaseModel):
     #: the first thing a small ceiling evicts.
     persona: str = "You are PAA, a local-first assistant with persistent memory."
 
+    @field_validator("api_base_url")
+    @classmethod
+    def _api_base_url_is_http(cls, value: str | None) -> str | None:
+        """An explicit door URL is an absolute ``http(s)`` URL, or unset.
+
+        The door attaches the API bearer to every request it sends here, so
+        the scheme is closed to the two that carry it. ``None`` is the
+        derived default and is not checked.
+        """
+        if value is None:
+            return value
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https"} or parts.hostname is None:
+            raise ValueError(
+                "chat.api_base_url must be an absolute http(s) URL with a host"
+            )
+        return value
+
 
 # ---------------------------------------------------------------------------
+
+#: The hosts the API may bind — and the chat task-tools door may call —
+#: without the ``PAA_ALLOW_NON_LOOPBACK=1`` override: IPv4 loopback, its
+#: name, and IPv6 loopback (``urlsplit().hostname`` spells the IPv6 form the
+#: same unbracketed way ``Settings.api_host`` does).
+_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset(
+    {"127.0.0.1", "localhost", "::1"}
+)
 
 
 class Settings(BaseSettings):
@@ -1567,14 +1600,30 @@ class Settings(BaseSettings):
         A model validator rather than a field validator, because the check
         needs both ``api_host`` and ``allow_non_loopback`` — a field
         validator sees one field at a time and cannot ask its sibling.
+
+        The chat task-tools door's explicit base URL (#306) is held to the
+        same rule for the same reason: it is where that door sends the
+        API's bearer token, so a URL that points off-host is a bind by
+        another name. Only an *enabled* door is checked — a URL nothing
+        sends to is inert, and refusing it would be noise on every chat
+        boot that merely carries a stale value.
         """
-        allowed = {"127.0.0.1", "localhost", "::1"}
-        if self.api_host not in allowed and not self.allow_non_loopback:
+        if self.api_host not in _LOOPBACK_HOSTS and not self.allow_non_loopback:
             raise ValueError(
                 f"api_host {self.api_host!r} is not loopback. The runtime is "
                 "single-user and local-first; set PAA_ALLOW_NON_LOOPBACK=1 to "
                 "override deliberately."
             )
+        door_url = self.chat.api_base_url
+        if self.chat.task_tools_enabled and door_url is not None:
+            host = urlsplit(door_url).hostname
+            if host not in _LOOPBACK_HOSTS and not self.allow_non_loopback:
+                raise ValueError(
+                    f"chat.api_base_url {door_url!r} is not loopback: the "
+                    "task-tools door would send the API bearer token off-host. "
+                    "Point it at a loopback address, or set "
+                    "PAA_ALLOW_NON_LOOPBACK=1 to override deliberately."
+                )
         return self
 
     @model_validator(mode="after")

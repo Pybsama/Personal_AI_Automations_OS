@@ -91,7 +91,7 @@ unsupported (details in §4). Summary:
 | 6 | Pre-commit loop had 6 `__all__` exports, no ToolJournal/ToolCtx | [VERIFIED] 51a8c61 diff is append-only in loop.py |
 | 7 | Agent journal slot fails fast (NotImplementedError) | [VERIFIED] agent.py:182-186 |
 | 8 | `journal.py` absent (N2.2 target) | [VERIFIED] Test-Path False |
-| 9 | IsolationLevel IntEnum NONE..VM; shell convention = name string | [VERIFIED] sandbox/base.py:58-94; ADR:84-89 vs shell_tools; golden payloads use `"PROCESS"` |
+| 9 | IsolationLevel IntEnum NONE..VM; shell convention = name string | [VERIFIED] sandbox/base.py:60-94; ADR:84-89 vs shell_tools; golden payloads use `"PROCESS"` |
 | 10 | 35 new tests; 56 two-file; 133 ledger dir | [VERIFIED] [RAN … → 56 passed; ledger dir 133 via junit `tests=133 failures=0`] |
 | 11 | ruff 0; mypy 3 at subprocess_backend.py:548 | [VERIFIED] [RAN full `ruff check src tests` → All checks passed; `mypy src` → 3 errors, all at that line, pre-existing Windows attrs] |
 | 12 | Conventions 33/34 at impl time (NEED-1) | [VERIFIED historically] `git show fb14fac` adds the classification; now [RAN → junit `tests=34 failures=0`] |

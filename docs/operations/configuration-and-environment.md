@@ -7,19 +7,19 @@ read from the current working directory.
 ## Configuration precedence
 
 **explicit kwargs > environment (`PAA_*`) > `.env` file > defaults**
-(`config.py:7`). `get_settings()` is `lru_cache`d (`config.py:526`); callers
-that change `PAA_HOME` must call `reset_settings_cache()` (`config.py:1574`).
+(`config.py:7`). `get_settings()` is `lru_cache`d (`config.py:527`); callers
+that change `PAA_HOME` must call `reset_settings_cache()` (`config.py:1613`).
 
 ## Two-layer .env reading
 
 `.env` is read by **two** layers:
-1. **pydantic-settings** for `PAA_*` settings fields (`config.py:426`).
-2. **`dotenv_value(name)`** (`config.py:1604`) for variables that are *not*
+1. **pydantic-settings** for `PAA_*` settings fields (`config.py:427`).
+2. **`dotenv_value(name)`** (`config.py:1653`) for variables that are *not*
    settings fields — chiefly each provider's API key, named per registry row
    (`registry.ProviderSpec.api_key_env`). It parses `.env` **without** writing
    to `os.environ` (which would inject every `PAA_*` line into the process,
    including test runs). Environment still wins; `reset_dotenv_cache()` exists
-   for tests that chdir (`config.py:538`).
+   for tests that chdir (`config.py:539`).
 
 ## `paa init` — the guided way to write this file
 
@@ -65,8 +65,8 @@ scaffold door, `paa pipeline new` — offered, never run. Exit codes:
 | `mcp` | `MCPSettings()` | SPEC 2 W4 MCP server |
 
 `_propagate_home` re-roots storage paths when `home` is overridden directly
-(`config.py:1502`). `ensure_directories()` creates all state dirs
-(`config.py:1600`).
+(`config.py:1535`). `ensure_directories()` creates all state dirs
+(`config.py:1649`).
 
 ### `StorageSettings`
 
@@ -93,7 +93,7 @@ scaffold door, `paa pipeline new` — offered, never run. Exit codes:
 | `vault_path` | `~/.paa/vault` | World model |
 | `workspace_root` | `~/.paa/workspaces` | Sandbox jail root |
 | `zstd_level` | `3` (1–22) | CAS compression |
-| `zstd_level` validator | ge=1, le=22 | `config.py:157` |
+| `zstd_level` validator | ge=1, le=22 | `config.py:158` |
 | `all_paths()` | — | Directories that must exist before boot |
 
 The pre-ADR-0026 names — `minio_endpoint`, `minio_bucket`, `minio_secure`,
@@ -226,7 +226,7 @@ The chat surface (SPEC 2 §3.1 C4.1–C4.3), offline-first by default.
 | `recall_k` | `5` (ge=0) | How many semantic facts a turn's recall may consult |
 | `persona` | `"You are PAA, a local-first assistant with persistent memory."` | First thing packed into every bundle and first thing a small ceiling evicts |
 | `task_tools_enabled` | `False` | The #306 task-tools door: a narrow, bearer-authenticated HTTP client for the ingestion API (submit parked-for-approval, status, thread harness swap, agent steering message). Off by default — an operator opt-in; a chat boot with it off is exactly the chat that always was |
-| `api_base_url` | `None` | The door's base URL. `None` derives it from the flat API bind (`api_host`/`api_port`, 127.0.0.1:8787 — where `paa serve` listens); an explicit value wins for a non-default topology |
+| `api_base_url` | `None` | The door's base URL. `None` derives it from the flat API bind (`api_host`/`api_port`, 127.0.0.1:8787 — where `paa serve` listens); an explicit value wins for a non-default topology. Must be an absolute `http(s)` URL; with the door enabled a non-loopback host is refused unless `PAA_ALLOW_NON_LOOPBACK=1` — the API bearer token travels to it |
 
 ### `EffectsSettings` (`PAA_EFFECTS__*`)
 
@@ -303,10 +303,10 @@ Provider `api_key_env` tuples are defined per row in `registry.py:_SPECS`
 
 ## Validation
 
-- `SettingsConfigDict(validate_default=True)` (`config.py:1353`) — defaults are
+- `SettingsConfigDict(validate_default=True)` (`config.py:1356`) — defaults are
   validated too.
 - `extra="ignore"` — unknown `PAA_*` fields are ignored, not errors
-  (`config.py:1344-1351`).
+  (`config.py:1345-1354`).
 - A variable defined in `.env.example` but never consumed by the application
   is **not** an active runtime setting.
 

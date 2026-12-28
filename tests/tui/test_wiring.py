@@ -206,6 +206,19 @@ class TestTaskToolsDoor:
         assert wiring.task_tools is not None
         assert wiring.task_tools._base_url == "http://127.0.0.1:9191"
 
+    async def test_an_ipv6_loopback_bind_is_bracketed_in_the_default_url(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """``::1`` is an allowed ``api_host``; bare, it is not a URL host."""
+        wiring = ChatWiring.from_runtime(
+            _runtime(
+                ledger, db, paa_home, api_host="::1", api_port=8787, api_token=None
+            ),
+            settings=ChatSettings(task_tools_enabled=True),
+        )
+        assert wiring.task_tools is not None
+        assert wiring.task_tools._base_url == "http://[::1]:8787"
+
     async def test_the_door_is_off_by_default(
         self, paa_home: Path, db: Database, ledger: LedgerStore
     ) -> None:

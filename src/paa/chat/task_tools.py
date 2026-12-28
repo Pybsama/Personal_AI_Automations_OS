@@ -11,12 +11,19 @@ Exposed tools (exact set, disjoint from work tools and extensions):
 - ``api_task_status``: reads ``GET /tasks/{correlation_id}``.
 - ``api_swap_thread_harness``: posts ``POST /threads/{thread_id}/swap``.
 - ``api_message_agent``: posts ``POST /tasks/{correlation_id}/message`` targeting
-  ``"planner"`` or ``"executor"``.
+  ``"planner"`` or ``"executor"``. The row lands on the task's lineage as
+  ``TASK_STEERING_MESSAGE``; nothing injects it into a live prompt, so the
+  tool's promise is "recorded", never "delivered".
 
 Every call is journalled through :class:`~paa.coder.journal.LedgerToolJournal`
 (``TOOL_CALL_PROPOSED`` -> ``TOOL_CALL_COMPLETED`` / ``TOOL_CALL_FAILED``),
 secrets are scrubbed via :func:`~paa.models.base.redact`, and ``CancelledError``
 writes a shielded failure row before propagating.
+
+The door only ever calls the base URL the settings named, and only ever
+with the API's own bearer token; the paths are built from validated UUIDs and
+fixed literals, so a chat turn cannot steer a call to another route — the
+gate-approval route in particular is not reachable through this door.
 """
 
 from __future__ import annotations
@@ -60,13 +67,31 @@ _TOOL_DESCRIPTIONS: Final[dict[str, str]] = {
     ),
     "api_task_status": "Read status of a PAA task by correlation_id.",
     "api_swap_thread_harness": (
-        "Swap the harness of an existing PAA thread (args: thread_id, to_harness, optional reason)."
+        "Swap the harness of an existing PAA thread "
+        "(args: thread_id, to_harness, optional reason)."
     ),
     "api_message_agent": (
-        "Send a steering message to a task's planner or executor "
-        "(args: correlation_id, target='planner'|'executor', content)."
+        "Record a steering message on a task's lineage for its planner or "
+        "executor (args: correlation_id, target='planner'|'executor', content "
+        "up to 4000 chars). Journaled, not injected into a live prompt."
     ),
 }
+
+
+def _uuid_arg(args: Mapping[str, Any], key: str) -> str:
+    """The argument as a canonical UUID string, or a refusal naming it.
+
+    ``str`` of the parsed UUID, never the caller's spelling: ``uuid.UUID``
+    also accepts braces and a ``urn:uuid:`` prefix, and those characters
+    have no business in a path segment.
+    """
+    raw = str(args.get(key, "")).strip()
+    if not raw:
+        raise ValueError(f"{key} is required")
+    try:
+        return str(uuid.UUID(raw))
+    except ValueError as exc:
+        raise ValueError(f"{key} must be a UUID") from exc
 
 
 class ChatTaskTools:
@@ -100,12 +125,12 @@ class ChatTaskTools:
         ]
 
     def _build_client(self) -> httpx.AsyncClient:
+        # Redirects are never followed: a 3xx would carry the bearer to a
+        # host the settings never named. The door reports the status as-is.
         if self._client_factory is not None:
             return self._client_factory()
         return httpx.AsyncClient(
-            base_url=self._base_url,
-            timeout=self._timeout_s,
-            headers={"Authorization": f"Bearer {self._api_token}"},
+            base_url=self._base_url, timeout=self._timeout_s, follow_redirects=False
         )
 
     async def dispatch(
@@ -150,57 +175,14 @@ class ChatTaskTools:
         return safe_out
 
     async def _execute(self, name: str, args: dict[str, Any]) -> str:
+        # The one place the bearer is attached — per request, so a
+        # ``client_factory`` (tests, alternate transports) needs to know
+        # nothing about the credential and the token is never held by a
+        # client that outlives the call.
+        method, path, json_body = _plan(name, args)
         headers = {"Authorization": f"Bearer {self._api_token}"}
         async with self._build_client() as client:
-            if name == "api_submit_task":
-                goal = str(args.get("goal", "")).strip()
-                if not goal:
-                    raise ValueError("goal is required")
-                body: dict[str, Any] = {
-                    "goal": goal,
-                    "run": False,
-                    "pending_approval": True,
-                }
-                for key in ("modality", "workspace_path", "target_agent"):
-                    val = args.get(key)
-                    if isinstance(val, str) and val.strip():
-                        body[key] = val.strip()
-                resp = await client.post("/tasks", json=body, headers=headers)
-            elif name == "api_task_status":
-                cid = str(args.get("correlation_id", "")).strip()
-                if not cid:
-                    raise ValueError("correlation_id is required")
-                uuid.UUID(cid)
-                resp = await client.get(f"/tasks/{cid}", headers=headers)
-            elif name == "api_swap_thread_harness":
-                tid = str(args.get("thread_id", "")).strip()
-                to_harness = str(args.get("to_harness", "")).strip()
-                if not tid or not to_harness:
-                    raise ValueError("thread_id and to_harness are required")
-                uuid.UUID(tid)
-                body = {"to_harness": to_harness}
-                reason = args.get("reason")
-                if isinstance(reason, str) and reason.strip():
-                    body["reason"] = reason.strip()
-                resp = await client.post(
-                    f"/threads/{tid}/swap", json=body, headers=headers
-                )
-            elif name == "api_message_agent":
-                cid = str(args.get("correlation_id", "")).strip()
-                target = str(args.get("target", "")).strip()
-                content = str(args.get("content", "")).strip()
-                if not cid or target not in {"planner", "executor"} or not content:
-                    raise ValueError(
-                        "correlation_id, target ('planner'|'executor'), and content are required"
-                    )
-                uuid.UUID(cid)
-                resp = await client.post(
-                    f"/tasks/{cid}/message",
-                    json={"target": target, "content": content},
-                    headers=headers,
-                )
-            else:  # pragma: no cover - guarded by CHAT_TASK_TOOL_NAMES
-                raise ValueError(f"unsupported tool {name!r}")
+            resp = await client.request(method, path, json=json_body, headers=headers)
 
         if resp.status_code >= 400:
             raise RuntimeError(f"API returned {resp.status_code}: {redact(resp.text[:300])}")
@@ -208,3 +190,51 @@ class ChatTaskTools:
             return json.dumps(resp.json(), sort_keys=True)
         except Exception:
             return resp.text
+
+
+def _plan(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
+    """``(method, path, json body)`` for one call — or a ``ValueError`` naming the bad argument.
+
+    Decided before a client exists: every path segment is a validated UUID
+    and a refused argument never builds the object that carries the bearer.
+    The door's own hardening lives here too — ``run=False`` and
+    ``pending_approval=True`` on submit are not arguments the caller can
+    set, which is the whole of "chat cannot self-approve".
+    """
+    if name == "api_submit_task":
+        goal = str(args.get("goal", "")).strip()
+        if not goal:
+            raise ValueError("goal is required")
+        body: dict[str, Any] = {
+            "goal": goal,
+            "run": False,
+            "pending_approval": True,
+        }
+        for key in ("modality", "workspace_path", "target_agent"):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                body[key] = val.strip()
+        return "POST", "/tasks", body
+    if name == "api_task_status":
+        return "GET", f"/tasks/{_uuid_arg(args, 'correlation_id')}", None
+    if name == "api_swap_thread_harness":
+        tid = _uuid_arg(args, "thread_id")
+        to_harness = str(args.get("to_harness", "")).strip()
+        if not to_harness:
+            raise ValueError("to_harness is required")
+        body = {"to_harness": to_harness}
+        reason = args.get("reason")
+        if isinstance(reason, str) and reason.strip():
+            body["reason"] = reason.strip()
+        return "POST", f"/threads/{tid}/swap", body
+    if name == "api_message_agent":
+        cid = _uuid_arg(args, "correlation_id")
+        target = str(args.get("target", "")).strip()
+        content = str(args.get("content", "")).strip()
+        if target not in {"planner", "executor"} or not content:
+            raise ValueError(
+                "target ('planner'|'executor') and content are required"
+            )
+        return "POST", f"/tasks/{cid}/message", {"target": target, "content": content}
+    # pragma: no cover - guarded by CHAT_TASK_TOOL_NAMES
+    raise ValueError(f"unsupported tool {name!r}")

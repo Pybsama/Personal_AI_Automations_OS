@@ -11,6 +11,7 @@ refusals).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import uuid
 from pathlib import Path
@@ -27,6 +28,19 @@ from paa.runtime import Runtime
 from paa.sandbox.base import IsolationLevel, SandboxResult, SandboxSpec
 from paa.thread.engine import ThreadEngine
 from paa.thread.record import ThreadStatus, load_thread, save_thread
+
+#: The house pair for an API-exercising test that lives outside ``tests/api/``
+#: (whose conftest guard covers that directory only) — the idiom of
+#: ``tests/cli/test_cli.py``'s ``HAS_API_EXTRA``. The ``requires_api`` marker
+#: is for the install-shape legs; the per-item skip turns the extra's absence
+#: into a skip on a minimal install, where ``create_app`` itself raises
+#: ``ModuleNotFoundError``. Per item, never a module-scope ``importorskip``: a
+#: ``Skipped`` escaping an import is a ``BaseException`` nothing catches
+#: (issue #97), and the door's pure tests below run on every shape.
+needs_api = pytest.mark.skipif(
+    importlib.util.find_spec("fastapi") is None,
+    reason="fastapi is not installed (needs the api extra)",
+)
 
 
 class _NoopSandbox:
@@ -57,11 +71,12 @@ def test_chat_task_tools_never_exposes_gate_approval() -> None:
     assert not any("gate" in name for name in CHAT_TASK_TOOL_NAMES)
 
 
+@needs_api
+@pytest.mark.requires_api
 @pytest.mark.asyncio
 async def test_chat_task_tools_end_to_end_over_asgi(
     settings: Settings, tmp_path: Path
 ) -> None:
-    pytest.importorskip("fastapi", reason="needs the api extra")
     token = "test-bearer-token-306"
     settings = settings.model_copy(update={"api_token": token})
     runtime = await Runtime.build(settings, run_recovery=False)
@@ -150,9 +165,10 @@ async def _run_end_to_end(runtime: Runtime, tmp_path: Path, token: str) -> None:
     assert len(completed) == 4
 
 
+@needs_api
+@pytest.mark.requires_api
 @pytest.mark.asyncio
 async def test_api_refuses_pending_approval_with_run_true(settings: Settings) -> None:
-    pytest.importorskip("fastapi", reason="needs the api extra")
     token = "test-bearer-token-306"
     settings = settings.model_copy(update={"api_token": token})
     runtime = await Runtime.build(settings, run_recovery=False)
@@ -177,6 +193,8 @@ async def test_api_refuses_pending_approval_with_run_true(settings: Settings) ->
         await runtime.close()
 
 
+@needs_api
+@pytest.mark.requires_api
 @pytest.mark.asyncio
 async def test_every_steering_message_after_the_first_lands(settings: Settings) -> None:
     """Two POSTs, two rows — the distinct-key fix for the review's finding 4.
@@ -219,6 +237,8 @@ async def test_every_steering_message_after_the_first_lands(settings: Settings) 
         await runtime.close()
 
 
+@needs_api
+@pytest.mark.requires_api
 @pytest.mark.asyncio
 async def test_steering_messages_are_not_corrections(settings: Settings) -> None:
     """Guidance is not friction — the reflection signal stays clean (finding 6).
@@ -284,6 +304,8 @@ async def _make_thread_with_segment(runtime: Runtime, tmp_path: Path, *, title: 
     return engine, thread
 
 
+@needs_api
+@pytest.mark.requires_api
 @pytest.mark.asyncio
 async def test_repeat_harness_swaps_all_journal(settings: Settings, tmp_path: Path) -> None:
     """A→B, B→A, A→B: three rows on the chain (the review's finding 5).
@@ -335,6 +357,8 @@ async def test_repeat_harness_swaps_all_journal(settings: Settings, tmp_path: Pa
         await runtime.close()
 
 
+@needs_api
+@pytest.mark.requires_api
 @pytest.mark.asyncio
 async def test_swap_refuses_closed_and_segmentless_threads(
     settings: Settings, tmp_path: Path
@@ -389,5 +413,44 @@ async def test_swap_refuses_closed_and_segmentless_threads(
             # The on-disk default harness did not move behind the refusal.
             reloaded = load_thread(runtime.settings.home, closed.id)
             assert reloaded.default_harness == "fake-alpha"
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_an_invalid_uuid_argument_refuses_before_any_request(
+    settings: Settings,
+) -> None:
+    """A non-UUID id is the door's own named refusal, with no client built.
+
+    The id reaches a path segment, so it is validated (and normalised) before
+    a request exists — never handed to the API as a 400 to be relayed back.
+    """
+    runtime = await Runtime.build(settings, run_recovery=False)
+    built = 0
+
+    def factory() -> httpx.AsyncClient:
+        nonlocal built
+        built += 1
+        raise AssertionError("no request may be built for an invalid id")
+
+    try:
+        session_id = uuid.uuid4()
+        door = ChatTaskTools(
+            runtime.ledger,
+            base_url="http://127.0.0.1:9",
+            api_token="test-bearer-token-306",
+            client_factory=factory,
+        )
+        out = await door.dispatch(
+            "api_task_status", {"correlation_id": "not-a-uuid"}, session_id=session_id
+        )
+        assert out == "error: ValueError: correlation_id must be a UUID"
+        assert built == 0
+        rows = await runtime.ledger.read_correlation(session_id)
+        assert [e.event_type for e in rows] == [
+            EventType.TOOL_CALL_PROPOSED,
+            EventType.TOOL_CALL_FAILED,
+        ]
     finally:
         await runtime.close()

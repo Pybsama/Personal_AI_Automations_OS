@@ -80,7 +80,7 @@ behaviors a future refactor could silently change (MINORs).
    subsystem; citations spot-checked true: `observe/bundle.py:56 EVIDENCE_TIER = "T1"`;
    `recorder/core.py:87 POLICY_MODES = ("ask", "accept_edits", "plan", "bypass")` (bypass present
    in the recorder, absent from the profile-layer ceiling — the sharpest case, tested both as a
-   refusal and as a vocabulary subset); `config.py:579 Field(default=8MiB, ge=4096)`;
+   refusal and as a vocabulary subset); `config.py:580 Field(default=8MiB, ge=4096)`;
    `cli/attest.py:373-375 --trust` single option (`MAX_TRUST_ROOTS == 1`);
    `ledger/profiles.py` recorder_modes plan/accept_edits/ask/None.
 4. **DENTED claim (feeds T-W5-001)**: §8 "A hostile file yields the same reasons deterministically"

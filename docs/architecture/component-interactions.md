@@ -147,7 +147,7 @@ Agent.handle (reasoning.py)
 ### Chain C: Signal ingestion → memory creation
 
 ```
-API POST /signals (api/app.py:166)
+API POST /signals (api/app.py:172)
   → SignalRepository.record() (signals.py:173)
     → cold_lake_signals row (+ CAS blob if oversized)
 Daemon ingestion loop (daemon.py:239)
@@ -226,7 +226,7 @@ paa agent "prompt" (cli/coder.py:44)
   back to subprocess (`runtime.py:1913`).
 - **API is an edge layer only:** `create_app` parses/validates and delegates to
   `Runtime`; it holds no application state and makes no model calls
-  (`api/app.py:54`).
+  (`api/app.py:60`).
 - **Everything is injected:** `Runtime.build` accepts `model_adapter`,
   `model_router` overrides; agents take their collaborators in constructors
   (`runtime.py:1406`).
