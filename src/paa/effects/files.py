@@ -63,9 +63,9 @@ The capture-side honest limits (P-106) live here too:
   seam is the recorder's precedent and remains the named, deferred
   option.
 * **binary byte-exact capture** — already true by construction
-  (``read_bytes`` → sha256 → content-addressed blob → digest-verified
-  ``write_bytes``; no text mode anywhere) and pinned by tests. The file's
-  *mode* is the boundary: only ``recreate`` carries it.
+  (bounded binary ``_read_bounded_bytes`` → sha256 → content-addressed blob →
+  digest-verified ``write_bytes``; no text mode anywhere) and pinned by tests.
+  The file's *mode* is the boundary: only ``recreate`` carries it.
 """
 
 from __future__ import annotations
@@ -244,15 +244,20 @@ def _sha256_bytes(data: bytes) -> str:
 _READ_CHUNK_SIZE = 64 * 1024
 
 
-def _read_bounded_bytes(path: Path, cap: int) -> bytes:
-    """Read a regular file's bytes up to ``cap``, refusing if it exceeds ``cap``.
+def _read_bounded_bytes(path: Path, cap: int) -> tuple[bytes, int]:
+    """Read a regular file's bytes up to ``cap`` and return ``(bytes, st_mode)``.
 
-    Opens with ``O_NOFOLLOW`` where available so a symlink swapped in after
-    ``os.lstat`` cannot be followed. Reads in bounded chunks of at most
+    Opens with ``O_NOFOLLOW`` and ``O_NONBLOCK`` where available so a symlink
+    swapped in after ``os.lstat`` cannot be followed and a swapped-in FIFO
+    cannot block before ``os.fstat``. Reads in bounded chunks of at most
     ``cap + 1`` bytes total, raising :class:`CaptureCapExceeded` as soon as
     the observed size exceeds ``cap``.
     """
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     fd = os.open(path, flags)
     try:
         st = os.fstat(fd)
@@ -284,7 +289,7 @@ def _read_bounded_bytes(path: Path, cap: int) -> bytes:
                     size=total,
                     cap=cap,
                 )
-        return b"".join(chunks)
+        return b"".join(chunks), st.st_mode
     finally:
         os.close(fd)
 
@@ -371,7 +376,7 @@ def capture_prior(
             cap=cap,
         )
     with per_path_lock(workspace_root, rel_path):
-        data = _read_bounded_bytes(jailed, cap)
+        data, _ = _read_bounded_bytes(jailed, cap)
         digest = _sha256_bytes(data)
         # Store the prior bytes through the verified put (the digest the
         # descriptor pins is recomputed from the same bytes here, so a
@@ -515,7 +520,7 @@ def capture_prior_for_delete(
             cap=cap,
         )
     with per_path_lock(workspace_root, rel_path):
-        data = _read_bounded_bytes(jailed, cap)
+        data, st_mode = _read_bounded_bytes(jailed, cap)
         digest = _sha256_bytes(data)
         descriptor = store_blob_bytes(data, blob_store)
     return CompensationSpec(
@@ -523,7 +528,7 @@ def capture_prior_for_delete(
         path=rel_path,
         prior_sha256=digest,
         prior_bytes_ref=str(descriptor["sha256"]),
-        prior_mode=final.st_mode & 0o7777,
+        prior_mode=st_mode & 0o7777,
     )
 
 

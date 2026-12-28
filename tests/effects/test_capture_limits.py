@@ -29,6 +29,7 @@ What is pinned here
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -258,9 +259,75 @@ class TestTheCaptureCap:
             return real_open(path, flags, mode)
 
         monkeypatch.setattr("paa.effects.files.os.open", open_after_swap)
-        with pytest.raises(OSError):
+        with pytest.raises(OSError) as exc:
             capture_prior(tmp_path, "swap.txt", blob_store, max_bytes=8)
+        assert exc.value.errno == errno.ELOOP
         assert blob_store.puts == []
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX-only FIFO")
+    def test_fifo_swapped_after_lstat_fails_fast_with_sandbox_error(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap_fifo"
+        target.write_bytes(b"ok")
+        real_open = os.open
+
+        def open_after_fifo_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                os.mkfifo(target)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_fifo_swap)
+        with pytest.raises(SandboxError, match="non-file"):
+            capture_prior(tmp_path, "swap_fifo", blob_store, max_bytes=8)
+        assert blob_store.puts == []
+
+    def test_multi_chunk_bounded_read_accumulates_and_terminates(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "chunks.bin"
+        payload = b"0123456789"
+        target.write_bytes(payload)
+        real_read = os.read
+        read_sizes: list[int] = []
+
+        def spy_read(fd: int, n: int) -> bytes:
+            chunk = real_read(fd, n)
+            read_sizes.append(len(chunk))
+            return chunk
+
+        monkeypatch.setattr("paa.effects.files._READ_CHUNK_SIZE", 4)
+        monkeypatch.setattr("paa.effects.files.os.read", spy_read)
+        spec = capture_prior(tmp_path, "chunks.bin", blob_store, max_bytes=10)
+        assert spec.action is CompensationAction.RESTORE
+        assert spec.prior_sha256 == _sha_bytes(payload)
+        # Chunks read: 4, 4, 2, then 0 (EOF).
+        assert read_sizes == [4, 4, 2, 0]
+
+    def test_capture_prior_for_delete_uses_fstat_mode(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "chmod_race.txt"
+        target.write_bytes(b"data")
+        os.chmod(target, 0o644)
+        real_open = os.open
+
+        def open_after_chmod(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                os.chmod(target, 0o600)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_chmod)
+        spec = capture_prior_for_delete(
+            tmp_path, "chmod_race.txt", blob_store, max_bytes=8
+        )
+        assert spec.action is CompensationAction.RECREATE
+        assert spec.prior_mode == 0o600
 
 
 class TestThePostureSeam:
