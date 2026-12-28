@@ -42,12 +42,12 @@ this read-only catalogue (`src/paa/chat/native_tools.py:73-76`).
 ## Workspace work-tools door (`--workspace`, `--mode`)
 
 The coder work catalogue (file read/edit, shell, git) is a **separate door** from
-`PAA_CHAT__TOOLS_ENABLED` (`src/paa/cli/chat.py:399-410`):
+`PAA_CHAT__TOOLS_ENABLED` (`src/paa/cli/chat.py:399-411`):
 
 | Flag | Default | Behavior |
 |---|---|---|
 | `--workspace <path>` | unset | Opt-in jailed working tree for file, shell, and git tools. Without it, chat offers no work tool at all. |
-| `--mode <mode>` | `ask` | Coder policy mode for the `--workspace` door: `ask` (confirm risky calls interactively via modal in TUI or `y/N` in `--plain`), `accept_edits` (auto-allow workspace edits), or `plan` (read-only; every mutating tool is refused). Requires `--workspace`. |
+| `--mode <mode>` | `ask` | Coder policy mode for the `--workspace` door: `ask` (confirm risky calls interactively via modal in TUI or `y/N` in `--plain`), `accept_edits` (auto-allow workspace edits), or `plan` (read-only; every mutating tool is refused). At runtime `PermissionMode` (`src/paa/coder/permissions.py:40-56`) also accepts `bypass` (trusted, unattended runs only; deny rules still win). Requires `--workspace`. |
 
 `--mode` configures only the `--workspace` tool door; the runtime-wide `PAA_POLICY__MODE` setting
 is untouched (`src/paa/cli/chat.py:44-46`).
