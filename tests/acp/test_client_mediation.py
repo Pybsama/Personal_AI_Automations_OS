@@ -768,3 +768,40 @@ class TestTheLedgerAttestsTheSelectedOption:
         denied = await tool_events(ledger, EventType.TOOL_CALL_DENIED)
         assert denied, "the cancelled allow was not journalled"
         assert "cancelled" in denied[0].payload["reason"]
+
+
+async def test_initialize_advertises_read_only_client_capabilities(
+    ledger: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``clientCapabilities`` advertises ``fs.readTextFile`` only — no write/terminal (#304)."""
+    from paa.acp.protocol import PROTOCOL_VERSION
+
+    captured: dict[str, Any] = {}
+
+    async def fake_call(
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout_seconds: float = 10.0,
+    ) -> dict[str, Any]:
+        captured["method"] = method
+        captured["params"] = params or {}
+        return {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "result": {"protocolVersion": PROTOCOL_VERSION, "agentCapabilities": {}},
+        }
+
+    client = AcpClient(
+        ("true",),
+        policy=ToolPermissionPolicy(mode=PermissionMode.ASK),
+        ledger=ledger,
+    )
+    monkeypatch.setattr(client, "call", fake_call)
+    await client.initialize()
+
+    assert captured["method"] == "initialize"
+    caps = captured["params"]["clientCapabilities"]
+    assert caps == {"fs": {"readTextFile": True}}
+    assert "writeTextFile" not in caps["fs"]
+    assert "terminal" not in caps

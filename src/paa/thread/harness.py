@@ -654,6 +654,10 @@ CLAUDE_CODE = HarnessBinding(
         "native shell tool (Bash) executes host commands the recorder does not see",
         "network egress: the model API and any URL a tool fetches leave unmediated",
         "package managers reachable through the native shell (npm, pip)",
+        (
+            "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
+            "unless the agent asks permission (CLI posture: --permission-mode acceptEdits)"
+        ),
     ),
     verified=True,
     verified_at="2026-12-18",
@@ -698,6 +702,11 @@ CODEX = HarnessBinding(
         "native shell executes inside codex's own sandbox policy, which PAA does not witness",
         "network egress: the model API and any URL a tool fetches leave unmediated",
         "package managers reachable through the model's shell (npm, pip)",
+        (
+            "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
+            "unless the agent asks permission (CLI posture: -s workspace-write default, "
+            "--approve-for-me opt-in)"
+        ),
     ),
     verified=True,
     verified_at="2026-12-18",
@@ -744,6 +753,10 @@ OPENCODE = HarnessBinding(
         "native shell tool executes host commands the recorder does not see",
         "network egress: the configured provider API and any URL a tool fetches leave unmediated",
         "package managers reachable through the native shell (npm, pip)",
+        (
+            "ACP client advertises fs.readTextFile only; opencode acp writes and terminals are "
+            "unmediated unless the agent asks permission"
+        ),
     ),
     verified=True,
     verified_at="2026-12-18",

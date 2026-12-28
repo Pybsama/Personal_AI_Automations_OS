@@ -421,6 +421,10 @@ _CLAUDE_CODE = SubagentManifest(
             "native shell tool (Bash) executes host commands the recorder does not see",
             "network egress: the model API and any URL a tool fetches leave unmediated",
             "package managers reachable through the native shell (npm, pip)",
+            (
+                "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
+                "unless the agent asks permission (CLI posture: --permission-mode acceptEdits)"
+            ),
         }
     ),
     expertise="labelled",
@@ -444,6 +448,11 @@ _CODEX = SubagentManifest(
             "native shell executes inside codex's own sandbox policy, which PAA does not witness",
             "network egress: the model API and any URL a tool fetches leave unmediated",
             "package managers reachable through the model's shell (npm, pip)",
+            (
+                "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
+                "unless the agent asks permission (CLI posture: -s workspace-write default, "
+                "--approve-for-me opt-in)"
+            ),
         }
     ),
     expertise="labelled",
@@ -467,6 +476,10 @@ _OPENCODE = SubagentManifest(
             "native shell tool executes host commands the recorder does not see",
             "network egress: the provider API and any URL a tool fetches leave unmediated",
             "package managers reachable through the native shell (npm, pip)",
+            (
+                "ACP client advertises fs.readTextFile only; opencode acp writes and terminals are "
+                "unmediated unless the agent asks permission"
+            ),
         }
     ),
     expertise="labelled",

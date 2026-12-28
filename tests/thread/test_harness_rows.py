@@ -92,6 +92,32 @@ class TestTheRealRowsExist:
         assert binding.known_bypass_paths  # disclosed, not hidden
         assert binding.host_path_argv is True  # the vendor binary is a host install
 
+    @pytest.mark.parametrize(
+        ("name", "expected_posture"),
+        [
+            ("claude-code", "acceptEdits"),
+            ("codex", "workspace-write"),
+            ("opencode", "opencode acp"),
+        ],
+    )
+    def test_every_real_row_discloses_acp_write_terminal_residual(
+        self, name: str, expected_posture: str
+    ) -> None:
+        """Each real binding records the fs.readTextFile-only ACP residual (#304)."""
+        from paa.agents.manifest import shipped_registry
+
+        binding = _binding(name)
+        joined = "\n".join(binding.known_bypass_paths)
+        assert "fs.readTextFile" in joined
+        assert "writes and terminals are unmediated" in joined
+        assert expected_posture in joined
+
+        manifest = shipped_registry().get(name)
+        manifest_joined = "\n".join(manifest.known_bypass_paths)
+        assert "fs.readTextFile" in manifest_joined
+        assert "writes and terminals are unmediated" in manifest_joined
+        assert expected_posture in manifest_joined
+
 
 class TestArgvMatchesTheVerifiedFacts:
     @pytest.mark.skipif(
