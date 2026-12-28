@@ -63,7 +63,7 @@ def render_help(theme: Theme = DEFAULT_THEME) -> Panel:
         "Ctrl+C              aborts the in-flight drive; at the prompt it quits",
         "status <id>         show the projection of a lineage",
         "ledger <id>         walk the event chain for <id>",
-        "gate <id> [--approve|--reject]   clear or reject a human gate",
+        "gate <id> --approve|--reject   clear or reject a human gate",
         "doctor              show which backends are live",
         "refresh / r         refresh this snapshot",
         "help                this message",
@@ -338,6 +338,12 @@ def _panel_autonomy(value: Any, theme: Theme) -> Panel:
         if isinstance(rows, (list, tuple)) and rows:
             for row in rows:
                 chunks.append(_gate_row_text(row))
+        # The pre-#307 shape named the waiting gates by id alone; the id is
+        # printed whole (#315) so the operator can copy it into ``gate <id>``.
+        ids = value.get("awaiting_ids") or []
+        if isinstance(ids, (list, tuple)) and ids:
+            for cid in ids:
+                chunks.append(Text(f"  {cid}"))
         return Panel(Group(*chunks), title=name, border_style=theme.colour("dashboard.border"))
     return Panel(Text(str(value)), title=name, border_style=theme.colour("dashboard.border"))
 
@@ -397,22 +403,23 @@ def _clip_cells(value: str, width: int) -> str:
 
 
 def _gate_row_text(row: Any) -> Text:
-    """One autonomy-panel gate row: short id, role, question, waiting age.
+    """One autonomy-panel gate row: full id, role, question, waiting age.
 
-    ``Text`` keeps a hostile question literal (see ``render_dashboard``),
-    and the question is clipped to ``_GATE_QUESTION_CELLS`` display cells so
-    a long one cannot crowd the panel — the row says what is asked, not
-    everything that was asked. A row the model sent without the gate's
-    question (an old shape, or a lineage parked without an attestation
-    event) still renders its id alone.
+    The id is printed whole (#315), never shortened: the operator copies it
+    into ``gate <id> --approve|--reject`` verbatim. ``Text`` keeps a hostile
+    question literal (see ``render_dashboard``), and the question is clipped
+    to ``_GATE_QUESTION_CELLS`` display cells so a long one cannot crowd the
+    panel — the row says what is asked, not everything that was asked. A row
+    the model sent without the gate's question (an old shape, or a lineage
+    parked without an attestation event) still renders its id alone.
     """
     if not isinstance(row, dict):
-        return Text(f"  {_short_id(row)}")
+        return Text(f"  {row}")
     cid = row.get("correlation_id")
     role = str(row.get("role") or "")
     question = _clip_cells(str(row.get("question") or ""), _GATE_QUESTION_CELLS)
     age = fmt_age(float(row.get("age_seconds") or 0.0))
-    line = f"  {_short_id(cid)}"
+    line = f"  {cid}"
     if role or question:
         line += f"  {role}: {question}"
     line += f" · waiting {age}"
