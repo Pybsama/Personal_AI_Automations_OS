@@ -920,7 +920,7 @@ The current `MCPClient` is stdio-only. Streamable HTTP needs:
   stream**.
 * A **session id** header (`Mcp-Session-Id`) for correlation.
 * **Server-initiated requests** (`sampling/createMessage`, `roots/list`) must be serviceable.
-  The current client explicitly ignores them (`src/paa/skills/adapters/mcp.py:476-480`). Under stdio that is
+  The current client explicitly ignores them (`src/paa/skills/adapters/mcp.py:479-483`). Under stdio that is
   survivable; under HTTP a server that asks for sampling and gets silence behaves badly.
   → *Open question in §7: implement the server-request side, or declare the runtime a
   "no server-initiated requests" client and refuse servers that need them?*
