@@ -174,7 +174,7 @@ Supporting files read (context/cross-reference, partial unless noted): `src/paa/
 - Trigger: a long-lived chat deployment (the process is explicitly designed "to run for weeks", src/paa/observability/metrics.py:19-20).
 - Expected: the configured trace-retention sweep; bounded chat log files.
 - Actual: run rows still accumulate (except the deliberate IN_FLIGHT exemption); chat log files rotate within their configured size/backup bounds.
-- Impact: database growth remains unbounded; log rotation addresses the separate runtime-log disk-growth path. The daemon maintenance loop (daemon.py:193-210) is the natural host for the purge and does not have it.
+- Impact: database growth remains unbounded; log rotation addresses the separate runtime-log disk-growth path. The daemon maintenance loop (daemon.py:281-308) is the natural host for the purge and does not have it.
 - Recommended fix: schedule `purge_older_than` in the daemon maintenance tick.
 - Missing test: a daemon-tick test asserting rows older than the retention window are purged while IN_FLIGHT rows survive.
 

@@ -67,15 +67,15 @@ FastAPI app over it (`cli/main.py:803`).
 ## Memory curation (authoritative runbook)
 
 The daemon maintenance loop runs the full curator
-(`src/paa/daemon.py:193`, `src/paa/memory/curator.py:176`), not a bare decay
+(`src/paa/daemon.py:281`, `src/paa/memory/curator.py:176`), not a bare decay
 sweep. It fires once per `maintenance_interval` (6h default): the loop sleeps
 one interval first, so the first tick runs ~6h after boot
-(`src/paa/daemon.py:199`).
+(`src/paa/daemon.py:287`).
 
 **First tick is a dry-run preview; the second deletes.** The first tick runs
 with `dry_run=True` — counts are logged, nothing is deleted — and only a
 clean, complete, error-free preview consumes the flag so the *next* tick
-actually deletes (`src/paa/daemon.py:587`,
+actually deletes (`src/paa/daemon.py:788`,
 `src/paa/daemon.py:636`). Watch `daemon.curation_started` and
 `daemon.curation_completed(dry_run=True)` for the would-delete counts
 (`src/paa/daemon.py:626`, `src/paa/daemon.py:653`). A budget stop or a

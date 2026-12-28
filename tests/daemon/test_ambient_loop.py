@@ -282,6 +282,74 @@ class TestDaemonAmbientLoop:
         assert daemon._next_digest_at is not None
         assert daemon._next_digest_at > DIGEST_TICK
 
+    async def test_digest_send_failure_keeps_window_for_retry(
+        self, tmp_path: Path, ledger: LedgerStore
+    ) -> None:
+        from paa.ambient import TRANSPORT_ERROR, SendResult
+
+        class _FlakySendTransport(_FakeTelegramTransport):
+            def __init__(self, updates: list[dict[str, Any]]) -> None:
+                super().__init__(updates=updates)
+                self.fail_next_send = True
+
+            def call(self, method: str, payload: Mapping[str, Any]) -> TelegramApiResponse:
+                if method == "sendMessage" and self.fail_next_send:
+                    self.fail_next_send = False
+                    self.calls.append((method, dict(payload)))
+                    return TelegramApiResponse(status_code=503, ok=False, result=None)
+                return super().call(method, payload)
+
+        tg_cfg = TelegramChannelSettings(
+            bot_token="tok-123",
+            allowed_sender_ids=("111",),
+            operator_chat_id="111",
+        )
+        settings = Settings(
+            home=tmp_path,
+            ambient=AmbientSettings(
+                enabled=True,
+                telegram=tg_cfg,
+                digest_times=("07:30", "19:30"),
+            ),
+        )
+        transport = _FlakySendTransport([_tg_update(401, "999", "hello")])
+        tg_adapter = TelegramAdapter(tg_cfg, transport=transport)
+        daemon = Daemon(
+            _runtime(settings, ledger),
+            ambient_adapters=(tg_adapter,),
+            telegram_adapter=tg_adapter,
+        )
+
+        # First tick initializes the digest boundary
+        await daemon._run_ambient_tick(now=AWAKE_NOW)
+        initial_last = daemon._last_digest_at
+        initial_next = daemon._next_digest_at
+        assert initial_next == DIGEST_TICK
+
+        # Digest tick hits transient send failure: cursors stay put
+        await daemon._run_ambient_tick(now=DIGEST_TICK)
+        assert daemon._last_digest_at == initial_last
+        assert daemon._next_digest_at == initial_next
+
+        # Retry tick delivers the digest and advances the window
+        await daemon._run_ambient_tick(now=DIGEST_TICK)
+        assert daemon._last_digest_at == DIGEST_TICK
+        assert daemon._next_digest_at is not None
+        assert daemon._next_digest_at > DIGEST_TICK
+        sent = transport.sent_messages()
+        assert len(sent) == 2
+        assert "telegram-401" in sent[1]
+
+        # Exception raised inside adapter.send is caught and returns TRANSPORT_ERROR
+        class _RaisingSendTransport:
+            def call(self, method: str, payload: Mapping[str, Any]) -> TelegramApiResponse:
+                raise RuntimeError("socket reset")
+
+        # Wrap via a minimal adapter attribute to verify Daemon catches even non-adapter raises
+        daemon._telegram_adapter = TelegramAdapter(tg_cfg, transport=_RaisingSendTransport())
+        result = await daemon._send_ambient_notification("ping")
+        assert result == SendResult(delivered=False, reason=TRANSPORT_ERROR)
+
     async def test_trigger_lineage_is_deterministic_uuid5(self) -> None:
         first = _trigger_lineage("telegram-42")
         second = _trigger_lineage("telegram-42")

@@ -22,12 +22,6 @@ boot recovery:
    attention-allocation pass per interval when ``allocator.enabled``, also
    serialized after the maintenance prune by the same lock; disabled (the
    default) the tick returns without touching the ``workers:alloc`` queue.
-7. **The ambient loop** (ADR-0061, issue #425) polls configured channel
-   adapters on an interval when ``ambient.enabled``, evaluates each trigger
-   through the intake guard, journals ``TRIGGER_RECEIVED`` and
-   ``ELIGIBILITY_DECIDED`` under deterministic ADR-0008 idempotency keys,
-   folds ``build_digest`` at digest ticks, and routes ``should_push`` cases
-   through the Telegram adapter.
 
 Each loop is independent and supervised: one loop raising does not stop the
 others, because a stalled maintenance pass must not take ingestion down with it.
@@ -39,40 +33,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import uuid
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from paa.ambient import (
-    DECISION_TASK_CREATED,
-    ChannelAdapter,
-    Digest,
-    HttpxTelegramTransport,
-    IntakePolicy,
-    RuleMatcher,
-    ScheduleAdapter,
-    SendResult,
-    StaticRuleMatcher,
-    TelegramAdapter,
-    build_digest,
-    evaluate,
-    next_digest_run,
-    should_push,
-)
-from paa.core.types import (
-    EligibilityDecidedPayload,
-    EventType,
-    TriggerReceivedPayload,
-)
-from paa.ledger.events import LedgerEvent
 from paa.models.base import redact
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
+    from datetime import datetime
 
-    from paa.config import AmbientSettings
+    from paa.ambient import (
+        ChannelAdapter,
+        IntakePolicy,
+        RuleMatcher,
+        SendResult,
+        TelegramAdapter,
+    )
     from paa.context.allocator import AllocationResult
     from paa.memory.creator import MemoryCreator
     from paa.memory.curator import CurationPhase, CurationReport
@@ -89,82 +66,6 @@ log = structlog.get_logger(__name__)
 # it is a shutdown-liveness bound, not policy, and tests can monkeypatch it
 # short.
 _DRAIN_GRACE_SECONDS = 30.0
-
-#: Fixed uuid5 namespace for deterministic ambient trigger lineages (ADR-0061
-#: / ADR-0008): redelivering the same ``trigger_id`` after a restart derives
-#: the exact same lineage and idempotency keys.
-_TRIGGER_NAMESPACE = uuid.UUID("58d29a7e-6d31-4f8b-9a44-1b0c5d3e9f20")
-
-
-def _trigger_lineage(trigger_id: str) -> uuid.UUID:
-    """Return the deterministic ledger correlation id for ``trigger_id``."""
-    return uuid.uuid5(_TRIGGER_NAMESPACE, trigger_id)
-
-
-def _parse_ambient_event(
-    event: LedgerEvent,
-) -> TriggerReceivedPayload | EligibilityDecidedPayload | None:
-    """Convert a journaled ledger row into the typed payload ``build_digest`` folds."""
-    p = event.payload
-    if event.event_type is EventType.TRIGGER_RECEIVED:
-        return TriggerReceivedPayload(
-            trigger_id=str(p["trigger_id"]),
-            channel=str(p["channel"]),
-            sender=str(p["sender"]),
-            sender_known=bool(p["sender_known"]),
-            content_digest=str(p["content_digest"]),
-            content_preview=str(p["content_preview"]),
-            received_at=datetime.fromisoformat(str(p["received_at"])),
-            untrusted_source=bool(p["untrusted_source"]),
-            v=int(p["v"]),
-        )
-    if event.event_type is EventType.ELIGIBILITY_DECIDED:
-        mandate_id = p.get("mandate_id")
-        reason = p.get("reason")
-        return EligibilityDecidedPayload(
-            trigger_id=str(p["trigger_id"]),
-            decision=str(p["decision"]),
-            reason=str(reason) if reason is not None else None,
-            decided_at=datetime.fromisoformat(str(p["decided_at"])),
-            mandate_id=str(mandate_id) if mandate_id is not None else None,
-            requires_approval=bool(p["requires_approval"]),
-            v=int(p["v"]),
-        )
-    return None
-
-
-def _format_digest(digest: Digest) -> str:
-    """Render an ambient :class:`Digest` into plain operator briefing text."""
-    lines = [
-        f"PAA Ambient Digest ({digest.generated_at.isoformat()})",
-        (
-            f"created={len(digest.created)} refused={len(digest.refused)} "
-            f"pending_approvals={len(digest.pending_approvals)} "
-            f"undecided={len(digest.undecided)}"
-        ),
-    ]
-    for entry in digest.refused:
-        lines.append(
-            f"- refused {entry.trigger_id} ({entry.channel}/{entry.sender}): "
-            f"{entry.decision} ({entry.reason or 'unspecified'})"
-        )
-    for created in digest.created:
-        marker = " [approval required]" if created in digest.pending_approvals else ""
-        lines.append(f"- created {created.trigger_id} -> {created.mandate_id}{marker}")
-    for unknown in digest.undecided:
-        lines.append(f"- undecided {unknown.trigger_id}")
-    return "\n".join(lines)
-
-
-def _default_telegram_adapter(settings: AmbientSettings) -> TelegramAdapter:
-    """Build the default Telegram adapter; unconfigured means no transport."""
-    tg = settings.telegram
-    transport = (
-        HttpxTelegramTransport(bot_token=tg.bot_token)
-        if settings.enabled and tg.bot_token
-        else None
-    )
-    return TelegramAdapter(tg, transport=transport)
 
 
 class Daemon:
@@ -202,14 +103,8 @@ class Daemon:
         self._ambient_adapters: tuple[ChannelAdapter, ...] | None = (
             tuple(ambient_adapters) if ambient_adapters is not None else None
         )
-        self._ambient_rule_matcher: RuleMatcher = (
-            ambient_rule_matcher
-            if ambient_rule_matcher is not None
-            else StaticRuleMatcher()
-        )
-        self._ambient_policy: IntakePolicy = (
-            ambient_policy if ambient_policy is not None else IntakePolicy()
-        )
+        self._ambient_rule_matcher: RuleMatcher | None = ambient_rule_matcher
+        self._ambient_policy: IntakePolicy | None = ambient_policy
         self._next_digest_at: datetime | None = None
         self._last_digest_at: datetime | None = None
         self._claim_batch = claim_batch
@@ -529,13 +424,17 @@ class Daemon:
         """Return injected adapters or construct the default Telegram + Schedule pair."""
         if self._ambient_adapters is not None:
             return self._ambient_adapters
+        from paa.ambient import ScheduleAdapter
+
         tg = self._telegram_adapter or _default_telegram_adapter(self._rt.settings.ambient)
         self._telegram_adapter = tg
         self._ambient_adapters = (tg, ScheduleAdapter())
         return self._ambient_adapters
 
-    def _send_ambient_notification(self, message: str) -> SendResult:
+    async def _send_ambient_notification(self, message: str) -> SendResult:
         """Route one outbound ambient message through the Telegram adapter."""
+        from paa.ambient import TRANSPORT_ERROR, SendResult, TelegramAdapter
+
         adapter = self._telegram_adapter
         if adapter is None:
             for candidate in self._resolved_ambient_adapters():
@@ -544,7 +443,11 @@ class Daemon:
                     break
         if adapter is None:
             adapter = _default_telegram_adapter(self._rt.settings.ambient)
-        result = adapter.send(message)
+        try:
+            result = await asyncio.to_thread(adapter.send, message)
+        except Exception as exc:
+            log.warning("daemon.ambient_notification_failed", error=redact(str(exc)))
+            return SendResult(delivered=False, reason=TRANSPORT_ERROR)
         if result.delivered:
             log.info("daemon.ambient_notification_sent")
         else:
@@ -562,11 +465,36 @@ class Daemon:
         if not settings.enabled:
             return 0
 
+        from datetime import UTC, datetime
+
+        from paa.ambient import (
+            CHANNEL_UNCONFIGURED,
+            DECISION_TASK_CREATED,
+            IntakePolicy,
+            StaticRuleMatcher,
+            build_digest,
+            evaluate,
+            next_digest_run,
+            should_push,
+        )
+        from paa.core.types import EventType
+        from paa.ledger.events import LedgerEvent
+
         when = now if now is not None else datetime.now(UTC)
+        matcher = (
+            self._ambient_rule_matcher
+            if self._ambient_rule_matcher is not None
+            else StaticRuleMatcher()
+        )
+        policy = (
+            self._ambient_policy
+            if self._ambient_policy is not None
+            else IntakePolicy()
+        )
         processed = 0
         for adapter in self._resolved_ambient_adapters():
             try:
-                triggers = adapter.poll()
+                triggers = await asyncio.to_thread(adapter.poll)
             except Exception as exc:
                 log.warning(
                     "daemon.ambient_poll_failed",
@@ -575,13 +503,7 @@ class Daemon:
                 )
                 continue
             for payload in triggers:
-                decision = evaluate(
-                    payload,
-                    settings,
-                    self._ambient_rule_matcher,
-                    self._ambient_policy,
-                    now=when,
-                )
+                decision = evaluate(payload, settings, matcher, policy, now=when)
                 cid = _trigger_lineage(payload.trigger_id)
                 received = await self._rt.ledger.append(
                     LedgerEvent.create(
@@ -608,7 +530,7 @@ class Daemon:
                     and decision.requires_approval
                     and should_push("needs_approval", settings, now=when)
                 ):
-                    self._send_ambient_notification(
+                    await self._send_ambient_notification(
                         f"PAA approval required: {payload.trigger_id} "
                         f"({decision.mandate_template_ref})"
                     )
@@ -632,9 +554,10 @@ class Daemon:
                     if (item := _parse_ambient_event(row)) is not None
                 ]
                 digest = build_digest(parsed, generated_at=when)
-                self._send_ambient_notification(_format_digest(digest))
-                self._last_digest_at = when
-                self._next_digest_at = next_digest_run(settings, when)
+                result = await self._send_ambient_notification(_format_digest(digest))
+                if result.delivered or result.reason == CHANNEL_UNCONFIGURED:
+                    self._last_digest_at = when
+                    self._next_digest_at = next_digest_run(settings, when)
 
         return processed
 
@@ -930,3 +853,90 @@ class Daemon:
             )
         log.info("daemon.curation_completed", dry_run=dry_run, **report.summary())
         return report
+
+
+#: Fixed uuid5 namespace for deterministic ambient trigger lineages (ADR-0061
+#: / ADR-0008): redelivering the same ``trigger_id`` after a restart derives
+#: the exact same lineage and idempotency keys.
+_TRIGGER_NAMESPACE_STR = "58d29a7e-6d31-4f8b-9a44-1b0c5d3e9f20"
+
+
+def _trigger_lineage(trigger_id: str) -> Any:
+    """Return the deterministic ledger correlation id for ``trigger_id``."""
+    import uuid
+
+    return uuid.uuid5(uuid.UUID(_TRIGGER_NAMESPACE_STR), trigger_id)
+
+
+def _parse_ambient_event(event: Any) -> Any:
+    """Convert a journaled ledger row into the typed payload ``build_digest`` folds."""
+    from datetime import datetime
+
+    from paa.core.types import (
+        EligibilityDecidedPayload,
+        EventType,
+        TriggerReceivedPayload,
+    )
+
+    p = event.payload
+    if event.event_type is EventType.TRIGGER_RECEIVED:
+        return TriggerReceivedPayload(
+            trigger_id=str(p["trigger_id"]),
+            channel=str(p["channel"]),
+            sender=str(p["sender"]),
+            sender_known=bool(p["sender_known"]),
+            content_digest=str(p["content_digest"]),
+            content_preview=str(p["content_preview"]),
+            received_at=datetime.fromisoformat(str(p["received_at"])),
+            untrusted_source=bool(p["untrusted_source"]),
+            v=int(p["v"]),
+        )
+    if event.event_type is EventType.ELIGIBILITY_DECIDED:
+        mandate_id = p.get("mandate_id")
+        reason = p.get("reason")
+        return EligibilityDecidedPayload(
+            trigger_id=str(p["trigger_id"]),
+            decision=str(p["decision"]),
+            reason=str(reason) if reason is not None else None,
+            decided_at=datetime.fromisoformat(str(p["decided_at"])),
+            mandate_id=str(mandate_id) if mandate_id is not None else None,
+            requires_approval=bool(p["requires_approval"]),
+            v=int(p["v"]),
+        )
+    return None
+
+
+def _format_digest(digest: Any) -> str:
+    """Render an ambient :class:`Digest` into plain operator briefing text."""
+    lines = [
+        f"PAA Ambient Digest ({digest.generated_at.isoformat()})",
+        (
+            f"created={len(digest.created)} refused={len(digest.refused)} "
+            f"pending_approvals={len(digest.pending_approvals)} "
+            f"undecided={len(digest.undecided)}"
+        ),
+    ]
+    for entry in digest.refused:
+        lines.append(
+            f"- refused {entry.trigger_id} ({entry.channel}/{entry.sender}): "
+            f"{entry.decision} ({entry.reason or 'unspecified'})"
+        )
+    for created in digest.created:
+        marker = " [approval required]" if created in digest.pending_approvals else ""
+        lines.append(f"- created {created.trigger_id} -> {created.mandate_id}{marker}")
+    for unknown in digest.undecided:
+        lines.append(f"- undecided {unknown.trigger_id}")
+    return "\n".join(lines)
+
+
+def _default_telegram_adapter(settings: Any) -> TelegramAdapter:
+    """Build the default Telegram adapter; unconfigured means no transport."""
+    from paa.ambient import HttpxTelegramTransport, TelegramAdapter
+
+    tg = settings.telegram
+    transport = (
+        HttpxTelegramTransport(bot_token=tg.bot_token)
+        if settings.enabled and tg.bot_token
+        else None
+    )
+    return TelegramAdapter(tg, transport=transport)
