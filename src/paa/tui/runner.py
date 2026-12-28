@@ -795,18 +795,12 @@ async def _execute(rt: Any, result: CommandResult, drive: _DriveSlot) -> Command
             # The dispatcher parses --note into args["note"]; the operator's
             # rationale rides clear_human_gate into the ledger record.
             note: str | None = args.get("note")
-            question = await _open_gate_question(rt, cid_raw)
-            state = await rt.orchestrator.clear_human_gate(
-                _parse_correlation_id(cid_raw),
+            return await _clear_gate_with_question(
+                rt,
+                cid_raw,
                 approved=approved,
                 note=note,
-                approver=asserted_approver(),
             )
-            if question is not None:
-                return CommandOutput(
-                    f"gate cleared: {state.phase.value}\n{_format_gate_question(question)}"
-                )
-            return CommandOutput(f"gate cleared: {state.phase.value}")
         case CommandKind.QUIT:
             return CommandOutput("quitting")
         case (
@@ -1284,3 +1278,25 @@ def _format_gate_question(question: Any) -> str:
     payload = getattr(question, "payload", None) or {}
     reason = str(payload.get("reason") or payload.get("summary") or "-")
     return f"role={role} discriminator={disc} question={reason}"
+
+
+async def _clear_gate_with_question(
+    rt: Any,
+    cid_raw: str,
+    *,
+    approved: bool,
+    note: str | None,
+) -> CommandOutput:
+    """Clear a human gate and include the answered gate question in output (#315)."""
+    question = await _open_gate_question(rt, cid_raw)
+    state = await rt.orchestrator.clear_human_gate(
+        _parse_correlation_id(cid_raw),
+        approved=approved,
+        note=note,
+        approver=asserted_approver(),
+    )
+    if question is not None:
+        return CommandOutput(
+            f"gate cleared: {state.phase.value}\n{_format_gate_question(question)}"
+        )
+    return CommandOutput(f"gate cleared: {state.phase.value}")
