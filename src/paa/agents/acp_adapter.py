@@ -242,7 +242,7 @@ class AcpSubagentAdapter:
         # observed-only T1, whatever client produced it.
         journalled_boundary = self.ledger is not None
         binding_context = self._binding_context_for(ctx, workspace)
-        child_env = {**binding.env_for(binding_context), **ctx.env_release}
+        child_env = self._child_env_for(binding, binding_context, ctx)
         client = self._client_for(binding, binding_context)
         session_id: str | None = None
         turn_in_flight = False
@@ -416,6 +416,42 @@ class AcpSubagentAdapter:
             thread_id=ctx.correlation_id,
             segment_id=ctx.invocation_id,
         )
+
+    @staticmethod
+    def _child_env_for(
+        binding: HarnessBinding,
+        binding_context: BindingContext,
+        ctx: InvocationContext,
+    ) -> dict[str, str]:
+        """Build the child env with authoritative binding attribution markers.
+
+        ``binding.env_for`` supplies the binding-allowlisted vendor state
+        roots and attribution markers (``PAA_THREAD_ID`` /
+        ``PAA_THREAD_SEGMENT``). ``ctx.env_release`` may supply
+        manifest-allowlisted overrides, but the binding's ``env_factory``
+        markers are overlaid last so ``ctx.env_release`` cannot overwrite
+        attribution. A ``ThreadError`` from ``binding.env_for`` (for example,
+        a relative ``XDG_*`` host path) refuses before spawn with
+        ``ADAPTER_BINDING_REFUSED``.
+        """
+        from paa.thread.errors import ThreadError
+
+        try:
+            env = binding.env_for(binding_context)
+        except ThreadError as exc:
+            raise PaaError(
+                "the ACP manifest's harness binding refused its child environment",
+                reason=ADAPTER_BINDING_REFUSED,
+                manifest_id=ctx.manifest.id,
+                binding_id=binding.name,
+                original=exc.message,
+            ) from exc
+        markers = (
+            dict(binding.env_factory(binding_context))
+            if binding.env_factory is not None
+            else {}
+        )
+        return {**env, **ctx.env_release, **markers}
 
     def _client_for(
         self, binding: HarnessBinding, context: BindingContext

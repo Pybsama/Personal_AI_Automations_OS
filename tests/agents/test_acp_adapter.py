@@ -308,6 +308,46 @@ class TestHappyPath:
         }
         assert "UNRELATED_HOST_SECRET" not in client.started_env
 
+    async def test_relative_xdg_config_home_refuses_before_spawn(
+        self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.agents.manifest import shipped_registry
+
+        monkeypatch.setenv("XDG_CONFIG_HOME", "relative/xdg-config")
+        opencode_manifest = shipped_registry().get("opencode")
+        client = _FakeAcpClient()
+        adapter, factory_argv = _adapter(client, ledger)
+        ctx = replace(_ctx(tmp_path, env_release={}), manifest=opencode_manifest)
+
+        with pytest.raises(PaaError) as excinfo:
+            await adapter.invoke(ctx)
+        assert excinfo.value.details["reason"] == ADAPTER_BINDING_REFUSED
+        assert "XDG_CONFIG_HOME" in excinfo.value.details["original"]
+        assert factory_argv == []
+        assert client.calls == []
+
+    async def test_ctx_env_release_cannot_overwrite_binding_markers(
+        self, tmp_path, ledger
+    ) -> None:
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        await adapter.invoke(
+            _ctx(
+                tmp_path,
+                env_release={
+                    "PAA_THREAD_ID": "spoofed-thread",
+                    "PAA_THREAD_SEGMENT": "spoofed-segment",
+                    "PAA_TEST_VAR": "v",
+                },
+            )
+        )
+
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "PAA_TEST_VAR": "v",
+        }
+
     async def test_the_argv_comes_from_the_verified_binding(self, tmp_path, ledger) -> None:
         client = _FakeAcpClient()
         adapter, factory_argv = _adapter(client, ledger)
