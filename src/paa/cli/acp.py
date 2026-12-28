@@ -105,7 +105,11 @@ def serve(
         "the refusal is the point. Override with PAA_ALLOW_PROCESS_SANDBOX=1.",
     ),
 ) -> None:
-    """Serve PAA's chat loop over stdio as an ACP agent (JSON-RPC 2.0, NDJSON)."""
+    """Serve PAA's chat loop over stdio as an ACP agent (JSON-RPC 2.0, NDJSON).
+
+    Chat-only, no workspace tools: session cwd jails fs/read_text_file reads,
+    but prompt turns do not wire coder file-write, shell, or git tools.
+    """
     from paa.acp.server import ACPServer
     from paa.chat.service import ChatService
     from paa.runtime import Runtime
