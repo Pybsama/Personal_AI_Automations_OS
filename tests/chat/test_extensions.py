@@ -781,3 +781,116 @@ class TestTurnLevelToolOutcomes:
             assert await gated.dispatch_skill(
                 "greeter", {"name": "Ada"}, session_id=uuid.uuid4()
             )
+
+
+class TestStagedMarketplaceReverification:
+    """Issue #312: activate-later re-verifies staged bytes against marketplace_packages."""
+
+    async def test_unchanged_staged_activation_keeps_recorded_content_hash(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        hub = _make_hub(tmp_path)
+        surface = _surface(ledger, db, tmp_path / "home")
+        skill = (await surface.discover(hub))[0]
+        report = await surface.install(skill, activate=False)
+        assert report.installed and report.activation is None
+
+        row = await db.fetch_one(
+            "SELECT content_hash FROM marketplace_packages WHERE package_name = ?",
+            ("greeter",),
+        )
+        assert row is not None
+        from paa.skills.registry import SkillRegistry
+
+        activation = await surface.activate("greeter")
+        assert activation.skill_name == "greeter"
+        reg = await SkillRegistry(db).get("greeter")
+        assert reg is not None
+        assert reg.source_checksum == row["content_hash"]
+
+    async def test_tampered_added_deleted_or_symlinked_staged_files_refuse(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        from paa.core.errors import SkillContractError
+
+        hub = _make_hub(tmp_path)
+        home = tmp_path / "home"
+        surface = _surface(ledger, db, home)
+        skill = (await surface.discover(hub))[0]
+        await surface.install(skill, activate=False)
+
+        staged = home / "skills" / "installed" / "greeter" / "1.0.0"
+        orig_main = (staged / "main.py").read_bytes()
+
+        # 1. Tampered file
+        (staged / "main.py").write_bytes(orig_main + b"\n# evil\n")
+        with pytest.raises(SkillContractError, match="content_hash"):
+            await surface.activate("greeter")
+        (staged / "main.py").write_bytes(orig_main)
+
+        # 2. Added unexpected file (including root manifest.json)
+        extra = staged / "manifest.json"
+        extra.write_text("{}", encoding="utf-8")
+        with pytest.raises(SkillContractError, match="content_hash"):
+            await surface.activate("greeter")
+        extra.unlink()
+
+        # 3. Deleted file
+        (staged / "main.py").unlink()
+        with pytest.raises(SkillContractError, match="content_hash"):
+            await surface.activate("greeter")
+
+        # 4. Symlink swapped in staged dir
+        outside = tmp_path / "outside.py"
+        outside.write_bytes(orig_main)
+        (staged / "main.py").symlink_to(outside)
+        with pytest.raises(SkillContractError, match="symlink"):
+            await surface.activate("greeter")
+        (staged / "main.py").unlink()
+        (staged / "main.py").write_bytes(orig_main)
+
+        # Verify no registry row or EXTENSION_ACTIVATED leaked across any refusal
+        assert await db.fetch_one(
+            "SELECT skill_name FROM hot_serving_skill_registry WHERE skill_name = ?",
+            ("greeter",),
+        ) is None
+        assert await db.fetch_one(
+            "SELECT event_type FROM system_state_ledger WHERE event_type = ?",
+            ("EXTENSION_ACTIVATED",),
+        ) is None
+
+    async def test_missing_or_invalid_marketplace_record_refuses_activation(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        from paa.core.errors import SkillContractError
+
+        hub = _make_hub(tmp_path)
+        home = tmp_path / "home"
+        surface = _surface(ledger, db, home)
+        skill = (await surface.discover(hub))[0]
+        await surface.install(skill, activate=False)
+
+        # Corrupt signature_state -> invalid
+        await db.execute(
+            "UPDATE marketplace_packages SET signature_state = ? WHERE package_name = ?",
+            ("invalid", "greeter"),
+        )
+        with pytest.raises(SkillContractError, match="invalid signature"):
+            await surface.activate("greeter")
+
+        # Corrupt manifest JSON to empty object (valid JSON, missing required keys)
+        await db.execute(
+            "UPDATE marketplace_packages SET signature_state = ?, manifest = ? "
+            "WHERE package_name = ?",
+            ("unverified", "{}", "greeter"),
+        )
+        with pytest.raises(SkillContractError, match="manifest is invalid"):
+            await surface.activate("greeter")
+
+        # Missing marketplace record altogether
+        await db.execute(
+            "DELETE FROM marketplace_packages WHERE package_name = ?",
+            ("greeter",),
+        )
+        with pytest.raises(SkillContractError, match="no marketplace record"):
+            await surface.activate("greeter")

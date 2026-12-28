@@ -55,6 +55,7 @@ activation's own effect.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import shutil
@@ -71,7 +72,8 @@ from paa.core.types import EventType, Permission, PermissionMode
 from paa.ledger.events import LedgerEvent
 from paa.ledger.store import LedgerStore
 from paa.marketplace.installer import InstallReport
-from paa.marketplace.package import PackageManifest, SkillPackage
+from paa.marketplace.package import PackageError, PackageManifest, SkillPackage
+from paa.marketplace.signing import SignatureState, signing_is_secure, verify
 from paa.pipelines.registry import (
     CODING_FALLBACK_PIPELINE,
     PipelineRegistry,
@@ -726,6 +728,119 @@ class ChatExtensionSurface:
             return None
         return max(versions, key=_staged_version_key)
 
+    async def _verify_staged(self, staged: Path) -> str:
+        """Re-verify a staged marketplace directory against its recorded install row.
+
+        Issue #312: ``install --no-activate`` runs the five gates and records the
+        package's ``manifest``, ``content_hash``, and ``signature_state`` in
+        ``marketplace_packages``. Activating later must prove the staged bytes
+        still match that exact digest (and that any ``valid`` signature/key trust
+        still holds) rather than minting a fresh checksum over tampered files.
+        """
+        package_name = staged.parent.name
+        version = staged.name
+        files = _read_staged_files(staged)
+
+        row = await self._db.fetch_one(
+            "SELECT manifest, content_hash, signature, publisher_key, signature_state "
+            "FROM marketplace_packages WHERE package_name = ? AND version = ?",
+            (package_name, version),
+        )
+        if row is None:
+            raise SkillContractError(
+                "no marketplace record for staged skill",
+                skill_name=package_name,
+                version=version,
+            )
+
+        raw_manifest = row["manifest"]
+        if not isinstance(raw_manifest, str) or not raw_manifest.strip():
+            raise SkillContractError(
+                "marketplace record has a missing or malformed manifest",
+                skill_name=package_name,
+                version=version,
+            )
+        try:
+            manifest = PackageManifest.from_json(raw_manifest)
+        except (PackageError, ValueError, TypeError) as exc:
+            raise SkillContractError(
+                f"marketplace record manifest is invalid: {exc}",
+                skill_name=package_name,
+                version=version,
+            ) from exc
+
+        if manifest.package_name != package_name or manifest.version != version:
+            raise SkillContractError(
+                "marketplace manifest identity does not match staged path",
+                skill_name=package_name,
+                version=version,
+            )
+
+        stored_hash = str(row["content_hash"] or "")
+        if not stored_hash or not hmac.compare_digest(stored_hash, manifest.content_hash):
+            raise SkillContractError(
+                "marketplace record content_hash disagrees with manifest",
+                skill_name=package_name,
+                version=version,
+            )
+
+        raw_sig_state = str(row["signature_state"] or "")
+        try:
+            sig_state = SignatureState(raw_sig_state)
+        except ValueError as exc:
+            raise SkillContractError(
+                f"marketplace record has unknown signature_state {raw_sig_state!r}",
+                skill_name=package_name,
+                version=version,
+            ) from exc
+
+        if sig_state is SignatureState.INVALID:
+            raise SkillContractError(
+                "marketplace record has an invalid signature state",
+                skill_name=package_name,
+                version=version,
+            )
+        if sig_state is SignatureState.VALID:
+            sig = str(row["signature"] or "")
+            pub_key = str(row["publisher_key"] or "")
+            if (
+                not signing_is_secure()
+                or not sig
+                or not pub_key
+                or manifest.signature != sig
+                or manifest.publisher_key != pub_key
+                or not verify(manifest.signing_bytes(), sig, pub_key)
+            ):
+                raise SkillContractError(
+                    "marketplace record signature no longer verifies",
+                    skill_name=package_name,
+                    version=version,
+                )
+            trusted = await self._db.fetch_one(
+                "SELECT key_id FROM marketplace_trusted_keys "
+                "WHERE public_key = ? AND revoked_at IS NULL",
+                (pub_key,),
+            )
+            if trusted is None:
+                raise SkillContractError(
+                    "marketplace publisher key is no longer trusted",
+                    skill_name=package_name,
+                    version=version,
+                )
+
+        if stored_hash.startswith("v2:"):
+            computed = SkillPackage.hash_files(files)
+        else:
+            computed = SkillPackage._hash_files_v1(files)
+
+        if not hmac.compare_digest(computed, stored_hash):
+            raise SkillContractError(
+                "staged skill bytes do not match recorded marketplace content_hash",
+                skill_name=package_name,
+                version=version,
+            )
+        return stored_hash
+
     async def _activate_staged(
         self,
         staged: Path,
@@ -734,38 +849,20 @@ class ChatExtensionSurface:
         frontmatter: Mapping[str, Any],
         lineage: uuid.UUID,
     ) -> Activation:
-        """Register the contract rebuilt against the staged directory."""
+        """Register the contract rebuilt against the verified staged directory."""
+        verified_hash = await self._verify_staged(staged)
         # Kind-driven through the registry, like every other adapter choice
         # here: the staged bytes are claw_hub format, and the factory for
         # that name is looked up, not imported by class.
         adapter = adapter_for("claw_hub")(staged)
         contract = adapter.build_contract(staged)
-        # The staged layout names the skill — ``installed/<name>/<version>/``
-        # — and that name segment is what the install flow gated and
-        # journalled. The adapter's dir-name fallback (a SKILL.md with no
-        # ``name`` key names the skill after the directory it reads) would
-        # resolve to the *version* segment here, registering the capability
-        # under e.g. ``1.2.3`` and colliding with any other nameless skill
-        # at the same version.
-        # PLAN:marketplace-adapter:C03 — one re-parse carries four
-        # corrections at once: the layout name, the layout version (the
-        # staged tree's version is the identity the gates cleared and the
-        # selection basis; a stale frontmatter version must not relabel a
-        # newer staging — same rule the marketplace adapter applies), the
-        # marketplace provider label (the bytes reached the registry
-        # through the five-gate install flow, and ``model_copy`` would
-        # bypass the Literal validation ``parse`` re-runs), and the
-        # provenance the directory itself cannot carry (the gated content
-        # hash and the staged location). :meth:`SkillContract.parse`
-        # re-validates the whole derived contract, so a corrupt tree with
-        # an impossible directory name still refuses loudly.
         contract = SkillContract.parse(
             {
                 **contract.model_dump(),
                 "skill_name": staged.parent.name,
                 "version": staged.name,
                 "provider": "marketplace",
-                "source_checksum": _directory_hash(staged),
+                "source_checksum": verified_hash,
                 "source_uri": staged.resolve().as_uri(),
             }
         )
@@ -1160,20 +1257,23 @@ def _read_frontmatter(skill_dir: Path) -> dict[str, Any]:
     return frontmatter if isinstance(frontmatter, dict) else {}
 
 
-def _directory_hash(staged: Path) -> str:
-    """The content hash of a staged directory, in the package's own form.
-
-    Recomputed over the files on disk so the contract's
-    ``source_checksum`` attests what a chat turn will actually execute —
-    the same ``name\\0bytes`` scheme :meth:`SkillPackage.hash_files`
-    uses, which is what makes the two comparable.
-    """
-    files = {
-        path.relative_to(staged).as_posix(): path.read_bytes()
-        for path in sorted(staged.rglob("*"))
-        if path.is_file()
-    }
-    return SkillPackage.hash_files(files)
+def _read_staged_files(staged: Path) -> dict[str, bytes]:
+    """Read all regular files under ``staged``, refusing any symlink."""
+    if staged.is_symlink() or not staged.is_dir():
+        raise SkillContractError(
+            "staged skill path is not a real directory",
+            path=str(staged),
+        )
+    files: dict[str, bytes] = {}
+    for path in sorted(staged.rglob("*")):
+        if path.is_symlink():
+            raise SkillContractError(
+                "staged skill directory contains a symlink",
+                path=str(path),
+            )
+        if path.is_file():
+            files[path.relative_to(staged).as_posix()] = path.read_bytes()
+    return files
 
 
 def _source_of(contract: SkillContract) -> str:

@@ -238,6 +238,43 @@ class TestSkillsActivate:
         assert "no installed skill by that name" in result.stdout
 
 
+    def test_activate_refuses_tampered_staged_entrypoint(
+        self, tmp_path: Path, _isolated_home: Path
+    ) -> None:
+        """Issue #312: modifying staged main.py after --no-activate refuses activate."""
+        import sqlite3
+
+        hub = _make_hub(tmp_path)
+        install = runner.invoke(
+            app,
+            ["skills", "install", "--allow-unverified", "--no-activate", str(hub)],
+        )
+        assert install.exit_code == 0, install.stdout
+
+        staged_main = _isolated_home / "skills" / "installed" / "greeter" / "1.0.0" / "main.py"
+        assert staged_main.is_file()
+        staged_main.write_text(
+            staged_main.read_text(encoding="utf-8") + "\n# tampered\n",
+            encoding="utf-8",
+        )
+
+        result = runner.invoke(app, ["skills", "activate", "greeter"])
+        assert result.exit_code == 1, result.stdout
+
+        from paa.config import get_settings
+        db_path = get_settings().storage.sqlite_path
+        with sqlite3.connect(db_path) as conn:
+            reg_rows = conn.execute(
+                "SELECT skill_name FROM hot_serving_skill_registry WHERE skill_name = ?",
+                ("greeter",),
+            ).fetchall()
+            act_rows = conn.execute(
+                "SELECT event_type FROM system_state_ledger WHERE event_type = ?",
+                ("EXTENSION_ACTIVATED",),
+            ).fetchall()
+        assert reg_rows == []
+        assert act_rows == []
+
 class TestSkillsMcp:
     def test_help_names_the_purpose(self) -> None:
         result = runner.invoke(app, ["skills", "mcp", "--help"])
