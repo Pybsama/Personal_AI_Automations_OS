@@ -1338,6 +1338,29 @@ class RpcPipelineHost:
             )
         self._replay = replay
         self._idempotency = idempotency
+        try:
+            return await self._drive(goal, params)
+        finally:
+            # Success, failure and cancel alike: no authority past the run.
+            self._retire_tokens()
+
+    def _retire_tokens(self) -> None:
+        """Revoke this run's bearers and drop expired registry rows (#294).
+
+        Both levers belong to the verifier's implementation, not the frozen
+        ``verify`` protocol, so a verifier without them is left alone.
+        """
+        revoke_run = getattr(self._token_verifier, "revoke_run", None)
+        if revoke_run is not None:
+            revoke_run(self._journal.run_id)
+        expire_cleanup = getattr(self._token_verifier, "expire_cleanup", None)
+        if expire_cleanup is not None:
+            expire_cleanup()
+
+    async def _drive(
+        self, goal: str, params: Mapping[str, Any] | None
+    ) -> PipelineResult:
+        """Launch the child and carry one run to its verdict."""
         await self._launch()
         try:
             await self._initialize(goal, params or {})
