@@ -899,7 +899,7 @@ class TestStagedMarketplaceReverification:
         self, ledger, db, tmp_path: Path
     ) -> None:
         from paa.marketplace.package import PackageManifest, SkillPackage
-        from paa.marketplace.signing import generate_keypair, sign
+        from paa.marketplace.signing import generate_keypair, sign, signing_is_secure
 
         hub = _make_hub(tmp_path)
         home = tmp_path / "home"
@@ -931,25 +931,30 @@ class TestStagedMarketplaceReverification:
             ),
         )
 
-        # Missing trusted key -> refuse
-        with pytest.raises(SkillContractError, match="no longer trusted"):
-            await surface.activate("greeter")
+        if signing_is_secure():
+            # Missing trusted key -> refuse
+            with pytest.raises(SkillContractError, match="no longer trusted"):
+                await surface.activate("greeter")
 
-        # Insert trusted key -> passes
-        await db.execute(
-            "INSERT INTO marketplace_trusted_keys (key_id, owner, public_key, added_at) "
-            "VALUES (?, ?, ?, ?)",
-            ("k-1", "test-pub", kp.public_b64, "2026-12-28T00:00:00+00:00"),
-        )
-        # Revoke trusted key -> refuse
-        # (happy-path activate happens after refusal checks so the skill
-        # is not already registered in skill_registry)
-        await db.execute(
-            "UPDATE marketplace_trusted_keys SET revoked_at = ? WHERE key_id = ?",
-            ("2026-12-28T01:00:00+00:00", "k-1"),
-        )
-        with pytest.raises(SkillContractError, match="no longer trusted"):
-            await surface.activate("greeter")
+            # Insert trusted key -> passes
+            await db.execute(
+                "INSERT INTO marketplace_trusted_keys (key_id, owner, public_key, added_at) "
+                "VALUES (?, ?, ?, ?)",
+                ("k-1", "test-pub", kp.public_b64, "2026-12-28T00:00:00+00:00"),
+            )
+            # Revoke trusted key -> refuse
+            # (happy-path activate happens after refusal checks so the skill
+            # is not already registered in skill_registry)
+            await db.execute(
+                "UPDATE marketplace_trusted_keys SET revoked_at = ? WHERE key_id = ?",
+                ("2026-12-28T01:00:00+00:00", "k-1"),
+            )
+            with pytest.raises(SkillContractError, match="no longer trusted"):
+                await surface.activate("greeter")
+        else:
+            # Minimal install without Ed25519 backend fails closed on valid-state signatures
+            with pytest.raises(SkillContractError, match="no longer verifies"):
+                await surface.activate("greeter")
 
         # UNTRUSTED_KEY state -> refuse
         await db.execute(
@@ -959,17 +964,18 @@ class TestStagedMarketplaceReverification:
         with pytest.raises(SkillContractError, match="untrusted key"):
             await surface.activate("greeter")
 
-        # Restore trusted key + valid state -> passes
-        await db.execute(
-            "UPDATE marketplace_trusted_keys SET revoked_at = NULL WHERE key_id = ?",
-            ("k-1",),
-        )
-        await db.execute(
-            "UPDATE marketplace_packages SET signature_state = ? WHERE package_name = ?",
-            ("valid", "greeter"),
-        )
-        activation = await surface.activate("greeter")
-        assert activation.skill_name == "greeter"
+        if signing_is_secure():
+            # Restore trusted key + valid state -> passes
+            await db.execute(
+                "UPDATE marketplace_trusted_keys SET revoked_at = NULL WHERE key_id = ?",
+                ("k-1",),
+            )
+            await db.execute(
+                "UPDATE marketplace_packages SET signature_state = ? WHERE package_name = ?",
+                ("valid", "greeter"),
+            )
+            activation = await surface.activate("greeter")
+            assert activation.skill_name == "greeter"
         # Call _verify_staged directly below so we test the remaining branches
         # against the same DB row without hitting the already-registered shortcut.
         staged = surface.installed_root / "greeter" / manifest.version
