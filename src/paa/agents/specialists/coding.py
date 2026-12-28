@@ -19,7 +19,7 @@ import json
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import structlog
 
@@ -35,12 +35,10 @@ from paa.coder.permissions import PermissionMode as CoderPermissionMode
 from paa.coder.pipeline import CoderLoopFacade, CoderToolLoopPipeline
 from paa.coder.runtime_tools import READ_ONLY_TOOLS
 from paa.coder.session import Session
+from paa.coder.workspace import Workspace
 from paa.core.types import AgentRole, PermissionMode
 from paa.pipelines.base import PipelineTask
 from paa.pipelines.journal import CallJournal
-
-if TYPE_CHECKING:
-    from paa.coder.workspace import Workspace
 
 __all__ = ["CODING_TOOL_NAMES", "CodingSpecialist"]
 
