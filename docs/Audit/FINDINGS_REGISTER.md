@@ -339,7 +339,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-03-10 | Nit | correctness | paa.ledger.store | src/paa/ledger/store.py:292-307 (`now = to_iso(event.recorded_at)` used for both | confirmed | not individually verified | OPEN |
 | F-04-13 | Nit | correctness (cosmetic) | ledger.recovery | `src/paa/ledger/recovery.py:1157, 1197, 1213, 1229` (chat/thread/extension/packa | confirmed | not individually verified | OPEN |
 | F-05-14 | Nit | consistency | coder/permissions.py | src/paa/coder/permissions.py:140 (`fnmatch.fnmatch(tool_name, self.tool)` — case | confirmed | not individually verified | OPEN |
-| F-06-13 | Nit | correctness | paa.sandbox.docker_backend | src/paa/sandbox/docker_backend.py:1161-1163 (`stem = f"paa-{spec.parent_task_id  | confirmed | not individually verified | OPEN |
+| F-06-13 | Nit | correctness | paa.sandbox.docker_backend | src/paa/sandbox/docker_backend.py:1180-1182 (`stem = f"paa-{spec.parent_task_id  | confirmed | not individually verified | OPEN |
 | F-06-14 | Nit | robustness | paa.sandbox.docker_backend | src/paa/sandbox/docker_backend.py:297, 670–673 (`_healthy` cached forever),  | confirmed | not individually verified | OPEN |
 | F-07-15 | Nit | ux | cli/main.py | src/paa/cli/main.py:1632-1642 (`resolve_entity(entity)` defaults `fuzzy=True`; `En | confirmed | not individually verified | OPEN |
 | F-07-16 | Nit | docs | memory/creator.py | src/paa/memory/creator.py:2029 (signature) — the parameter no longer exists in src/ (removed by 4fae5947); the 1842/1712 anchors were arithmetic drift | confirmed | not individually verified | OPEN |

@@ -2284,3 +2284,81 @@ def test_the_simple_profile_accommodates_the_container_fixed_cost() -> None:
     assert MODALITY_PROFILES[ComplexityModality.STANDARD].timeout_seconds == 10.0
     assert MODALITY_PROFILES[ComplexityModality.COMPLEX].timeout_seconds == 30.0
     assert MODALITY_PROFILES[ComplexityModality.MAX].timeout_seconds is None
+
+
+# ---------------------------------------------------------------------------
+# healthcheck monotonic TTL caching — Issue #341
+# ---------------------------------------------------------------------------
+
+
+async def test_healthcheck_caches_negative_then_recovers_after_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient probe failure must not pin _healthy=False for the backend lifetime."""
+    sb = DockerSandbox(SandboxSettings())
+    clock = [100.0]
+    probe_answers = [False, True]
+    probe_calls = 0
+
+    async def fake_probe() -> bool:
+        nonlocal probe_calls
+        answer = probe_answers[probe_calls]
+        probe_calls += 1
+        return answer
+
+    async def fake_image_present() -> bool:
+        return True
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_probe", fake_probe)
+    monkeypatch.setattr(sb, "_image_present", fake_image_present)
+
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+
+    # Inside the negative TTL window the cached refusal is reused.
+    clock[0] += docker_backend._HEALTHCHECK_NEGATIVE_TTL_SECONDS - 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+
+    # Once the negative TTL expires, the daemon is re-probed and recovers.
+    clock[0] += 1.0
+    assert await sb.healthcheck() is True
+    assert probe_calls == 2
+
+
+async def test_healthcheck_caches_positive_within_ttl_then_reprobes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive healthcheck answers are cached for the full TTL then refreshed."""
+    sb = DockerSandbox(SandboxSettings())
+    clock = [200.0]
+    probe_answers = [True, False]
+    probe_calls = 0
+
+    async def fake_probe() -> bool:
+        nonlocal probe_calls
+        answer = probe_answers[probe_calls]
+        probe_calls += 1
+        return answer
+
+    async def fake_image_present() -> bool:
+        return True
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_probe", fake_probe)
+    monkeypatch.setattr(sb, "_image_present", fake_image_present)
+
+    assert await sb.healthcheck() is True
+    assert probe_calls == 1
+
+    # Still within the positive TTL window: cached True, no extra probe.
+    clock[0] += docker_backend._HEALTHCHECK_TTL_SECONDS - 1.0
+    assert await sb.healthcheck() is True
+    assert probe_calls == 1
+
+    # After TTL expiry: re-probed and observes the daemon going away.
+    clock[0] += 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 2
+

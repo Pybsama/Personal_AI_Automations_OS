@@ -91,6 +91,14 @@ _LOG_READ_CHUNK_BYTES = 65536
 #: up without a restart, long enough that a dashboard redraw is free.
 _IMAGE_PRESENCE_TTL_SECONDS = 60.0
 
+#: How long a :meth:`DockerSandbox.healthcheck` answer is reused before the
+#: daemon is probed again. Positive answers match
+#: :data:`_IMAGE_PRESENCE_TTL_SECONDS`; negative answers expire sooner so a
+#: transient socket blip at boot recovers without pinning the backend offline
+#: for the process lifetime.
+_HEALTHCHECK_TTL_SECONDS = 60.0
+_HEALTHCHECK_NEGATIVE_TTL_SECONDS = 10.0
+
 #: Matches the ledger's ``allocated_worker_image`` default so the recorded
 #: image and the executed image cannot drift apart.
 DEFAULT_IMAGE = "paa/base_worker:v4.1"
@@ -295,6 +303,8 @@ class DockerSandbox(Sandbox):
             self._runtime == "runsc" if prefer_gvisor is None else prefer_gvisor
         )
         self._healthy: bool | None = None
+        #: Monotonic timestamp when ``_healthy`` was last probed.
+        self._healthy_checked_at: float | None = None
         #: Whether the daemon reports the *configured* runtime is registered.
         self._runtime_available: bool | None = None
         #: Why the runtime could not be determined, when it could not be.
@@ -667,10 +677,18 @@ class DockerSandbox(Sandbox):
         refuse a daemon that just answered, because refusing on a guess is
         the same lie the doctor refuses to tell, in the other direction.
         """
-        if self._healthy is not None:
-            return self._healthy
+        now = time.monotonic()
+        if self._healthy is not None and self._healthy_checked_at is not None:
+            ttl = (
+                _HEALTHCHECK_TTL_SECONDS
+                if self._healthy
+                else _HEALTHCHECK_NEGATIVE_TTL_SECONDS
+            )
+            if now - self._healthy_checked_at < ttl:
+                return self._healthy
         if not await self._probe():
             self._healthy = False
+            self._healthy_checked_at = now
             return self._healthy
         present = await self._image_present()
         if present is False:
@@ -682,6 +700,7 @@ class DockerSandbox(Sandbox):
             self._healthy = False
         else:
             self._healthy = True
+        self._healthy_checked_at = now
         return self._healthy
 
     async def _probe(self) -> bool:
