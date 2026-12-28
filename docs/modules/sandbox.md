@@ -158,9 +158,13 @@ stronger backend answers its healthcheck, and that fallback is loud —
 `sandbox.weak_isolation_selected` names the caps that landed, states they are
 weaker than the WSL2/Docker backends and points here (`sandbox/__init__.py:240`) —
 but a warning is not a boundary, and nothing proves containment for a *hostile*
-workload: the policy layer should require
-`sandbox.isolation_level.is_real_containment` (`sandbox/base.py:99`) before
-routing high-risk skills.
+workload, so the third-party skill doors require
+`sandbox.isolation_level.is_real_containment` (`sandbox/base.py:99`) and refuse
+fail-closed below it (`REAL_CONTAINMENT_REQUIRED`): the installer's smoke gate
+(`marketplace/installer.py:272`), `UnifiedSkillAdapter.dispatch` and the chat
+`dispatch_skill` door, for every provider but `native` (#313). The weaker mode is
+an explicit operator opt-in (`--allow-weak-isolation`), taken with a structured
+`*.weak_isolation_opt_in` warning — never the silent result of `auto`.
 
 ### `sandbox/__init__.py` — factory
 `get_sandbox(settings)`: explicit backend returned without healthcheck

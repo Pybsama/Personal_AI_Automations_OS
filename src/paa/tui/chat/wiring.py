@@ -131,6 +131,15 @@ class ChatWiring:
     #: (C8.5). ``None`` degrades exactly as a runtime without a sandbox
     #: does — nothing here builds one behind the wiring's back.
     sandbox: Sandbox | None = None
+    #: The Loop Console install door's opt-in to run a third-party skill's
+    #: smoke test on a sandbox below NAMESPACE (#313). ``False`` keeps the
+    #: door fail-closed: the console has no weak-isolation consent phrase, so
+    #: on a PROCESS-only host the smoke gate refuses with
+    #: ``REAL_CONTAINMENT_REQUIRED`` and the operator's opt-in is the CLI's
+    #: ``paa skills install --allow-weak-isolation``. Only the console service
+    #: the app builds reads it — ``extensions`` arrives opted in, or not, by
+    #: whoever built that surface.
+    allow_weak_isolation: bool = False
     #: The extension surface the service's turns dispatch through (C8.4).
     #: ``None`` is the no-catalogue degrade — see :func:`_extension_surface`.
     extensions: ChatExtensionSurface | None = None
@@ -244,6 +253,7 @@ class ChatWiring:
         attempts: int = DEFAULT_ATTEMPTS,
         backoff: tuple[float, ...] = DEFAULT_BACKOFF,
         sandbox: Sandbox | None = None,
+        allow_weak_isolation: bool = False,
         extensions: ChatExtensionSurface | None = None,
         work_tools: ChatWorkTools | None = None,
         context_settings: ContextSettings | None = None,
@@ -255,6 +265,8 @@ class ChatWiring:
         (the default) keeps the service's own fallback to the global
         settings, so existing callers see no change. ``work_tools`` is the
         M3 door: ``None`` (the default) keeps the no-workspace posture.
+        ``allow_weak_isolation`` is the Loop Console install door's opt-in
+        (#313); ``False`` keeps it fail-closed on a below-NAMESPACE sandbox.
         """
         inner = model if model is not None else build_chat_model(settings)
         resilient = ResilientChatModel(inner, attempts=attempts, backoff=backoff)
@@ -281,6 +293,7 @@ class ChatWiring:
             permission_mode=permission_mode,
             resilient=resilient,
             sandbox=sandbox,
+            allow_weak_isolation=allow_weak_isolation,
             extensions=extensions,
             work_tools=work_tools,
             context_settings=context_settings,
@@ -318,6 +331,7 @@ class ChatWiring:
             permission_mode=self.permission_mode,
             resilient=resilient,
             sandbox=self.sandbox,
+            allow_weak_isolation=self.allow_weak_isolation,
             extensions=self.extensions,
             work_tools=self.work_tools,
             # The switch changes the model, nothing else — the wiring's own
@@ -369,6 +383,7 @@ class ChatWiring:
             permission_mode=self.permission_mode,
             resilient=self.resilient,
             sandbox=self.sandbox,
+            allow_weak_isolation=self.allow_weak_isolation,
             extensions=self.extensions,
             context_settings=self.context_settings,
             model_source=self.model_source,

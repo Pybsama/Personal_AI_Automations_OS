@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Security
 
+- Third-party skills (every provider but `native`) now need a sandbox with real containment
+  (`NAMESPACE` or better) before any of their code runs: at the install-time smoke test
+  (`PackageInstaller`), at `UnifiedSkillAdapter.dispatch`, and at the chat `dispatch_skill` door,
+  which journals the denial as `TOOL_CALL_DENIED`. On a `PROCESS`/`NONE` sandbox each door refuses
+  fail-closed with `REAL_CONTAINMENT_REQUIRED` — `backend="auto"` degrading to the process backend is
+  never inherited silently. The weaker mode is an explicit operator opt-in — `paa skills install
+  --allow-weak-isolation`, `paa pipeline install --allow-weak-isolation`, or
+  `allow_weak_isolation=True` on the Python doors — taken with a structured
+  `*.weak_isolation_opt_in` warning. The Loop Console's install door and the unattended doors
+  (`paa serve`, `paa acp`, `paa mcp`) carry no opt-in and refuse (#313).
+
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied
   `deploy/docker/daemon.json`, remove that argument from `/etc/docker/daemon.json` and restart
   Docker. A `paa` daemon run under gVisor should use the new `runsc-uds` runtime (#84).

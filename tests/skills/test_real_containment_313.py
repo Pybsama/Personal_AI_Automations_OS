@@ -49,7 +49,7 @@ class _RecordingSandbox:
         )
 
 
-class _SpyAdapter(SkillAdapter):  # type: ignore[misc]
+class _SpyAdapter(SkillAdapter):
     provider = "claw_hub"
 
     def __init__(self) -> None:
@@ -64,7 +64,7 @@ class _SpyAdapter(SkillAdapter):  # type: ignore[misc]
         arguments: dict[str, Any],
         *,
         sandbox: Sandbox | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109
+        timeout: float | None = None,  # noqa: ASYNC109 - the adapter API's own per-call budget
         secret_broker: Any = None,
     ) -> SkillResult:
         self.invoked = True

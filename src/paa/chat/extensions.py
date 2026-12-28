@@ -88,7 +88,7 @@ from paa.storage.relational.base import RelationalBackend
 
 if TYPE_CHECKING:
     from paa.runtime import Runtime
-    from paa.sandbox.base import Sandbox
+    from paa.sandbox.base import IsolationLevel, Sandbox
     from paa.validation.ast_scanner import AstSecurityScanner
 
 __all__ = [
@@ -1233,7 +1233,7 @@ def _enforce_dispatch_gates(
     contract: SkillContract,
     grants: frozenset[Permission],
     mode: PermissionMode,
-    isolation: Any,
+    isolation: IsolationLevel,
     allow_weak: bool,
 ) -> None:
     """Enforce mandate permissions and real containment before USA dispatch (#313)."""
