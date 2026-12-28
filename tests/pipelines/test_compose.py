@@ -1036,35 +1036,46 @@ class TestDelegationFanOut:
     ) -> None:
         """Each child's grant is the grant the sequential loop computed.
 
-        The first child is parked 0.05 s inside its runner while the
-        second prepares — the completion order is deliberately not the
-        delegation order — and the halvings still land 1000 -> 500 -> 250,
-        exactly what a sequential ``SubRunComposer`` spends on the same
-        two calls. The gate (test below) re-proves the arithmetic when a
-        slot is held back, so ordering under concurrency and ordering
-        under gating are both pinned.
+        The first child parks 0.09 s inside its runner while the second
+        sleeps only 0.05 s, so the second completes first — completion is
+        the reverse of delegation order — and the halvings still land
+        1000 -> 500 -> 250, exactly what a sequential ``SubRunComposer``
+        spends on the same two calls: the grant arithmetic runs at launch,
+        before the first ``await``, so out-of-order completion cannot move
+        it. The gate (test below) re-proves the arithmetic when a slot is
+        held back, so ordering under concurrency and ordering under gating
+        are both pinned.
         """
         seen: list[ChildRun] = []
+        finished: list[str] = []
 
-        async def slow_recording(run: ChildRun) -> PipelineResult:
+        async def slow_first(run: ChildRun) -> PipelineResult:
+            seen.append(run)
+            await asyncio.sleep(0.09)
+            finished.append(run.name)
+            return PipelineResult(status=PipelineStatus.COMPLETED, summary="done")
+
+        async def quick_second(run: ChildRun) -> PipelineResult:
             seen.append(run)
             await asyncio.sleep(0.05)
+            finished.append(run.name)
             return PipelineResult(status=PipelineStatus.COMPLETED, summary="done")
 
         run_id, result = await self._drive(
             ledger,
-            {"builtin.chat": slow_recording, "coder.tool-loop": slow_recording},
+            {"builtin.chat": slow_first, "coder.tool-loop": quick_second},
             [
                 {"pipeline": "builtin.chat", "goal": "slow one"},
-                {"pipeline": "coder.tool-loop", "goal": "slow two"},
+                {"pipeline": "coder.tool-loop", "goal": "quick two"},
             ],
             limits=RunLimits(max_tokens=1000, max_wall_s=60, max_calls=100, max_sub_runs=2),
         )
         assert result.status is PipelineStatus.COMPLETED
         assert [run.limits.max_tokens for run in seen] == [500, 250]
-        # The completion order was deliberately reversed (the slow child
-        # finished second); the journal's PROPOSED rows still name the
-        # operator's order.
+        # The completion order is genuinely reversed (the slower first
+        # child finished second); the journal's PROPOSED rows still name
+        # the operator's order.
+        assert finished == ["coder.tool-loop", "builtin.chat"]
         rows = await ledger.read_correlation(run_id)
         proposed = [e for e in rows if e.event_type.value == "PIPELINE_CALL_PROPOSED"]
         assert [e.payload["seq"] for e in proposed] == [1, 2]
