@@ -16,7 +16,8 @@ the host declared on the context (``task_context`` carries the jailed path;
 the host mints it, the adapter only resolves and refuses its absence), with
 the binding's own ``env_for(context)`` (thread markers plus the binding's
 allowlisted vendor state roots) merged with ``ctx.env_release`` as the child
-environment — never inheriting unrelated host variables. The adapter owns
+environment — the binding's validated form winning for any name both
+allowlist, never inheriting unrelated host variables. The adapter owns
 only the mechanics: negotiate protocol version + capabilities, open one
 session, drive one prompt turn, stream updates, honour the wall clock, and
 tear the process down (``cancel()`` → ``close()`` → whole-tree kill) on every
@@ -428,11 +429,15 @@ class AcpSubagentAdapter:
         ``binding.env_for`` supplies the binding-allowlisted vendor state
         roots and attribution markers (``PAA_THREAD_ID`` /
         ``PAA_THREAD_SEGMENT``). ``ctx.env_release`` may supply
-        manifest-allowlisted overrides, but the binding's ``env_factory``
-        markers are overlaid last so ``ctx.env_release`` cannot overwrite
-        attribution. A ``ThreadError`` from ``binding.env_for`` (for example,
-        a relative ``XDG_*`` host path) refuses before spawn with
-        ``ADAPTER_BINDING_REFUSED``.
+        manifest-allowlisted values, but the binding's own resolution is
+        overlaid after it — a name both the manifest releases and the binding
+        allowlists (the opencode XDG state roots, say) rides the validated
+        form ``env_for`` built (expanded, absolute, vendor-defaulted), never
+        the raw host string the release carries — and the binding's
+        ``env_factory`` markers are overlaid last of all so
+        ``ctx.env_release`` cannot overwrite attribution. A ``ThreadError``
+        from ``binding.env_for`` (for example, a relative ``XDG_*`` host
+        path) refuses before spawn with ``ADAPTER_BINDING_REFUSED``.
         """
         from paa.thread.errors import ThreadError
 
@@ -451,7 +456,14 @@ class AcpSubagentAdapter:
             if binding.env_factory is not None
             else {}
         )
-        return {**env, **ctx.env_release, **markers}
+        # The release rides first: names only the manifest allowlists keep
+        # the released value, while every name the binding itself allowlists
+        # is re-overlaid with the form ``env_for`` validated (a host
+        # ``~/.config`` literal expanded, a set-but-blank root replaced by
+        # the vendor default) instead of the raw host string the release
+        # carried. The markers ride last of all, so attribution stays
+        # authoritative over both.
+        return {**ctx.env_release, **env, **markers}
 
     def _client_for(
         self, binding: HarnessBinding, context: BindingContext

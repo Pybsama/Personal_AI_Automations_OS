@@ -308,6 +308,44 @@ class TestHappyPath:
         }
         assert "UNRELATED_HOST_SECRET" not in client.started_env
 
+    async def test_manifest_released_xdg_names_ride_the_binding_normalized_form(
+        self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.agents.manifest import shipped_registry
+        from paa.thread import harness as harness_module
+
+        # The host spells one root as the vendor-documented "~/.config"
+        # literal and leaves another set-but-blank; the manifest release
+        # carries both raw strings, exactly as the orchestrator's host
+        # filter mints it for the names the manifest allowlists.
+        monkeypatch.setenv("XDG_CONFIG_HOME", "~/.config")
+        monkeypatch.setenv("XDG_DATA_HOME", "")
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
+
+        opencode_manifest = shipped_registry().get("opencode")
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        ctx = replace(
+            _ctx(
+                tmp_path,
+                env_release={"XDG_CONFIG_HOME": "~/.config", "XDG_DATA_HOME": ""},
+            ),
+            manifest=opencode_manifest,
+        )
+        await adapter.invoke(ctx)
+
+        home = Path.home()
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+        }
+
     async def test_relative_xdg_config_home_refuses_before_spawn(
         self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
     ) -> None:
