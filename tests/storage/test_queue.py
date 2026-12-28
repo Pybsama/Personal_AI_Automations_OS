@@ -1289,8 +1289,13 @@ def test_nack_and_reclaim_sql_guard_on_status() -> None:
     )
 
     assert "AND status IN ('ready', 'claimed')" in _NACK_SQL
+    assert "AND attempts = ?" in _NACK_SQL
     assert "AND status = 'claimed'" in _RECLAIM_TO_READY_SQL
+    assert "AND attempts = ?" in _RECLAIM_TO_READY_SQL
+    assert "AND visible_after <= ?" in _RECLAIM_TO_READY_SQL
     assert "AND status = 'claimed'" in _RECLAIM_TO_DEAD_SQL
+    assert "AND attempts = ?" in _RECLAIM_TO_DEAD_SQL
+    assert "AND visible_after <= ?" in _RECLAIM_TO_DEAD_SQL
 
 
 class _InterleavingConnection:
@@ -1371,6 +1376,8 @@ async def test_reclaim_expired_skips_row_moved_to_terminal_status(
     db: Database, settings: QueueSettings, winner_status: str, max_attempts: int
 ) -> None:
     """reclaim_expired must not overwrite or count a row already moved to done/dead."""
+    from structlog.testing import capture_logs
+
     queue = SqliteMessageQueue(db, settings)
     msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=max_attempts)
     await queue.claim(WORKERS, "worker-1", visibility_timeout=0.05)
@@ -1386,8 +1393,10 @@ async def test_reclaim_expired_skips_row_moved_to_terminal_status(
         _InterleavingBackend(db, _concurrent_transition),  # type: ignore[arg-type]
         settings,
     )
-    reclaimed = await racing_queue.reclaim_expired()
+    with capture_logs() as logs:
+        reclaimed = await racing_queue.reclaim_expired()
     assert reclaimed == 0
+    assert not any(entry.get("event") == "queue.reclaimed_expired" for entry in logs)
 
     row = await db.fetch_one(
         "SELECT status, attempts, last_error FROM queue_messages WHERE id = ?", (msg.id,)
@@ -1396,6 +1405,76 @@ async def test_reclaim_expired_skips_row_moved_to_terminal_status(
     assert row["status"] == winner_status
     assert int(row["attempts"]) == 0
     assert row["last_error"] is None
+
+
+async def test_nack_loses_race_when_attempts_already_incremented(
+    db: Database, settings: QueueSettings
+) -> None:
+    """Concurrent nack must not overwrite a winner's incremented attempts count."""
+    queue = SqliteMessageQueue(db, settings)
+    msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=3)
+    await queue.claim(WORKERS, "worker-1")
+
+    async def _concurrent_nack(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET attempts = 1, last_error = 'first failure' WHERE id = ?",
+            (msg.id,),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_nack),  # type: ignore[arg-type]
+        settings,
+    )
+    result = await racing_queue.nack(msg.id, RuntimeError("stale failure"))
+    assert result is None
+
+    row = await db.fetch_one(
+        "SELECT status, attempts, last_error FROM queue_messages WHERE id = ?", (msg.id,)
+    )
+    assert row is not None
+    assert row["status"] == "claimed"
+    assert int(row["attempts"]) == 1
+    assert row["last_error"] == "first failure"
+
+
+async def test_reclaim_expired_skips_row_reclaimed_and_reclaimed_by_another_worker(
+    db: Database, settings: QueueSettings
+) -> None:
+    """A row reclaimed and re-claimed before our UPDATE must not be overwritten."""
+    from structlog.testing import capture_logs
+
+    queue = SqliteMessageQueue(db, settings)
+    msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=3)
+    await queue.claim(WORKERS, "worker-1", visibility_timeout=0.05)
+    await asyncio.sleep(0.1)
+
+    new_deadline = to_iso(utc_now() + timedelta(seconds=300))
+
+    async def _concurrent_reclaim_and_claim(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET attempts = 1, claimed_by = 'worker-2', "
+            "visible_after = ? WHERE id = ?",
+            (new_deadline, msg.id),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_reclaim_and_claim),  # type: ignore[arg-type]
+        settings,
+    )
+    with capture_logs() as logs:
+        reclaimed = await racing_queue.reclaim_expired()
+    assert reclaimed == 0
+    assert not any(entry.get("event") == "queue.reclaimed_expired" for entry in logs)
+
+    row = await db.fetch_one(
+        "SELECT status, attempts, claimed_by, visible_after FROM queue_messages WHERE id = ?",
+        (msg.id,),
+    )
+    assert row is not None
+    assert row["status"] == "claimed"
+    assert int(row["attempts"]) == 1
+    assert row["claimed_by"] == "worker-2"
+    assert row["visible_after"] == new_deadline
 
 
 async def test_reclaim_expired_counts_only_rows_it_actually_updated(

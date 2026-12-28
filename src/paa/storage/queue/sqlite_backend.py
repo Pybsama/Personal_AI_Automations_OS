@@ -108,21 +108,21 @@ _RECLAIM_TO_READY_SQL = """
 UPDATE queue_messages
 SET status = 'ready', attempts = ?, visible_after = ?, claimed_by = NULL,
     claimed_at = NULL, last_error = 'visibility timeout elapsed without ack'
-WHERE id = ? AND status = 'claimed'
+WHERE id = ? AND status = 'claimed' AND attempts = ? AND visible_after <= ?
 """
 
 _RECLAIM_TO_DEAD_SQL = """
 UPDATE queue_messages
 SET status = 'dead', attempts = ?, completed_at = ?,
     last_error = 'visibility timeout elapsed without ack; attempts exhausted'
-WHERE id = ? AND status = 'claimed'
+WHERE id = ? AND status = 'claimed' AND attempts = ? AND visible_after <= ?
 """
 
 _NACK_SQL = """
 UPDATE queue_messages
 SET attempts = ?, status = ?, visible_after = ?, completed_at = ?, last_error = ?,
     claimed_by = NULL, claimed_at = NULL
-WHERE id = ? AND status IN ('ready', 'claimed')
+WHERE id = ? AND status IN ('ready', 'claimed') AND attempts = ?
 """
 
 _ACQUIRE_LOCK_SQL = """
@@ -375,7 +375,8 @@ class SqliteMessageQueue(MessageQueue):
             if row is None or row["status"] in ("done", "dead"):
                 return None
 
-            attempts = int(row["attempts"]) + 1
+            observed_attempts = int(row["attempts"])
+            attempts = observed_attempts + 1
             exhausted = attempts >= int(row["max_attempts"])
             if exhausted:
                 status, visible_after, completed_at = "dead", now, to_iso(now)
@@ -386,7 +387,15 @@ class SqliteMessageQueue(MessageQueue):
 
             async with conn.execute(
                 _NACK_SQL,
-                (attempts, status, to_iso(visible_after), completed_at, detail, message_id),
+                (
+                    attempts,
+                    status,
+                    to_iso(visible_after),
+                    completed_at,
+                    detail,
+                    message_id,
+                    observed_attempts,
+                ),
             ) as cur:
                 if cur.rowcount == 0:
                     return None
@@ -440,16 +449,19 @@ class SqliteMessageQueue(MessageQueue):
             redelivered = 0
             dead_lettered = 0
             for row in rows:
-                attempts = int(row["attempts"]) + 1
+                observed_attempts = int(row["attempts"])
+                attempts = observed_attempts + 1
                 if attempts >= int(row["max_attempts"]):
                     async with conn.execute(
-                        _RECLAIM_TO_DEAD_SQL, (attempts, now_iso, row["id"])
+                        _RECLAIM_TO_DEAD_SQL,
+                        (attempts, now_iso, row["id"], observed_attempts, now_iso),
                     ) as cur:
                         if cur.rowcount > 0:
                             dead_lettered += 1
                 else:
                     async with conn.execute(
-                        _RECLAIM_TO_READY_SQL, (attempts, now_iso, row["id"])
+                        _RECLAIM_TO_READY_SQL,
+                        (attempts, now_iso, row["id"], observed_attempts, now_iso),
                     ) as cur:
                         if cur.rowcount > 0:
                             redelivered += 1
