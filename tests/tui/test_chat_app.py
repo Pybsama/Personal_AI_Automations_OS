@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import structlog
 from dotenv import dotenv_values
 from rich.cells import cell_len
 from rich.text import Text
@@ -1775,6 +1776,52 @@ async def test_context_provenance_previews_cjk_statements_by_display_cells(
         assert statement.endswith("…")
         # 29 CJK glyphs + the ellipsis — never all 40 the codepoint slice kept.
         assert statement.count("界") <= 30
+
+
+class _RecallFailingFactRepository:
+    """FactRepository stand-in whose recall lookup hits a storage error.
+
+    ``show_context`` reads ``get_fact`` for the ids the last turn recalled;
+    here every lookup raises, so the reconstructed packet's provenance has
+    to say "unavailable" instead of silently packing nothing (issue #319).
+    """
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+
+    async def get_fact(self, fact_id: str) -> Any:
+        raise RuntimeError("db unavailable")
+
+
+async def test_a_failed_context_recall_is_shown_and_logged(
+    paa_home: Path,
+    db: Database,
+    ledger: LedgerStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #319: /context names the failed recall and logs why it failed.
+
+    The visible half is the "recalled facts unavailable" provenance line;
+    the diagnosable half is the ``chat_tui.context_recall_failed`` warning
+    carrying the exception's message, not just its class — a storage outage
+    that only said "RuntimeError" would still be a guessing game.
+    """
+    app = ChatApp(_wiring(ledger, db, paa_home, tmp_path))
+    async with app.run_test() as pilot:
+        await _wait_for_setup(app)
+        monkeypatch.setattr("paa.tui.chat.app.FactRepository", _RecallFailingFactRepository)
+        app._last_result = SimpleNamespace(
+            recalled_fact_ids=("fact-1",), turn_id="turn-1", token_ceiling=4096
+        )
+        with structlog.testing.capture_logs() as captured:
+            await app.show_context()
+            await pilot.pause()
+        provenance = _static_text(app.screen.query_one("#context-provenance", Static))
+        assert "recalled facts unavailable (1): RuntimeError" in provenance
+        warnings = [e for e in captured if e["event"] == "chat_tui.context_recall_failed"]
+        assert len(warnings) == 1
+        assert warnings[0]["error"] == "db unavailable"
 
 
 class _SiblingFactRepository:
