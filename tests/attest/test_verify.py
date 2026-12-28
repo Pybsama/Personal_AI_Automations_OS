@@ -913,7 +913,16 @@ class TestObservedRowEvidenceVerification:
         events: list[dict],
         *,
         break_chain: bool = False,
+        canonical: bool = False,
     ) -> tuple[Path, str]:
+        """Write one ``paa-record/1`` blob, chained like the recorder's.
+
+        ``canonical`` serialises each line with ``canonical_json``
+        (``ensure_ascii=False``), the way ``RunRecord.append`` writes
+        events — non-ASCII rides the file literally instead of riding
+        escaped, which is what a stream carrying a Unicode line separator
+        needs to reproduce.
+        """
         from paa.ledger.events import canonical_json
 
         prev = "genesis"
@@ -932,7 +941,7 @@ class TestObservedRowEvidenceVerification:
                 sha = ("0" * 64) if sha[0] != "0" else ("1" * 64)
             env["sha256"] = sha
             prev = sha
-            lines.append(json.dumps(env))
+            lines.append(canonical_json(env) if canonical else json.dumps(env))
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -1029,6 +1038,76 @@ class TestObservedRowEvidenceVerification:
             observed_command_rows=[
                 {
                     "command": ["pytest", "-q"],
+                    "evidence_sha256": digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                }
+            ],
+            key=load_or_generate_key(key_path),
+        )
+        result = verify_bundle(out)
+        assert result.ok, [c.detail for c in result.checks]
+
+    def test_record_stream_text_with_unicode_line_separators_verifies_green(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        """A stream fact carrying U+2028/U+0085 stays one event line (#298).
+
+        The recorder serialises events with ``canonical_json``
+        (``ensure_ascii=False``) and splits its lines on ``"\\n"`` only, so
+        U+2028 (LINE SEPARATOR) and U+0085 (NEL) ride a JSON string
+        literally — exactly what a child printing raw NEL bytes or pasted
+        rich text with LS produces. ``str.splitlines()`` splits on those
+        separators too, so a verifier that parsed the blob with it cut the
+        honest line mid-JSON and refused the bundle with "paa-record/1
+        line 0 is not valid JSON". The honest producer path must verify
+        unchanged: build and verify both stay green here.
+        """
+        key_path = self._key_path(tmp_path)
+        stream_text = "first\u2028second\u0085third"
+        blob, digest = self._write_record_blob(
+            tmp_path / "flight-separators.jsonl",
+            [
+                {
+                    "data": {
+                        "tool": "bash",
+                        "argv": ["cat", "notes.txt"],
+                        "ok": True,
+                        "executed": True,
+                        "exit_code": 0,
+                        "streams": [
+                            {
+                                "stream": "stdout",
+                                "bytes": len(stream_text.encode("utf-8")),
+                                "sha256": hashlib.sha256(
+                                    stream_text.encode("utf-8")
+                                ).hexdigest(),
+                                "truncated": False,
+                                "text": stream_text,
+                            }
+                        ],
+                    }
+                }
+            ],
+            canonical=True,
+        )
+        # The separators really are in the file bytes — the regression is
+        # about the raw characters riding the event line, not an escaped
+        # spelling a parser could never trip on.
+        raw = blob.read_bytes()
+        assert "\u2028".encode("utf-8") in raw
+        assert "\u0085".encode("utf-8") in raw
+        out = tmp_path / "bundle-record-separators"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="honest record with unicode separators",
+            extra_evidence=[
+                ("record", blob, {"kind": "paa-record/1", "run_id": "r1"})
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["cat", "notes.txt"],
                     "evidence_sha256": digest,
                     "exit_code": 0,
                     "state": "tool_executed",
@@ -1285,6 +1364,10 @@ class TestObservedRowEvidenceVerification:
         assert verify_mod._RECORD_GENESIS == record_mod.GENESIS
         assert verify_mod._RECORD_SCHEMA == record_mod.RECORD_SCHEMA
         assert frozenset(record_mod.EVENT_KINDS) == verify_mod._RECORD_EVENT_KINDS
+        # The fourth mirror: the envelope's fields are exactly what the
+        # recorder's _event_digest hashes, in the order it hashes them —
+        # drift here breaks every honest record's chain check at once.
+        assert tuple(record_mod._ENVELOPE) == verify_mod._RECORD_ENVELOPE
 
     def test_verify_refuses_signed_bundle_with_broken_record_hash_chain(
         self, git_ws: Path, tmp_path: Path

@@ -166,6 +166,10 @@ _SUPPORTED_OBSERVED_EVIDENCE_KINDS = frozenset(
     {_OBSERVE_SCHEMA, _RECORD_SCHEMA, _IMPROVE_VALIDATION_SCHEMA}
 )
 _RECORD_GENESIS = "genesis"
+#: The event envelope's fields, mirrored the same way: the chain check
+#: recomputes the digest over exactly the fields record.py's ``_event_digest``
+#: hashes, so the tuple is pinned equal to ``record._ENVELOPE`` by the
+#: consistency tests — a silent drift breaks every honest record's chain.
 _RECORD_ENVELOPE = ("schema", "seq", "at", "kind", "data", "prev")
 _RECORD_EVENT_KINDS = frozenset(
     {
@@ -596,7 +600,16 @@ def _extract_witnessed_commands(
         return [], f"{kind} blob is not valid UTF-8"
 
     if kind == _RECORD_SCHEMA:
-        lines = text.splitlines()
+        # Event lines are separated by "\n" alone, the way the recorder
+        # writes and reads them (record.py's _scan_events): canonical_json
+        # is ensure_ascii=False, so U+0085/U+2028/U+2029 ride a JSON string
+        # literally, and a str.splitlines() split would cut such an honest
+        # line mid-JSON (#298). The trailing empty line a final "\n" leaves
+        # behind is dropped, and interior blank lines are skipped below —
+        # the recorder's own reader behaves the same way.
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines = lines[:-1]
         if not lines:
             return [], "paa-record/1 blob is empty"
         prev_sha = _RECORD_GENESIS
