@@ -1284,14 +1284,14 @@ async def _clear_gate_with_question(
     rt: Any,
     cid_raw: str,
     *,
-    approved: bool,
+    approved: bool | None,
     note: str | None,
 ) -> CommandOutput:
     """Clear a human gate and include the answered gate question in output (#315)."""
     question = await _open_gate_question(rt, cid_raw)
     state = await rt.orchestrator.clear_human_gate(
         _parse_correlation_id(cid_raw),
-        approved=approved,
+        approved=bool(approved),
         note=note,
         approver=asserted_approver(),
     )
