@@ -12,6 +12,7 @@ not a ``len()`` over a LIMIT-100 fetch (MEDIUM W3-A25).
 from __future__ import annotations
 
 import uuid
+from dataclasses import fields
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -423,3 +424,86 @@ class TestWithNaming:
         wiring = self._wiring(ledger, db)
         with pytest.raises(ValueError, match="unknown naming mode"):
             wiring.with_naming("banana")
+
+    async def test_the_switch_preserves_all_non_overridden_fields(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Issue #427: ``with_naming`` preserves every field it does not change.
+
+        Both the returned ``ChatWiring`` and the rebuilt ``ChatService`` must
+        keep ``work_tools``, ``sandbox``, ``model_source``, and every other
+        non-overridden dataclass field.
+        """
+        sandbox_marker: Any = object()
+        extensions_marker: Any = object()
+        work_tools_marker: Any = object()
+        signals_marker: Any = object()
+        ctx = ContextSettings()
+        wiring = ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(),
+            signals=signals_marker,
+            home=paa_home,
+            permission_mode=PermissionMode.ASK,
+            model=EchoChatModel(),
+            sandbox=sandbox_marker,
+            extensions=extensions_marker,
+            work_tools=work_tools_marker,
+            context_settings=ctx,
+            model_source="chat-env",
+        )
+
+        switched = wiring.with_naming("auto")
+
+        # Every non-overridden ChatWiring field must carry across identically.
+        overridden = {"service", "settings"}
+        for field in fields(ChatWiring):
+            if field.name in overridden:
+                continue
+            assert getattr(switched, field.name) is getattr(wiring, field.name), (
+                f"with_naming dropped or replaced ChatWiring.{field.name}"
+            )
+        assert switched.work_tools is work_tools_marker
+        assert switched.sandbox is sandbox_marker
+        assert switched.model_source == "chat-env"
+        # The rebuilt ChatService must also keep the workspace work door.
+        assert switched.service.work_tools is work_tools_marker
+
+    async def test_with_model_preserves_all_non_overridden_fields(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """``with_model`` preserves every field except the model seam and source."""
+        sandbox_marker: Any = object()
+        extensions_marker: Any = object()
+        work_tools_marker: Any = object()
+        signals_marker: Any = object()
+        ctx = ContextSettings()
+        wiring = ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(),
+            signals=signals_marker,
+            home=paa_home,
+            permission_mode=PermissionMode.ASK,
+            model=EchoChatModel(),
+            sandbox=sandbox_marker,
+            extensions=extensions_marker,
+            work_tools=work_tools_marker,
+            context_settings=ctx,
+            model_source="chat-env",
+        )
+
+        switched = wiring.with_model("echo")
+
+        overridden = {"service", "settings", "resilient", "model_source"}
+        for field in fields(ChatWiring):
+            if field.name in overridden:
+                continue
+            assert getattr(switched, field.name) is getattr(wiring, field.name), (
+                f"with_model dropped or replaced ChatWiring.{field.name}"
+            )
+        assert switched.model_source == "in-session"
+        assert switched.service.work_tools is work_tools_marker

@@ -21,7 +21,7 @@ extra not installed (see the package docstring for the rule).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -307,26 +307,16 @@ class ChatWiring:
             extensions=self.extensions,
             work_tools=self.work_tools,
         )
-        return ChatWiring(
+        return replace(
+            self,
             service=service,
-            ledger=self.ledger,
-            db=self.db,
             settings=resolved,
-            creator=self.creator,
-            signals=self.signals,
-            home=self.home,
-            permission_mode=self.permission_mode,
             resilient=resilient,
-            sandbox=self.sandbox,
-            extensions=self.extensions,
-            work_tools=self.work_tools,
-            # The switch changes the model, nothing else — the wiring's own
-            # ceiling must ride along, or the *second* ``/model`` would read
-            # ``None`` here and hand the new service the process-wide
-            # settings instead of the runtime's.
-            context_settings=self.context_settings,
             # The switch's provenance: an operator's in-session choice, not
             # any boot-time slot — ``/model`` says so when it reports.
+            # ``replace`` carries every other field (including ``sandbox``,
+            # ``work_tools``, ``extensions``, and ``context_settings``) so
+            # future fields cannot be silently dropped on a ``/model`` switch.
             model_source="in-session",
         )
 
@@ -357,22 +347,13 @@ class ChatWiring:
             model=self.resilient,
             signals=self.signals,
             extensions=self.extensions,
+            work_tools=self.work_tools,
         )
-        return ChatWiring(
-            service=service,
-            ledger=self.ledger,
-            db=self.db,
-            settings=resolved,
-            creator=self.creator,
-            signals=self.signals,
-            home=self.home,
-            permission_mode=self.permission_mode,
-            resilient=self.resilient,
-            sandbox=self.sandbox,
-            extensions=self.extensions,
-            context_settings=self.context_settings,
-            model_source=self.model_source,
-        )
+        # ``replace`` carries every non-overridden field — including
+        # ``sandbox``, ``work_tools``, ``extensions``, ``context_settings``,
+        # ``resilient``, and ``model_source`` — so future fields cannot be
+        # silently dropped on a ``/naming`` switch.
+        return replace(self, service=service, settings=resolved)
 
     # -- read-only substrate views --------------------------------------------
 
