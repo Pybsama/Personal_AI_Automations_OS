@@ -349,7 +349,7 @@ class ACPServer:
                 INVALID_PARAMS, f"session/new cwd is not a usable directory: {exc}"
             ) from exc
         _validate_mcp_servers(params.get("mcpServers"))
-        chat_id = await self._chat.create_session(scope=_ACP_SCOPE)
+        chat_id = await self._chat.create_session(scope=_ACP_SCOPE, mandate_ref="acp")
         session_id = str(chat_id)  # the ACP session id IS the chat session id
         self._sessions[session_id] = _AcpSession(
             session_id=session_id, chat_id=chat_id, cwd=cwd

@@ -770,7 +770,7 @@ class ChatApp(App[None]):
             if self._session_id is None:
                 try:
                     sid = await self._wiring.service.create_session(
-                        name=self._initial_name
+                        name=self._initial_name, mandate_ref="tui"
                     )
                 except Exception as exc:
                     self.report_operation_error(
@@ -796,7 +796,7 @@ class ChatApp(App[None]):
                     # start fresh. The microcopy names the next action.
                     try:
                         sid = await self._wiring.service.create_session(
-                            name=self._initial_name
+                            name=self._initial_name, mandate_ref="tui"
                         )
                     except Exception as create_exc:
                         self.report_operation_error(
@@ -963,7 +963,7 @@ class ChatApp(App[None]):
             return
         await self._stop_turn()
         try:
-            sid = await self._wiring.service.create_session(name=name)
+            sid = await self._wiring.service.create_session(name=name, mandate_ref="tui")
         except Exception as exc:
             self._report_error(exc)
             return
@@ -2146,3 +2146,26 @@ class ChatApp(App[None]):
         """Stop and await an active turn before closing the runtime."""
         await self._stop_turn()
         self.exit()
+
+    async def open_task_statuses(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Return bounded open task statuses and parked escalations read-only (#430)."""
+        from paa.ledger.recovery import open_task_correlations
+        from paa.ledger.replay import replay
+
+        heads = await open_task_correlations(self._wiring.ledger, limit=limit)
+        statuses: list[dict[str, Any]] = []
+        for head in heads:
+            cid = head.correlation_id
+            events = await self._wiring.ledger.read_correlation(cid)
+            proj = replay(events)
+            phase = proj.phase.value
+            statuses.append(
+                {
+                    "correlation_id": str(cid),
+                    "phase": phase,
+                    "awaiting_reason": proj.awaiting_reason,
+                    "policy_reason": proj.policy_reason,
+                    "is_escalated": phase == "AWAITING_HUMAN",
+                }
+            )
+        return statuses

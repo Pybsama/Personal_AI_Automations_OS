@@ -1089,7 +1089,7 @@ class MCPServer:
         if session_id is None:
             # Auto-create, so a harness can hold a conversation without a
             # bootstrap call; the result names the session for the next turn.
-            session_id = await self._chat.create_session(scope=_MCP_SCOPE)
+            session_id = await self._chat.create_session(scope=_MCP_SCOPE, mandate_ref="mcp")
         turn = await self._chat.send(session_id, message)
         completed = turn.status == _STATUS_COMPLETED
         payload: dict[str, Any] = {

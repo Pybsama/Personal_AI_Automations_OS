@@ -619,7 +619,7 @@ async def _run_chat_pipeline(
         service = ChatService.from_runtime(
             rt, settings=base.model_copy(update=update), context_provider=provider
         )
-        session_id = await service.create_session()
+        session_id = await service.create_session(mandate_ref="pipeline")
         # Printed before the turn: even a failed run needs its lineage id
         # so the operator can `paa pipeline trace` it.
         console.print(f"[dim]session: {session_id}[/dim]")

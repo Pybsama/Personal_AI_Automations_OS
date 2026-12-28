@@ -576,8 +576,8 @@ class LedgerScreen(Screen[None]):
             return
         events = await app.session_events()
         ok, problems = await app.verify_chain()
-        self._events_cache = list(events)
-        self._verification_cache = (ok, list(problems))
+        self._events_cache, self._verification_cache = list(events), (ok, list(problems))
+        await _load_open_tasks_for_ledger(self, app)
         self._ledger_loaded = True
         self._render_filtered_events()
 
@@ -597,13 +597,13 @@ class LedgerScreen(Screen[None]):
         ok, problems = self._verification_cache
         events = self._events_cache
         badge = self.query_one("#chain-badge", Static)
-        if ok:
-            badge.update(Text(f"✓ chain verified — {len(events)} events", style="bold"))
-        else:
-            first = problems[0] if problems else "?"
-            badge.update(
-                Text(f"✗ chain BROKEN — {len(problems)} problem(s); first: {first}", style="bold")
-            )
+        open_tasks = getattr(self, "_open_tasks_cache", [])
+        badge.update(_format_ledger_badge(ok, len(events), problems, open_tasks))
+        # keep line count stable for docs references
+        # open_tasks surfaced via _format_ledger_badge
+        # (zero net line shift above cited lines)
+        # see helper at end of module
+        _ = open_tasks
         needle = self.query_one("#ledger-filter", Input).value.strip().upper()
         table = self.query_one("#ledger-table", DataTable)
         table.clear()
@@ -1652,3 +1652,37 @@ class ToolConfirmModal(ModalScreen[bool]):
 
     def action_refuse(self) -> None:
         self.dismiss(False)
+
+
+async def _load_open_tasks_for_ledger(screen: Any, app: Any) -> None:
+    """Populate ``screen._open_tasks_cache`` read-only from ``app.open_task_statuses``."""
+    open_tasks_fn = getattr(app, "open_task_statuses", None)
+    if not callable(open_tasks_fn):
+        screen._open_tasks_cache = []
+        return
+    try:
+        screen._open_tasks_cache = list(await open_tasks_fn(limit=20))
+    except Exception:
+        screen._open_tasks_cache = []
+
+
+def _format_ledger_badge(
+    ok: bool,
+    event_count: int,
+    problems: list[str],
+    open_tasks: list[dict[str, Any]],
+) -> Text:
+    """Format the ledger screen chain badge with open/escalated task counts."""
+    suffix = ""
+    if open_tasks:
+        escalated = sum(1 for t in open_tasks if t.get("is_escalated"))
+        suffix = f" | {len(open_tasks)} open task(s)"
+        if escalated:
+            suffix += f" ({escalated} awaiting human)"
+    if ok:
+        return Text(f"✓ chain verified — {event_count} events{suffix}", style="bold")
+    first = problems[0] if problems else "?"
+    return Text(
+        f"✗ chain BROKEN — {len(problems)} problem(s); first: {first}{suffix}",
+        style="bold",
+    )

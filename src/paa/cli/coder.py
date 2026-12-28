@@ -162,6 +162,11 @@ def register_agent(app: typer.Typer) -> None:
             help="Jailed working tree for filesystem/shell/git tools. "
             "Without it only ledger/memory tools are offered.",
         ),
+        chat_session: str | None = typer.Option(
+            None,
+            "--chat-session",
+            help="Read-only chat session UUID whose ledger lineage is handed off as context.",
+        ),
     ) -> None:
         """Run one turn of the tool-using agent against this runtime."""
 
@@ -236,6 +241,18 @@ def register_agent(app: typer.Typer) -> None:
                 )
                 raise typer.Exit(1)
             resolved_modality = parsed
+
+        import uuid
+        resolved_chat_session: uuid.UUID | None = None
+        if chat_session is not None:
+            try:
+                resolved_chat_session = uuid.UUID(chat_session)
+            except ValueError:
+                console.print(
+                    f"[red]invalid --chat-session {escape(repr(chat_session))}[/red] — "
+                    "expected a valid chat session UUID"
+                )
+                raise typer.Exit(1) from None
 
         if prompt is None and not list_tools:
             console.print("[red]a prompt is required unless --list-tools is given[/red]")
@@ -368,7 +385,28 @@ def register_agent(app: typer.Typer) -> None:
                     "coder/operator)[/dim]"
                 )
 
-                result = await built.ask(prompt or "")
+                effective_prompt = prompt or ""
+                if resolved_chat_session is not None:
+                    handoff = await _load_chat_handoff_context(
+                        built.runtime.ledger, resolved_chat_session
+                    )
+                    if handoff is None:
+                        console.print(
+                            f"[red]chat session {escape(str(resolved_chat_session))} "
+                            "not found[/red] — no ledger events recorded for this UUID"
+                        )
+                        raise typer.Exit(1)
+                    console.print(
+                        f"[dim]chat handoff: {escape(str(resolved_chat_session))} "
+                        "(read-only)[/dim]"
+                    )
+                    effective_prompt = (
+                        f"{handoff}\n\n{effective_prompt}"
+                        if effective_prompt
+                        else handoff
+                    )
+
+                result = await built.ask(effective_prompt)
                 if verbose:
                     _print_transcript(built.session)
                 console.print()
@@ -657,3 +695,57 @@ async def prompt_yes(tool: str, arguments: dict[str, Any], reason: str) -> bool:
             return False
 
     return await asyncio.to_thread(_ask)
+
+async def _load_chat_handoff_context(
+    ledger: Any,
+    session_id: Any,
+) -> str | None:
+    """Read a chat session's ledger lineage read-only for coder handoff.
+
+    Returns ``None`` when the ledger has no events for ``session_id``. Never
+    appends to the ledger or mutates session state.
+    """
+    from paa.core.types import EventType
+
+    events = await ledger.read_correlation(session_id)
+    if not events:
+        return None
+
+    scope: str | None = None
+    mandate_ref: str | None = None
+    model: str | None = None
+    name: str | None = None
+    turns: list[str] = []
+
+    for ev in events:
+        payload = ev.payload if isinstance(ev.payload, dict) else {}
+        if ev.event_type is EventType.CHAT_SESSION_STARTED:
+            scope = str(payload["scope"]) if "scope" in payload else scope
+            mandate_ref = (
+                str(payload["mandate_ref"]) if payload.get("mandate_ref") else mandate_ref
+            )
+            model = str(payload["model"]) if "model" in payload else model
+        elif ev.event_type is EventType.CHAT_SESSION_NAMED:
+            if payload.get("name"):
+                name = str(payload["name"])
+        elif ev.event_type is EventType.CHAT_TURN_COMPLETED:
+            tid = str(payload.get("turn_id", ""))
+            status = str(payload.get("status", "completed"))
+            if tid:
+                turns.append(f"{tid} ({status})")
+
+    lines = [f"[chat session handoff: {session_id}]"]
+    if name:
+        lines.append(f"name: {name}")
+    meta: list[str] = []
+    if scope:
+        meta.append(f"scope={scope}")
+    if mandate_ref:
+        meta.append(f"mandate_ref={mandate_ref}")
+    if model:
+        meta.append(f"model={model}")
+    if meta:
+        lines.append("metadata: " + ", ".join(meta))
+    if turns:
+        lines.append("completed turns: " + ", ".join(turns[-10:]))
+    return "\n".join(lines)
