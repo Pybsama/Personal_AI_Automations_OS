@@ -311,12 +311,28 @@ def apply_event(state: TaskProjection, event: LedgerEvent) -> TaskProjection:
             if etype is EventType.VALIDATION_FAILED:
                 updates["phase"] = TaskPhase.EXECUTING  # retryable, not fatal
                 updates["validation_verdict"] = payload.get("verdict", "FAIL_REJECT_RETRY")
-            if (
-                sa := _record_step_attempt(
-                    state.step_attempts, payload, event.attempt, event.discriminator
-                )
-            ) is not None:
-                updates["step_attempts"] = sa
+            # Step attempts fold from step-scoped failure rows only — one
+            # whose discriminator names the step (``step-N``), the same key
+            # material the pipeline's retry loop mints its idempotency keys
+            # from. The orchestrator's task-wide ``EXECUTION_FAILED`` is the
+            # other shape: no discriminator, its ``attempt`` is the task-level
+            # ``EXECUTION_STARTED`` count (deliberately stale — pinned by
+            # ``tests/pipelines/test_builtin.py``'s pre-run attempt count
+            # test), and its payload can still name the failing step because
+            # ``PaaError.to_payload`` keeps ``step_index``. Folding that row
+            # would write the task's count into the step's budget — a step
+            # that truly used attempts 0-2 would project ``step_attempts[2] =
+            # task_attempts + 1``. Inert while the lineage sits FAILED
+            # (terminal, never resumed), but the projection must not misstate
+            # a step's history (#323).
+            discriminator = event.discriminator
+            if discriminator is not None and discriminator.startswith("step-"):
+                if (
+                    sa := _record_step_attempt(
+                        state.step_attempts, payload, event.attempt, discriminator
+                    )
+                ) is not None:
+                    updates["step_attempts"] = sa
 
         case EventType.CRITIQUE_CONCLUDED:
             updates["validation_verdict"] = payload.get("verdict")
