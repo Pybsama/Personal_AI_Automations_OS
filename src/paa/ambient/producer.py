@@ -5,7 +5,7 @@ decision's ``mandate_template_ref`` for an explicit
 :class:`~paa.ledger.mandate.Mandate` and submits the task through
 :meth:`paa.runtime.Runtime.submit`.
 
-Three invariants hold at this boundary:
+Four invariants hold at this boundary:
 
 1. **Data is never instructions.** The submitted task's ``goal`` comes
    strictly from the operator-declared :class:`MandateTemplate` — never
@@ -21,10 +21,19 @@ Three invariants hold at this boundary:
    :meth:`AmbientTaskProducer.approve` is explicitly called. The
    producer exposes :meth:`AmbientTaskProducer.approval_states` so
    :func:`paa.ambient.notify.build_digest` reflects real approval state.
+4. **Operator misconfiguration is a record, not a crash.** A template
+   whose ``pipeline`` is outside its own ``pipelines`` scope, or names
+   an unregistered pipeline, is refused by ``Runtime.submit``'s
+   pre-event selection; the producer answers with
+   :data:`OUTCOME_FAILED_PIPELINE` (an explicit reason, nothing
+   submitted, nothing reserved) instead of letting
+   :class:`~paa.pipelines.registry.PipelineSelectionError` escape, so a
+   future ambient loop never crashes on operator config.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -34,17 +43,20 @@ from paa.ambient.intake import DECISION_TASK_CREATED, IntakeDecision, TriggerPay
 from paa.config import PolicySettings, Settings
 from paa.core.types import CorrelationId
 from paa.ledger.mandate import Mandate, explicit_mandate
+from paa.pipelines.registry import PipelineSelectionError
 
 __all__ = [
     "APPROVAL_STATUS_APPROVED",
     "APPROVAL_STATUS_PENDING",
     "APPROVAL_STATUS_REJECTED",
+    "OUTCOME_FAILED_PIPELINE",
     "OUTCOME_FAILED_TEMPLATE",
     "OUTCOME_PENDING_APPROVAL",
     "OUTCOME_SKIPPED_REFUSED",
     "OUTCOME_SUBMITTED",
     "REASON_APPROVAL_REQUIRED",
     "REASON_DECISION_NOT_TASK_CREATED",
+    "REASON_PIPELINE_SELECTION",
     "REASON_TEMPLATE_MISSING",
     "REASON_TEMPLATE_UNKNOWN",
     "AmbientTaskProducer",
@@ -61,6 +73,7 @@ OUTCOME_SUBMITTED: Final = "submitted"
 OUTCOME_PENDING_APPROVAL: Final = "pending_approval"
 OUTCOME_SKIPPED_REFUSED: Final = "skipped_refused"
 OUTCOME_FAILED_TEMPLATE: Final = "failed_template"
+OUTCOME_FAILED_PIPELINE: Final = "failed_pipeline"
 
 APPROVAL_STATUS_PENDING: Final = "pending"
 APPROVAL_STATUS_APPROVED: Final = "approved"
@@ -70,6 +83,7 @@ REASON_DECISION_NOT_TASK_CREATED: Final = "decision_not_task_created"
 REASON_TEMPLATE_MISSING: Final = "mandate_template_missing"
 REASON_TEMPLATE_UNKNOWN: Final = "mandate_template_unknown"
 REASON_APPROVAL_REQUIRED: Final = "requires_approval"
+REASON_PIPELINE_SELECTION: Final = "pipeline_selection_refused"
 
 ApprovalState = Literal["pending", "approved", "rejected"]
 _VALID_APPROVAL_STATES: Final[frozenset[str]] = frozenset(
@@ -230,6 +244,20 @@ class AmbientTaskProducer:
         self._approvals: dict[str, PendingApproval] = {}
         self._triggers: dict[str, TriggerPayload] = {}
         self._submitted: dict[str, CorrelationId] = {}
+        # One gate for the whole decide->submit->record sequence in
+        # :meth:`create_task` and :meth:`approve`. The correlation is
+        # recorded only *after* ``Runtime.submit`` returns, so without the
+        # gate an await sits between the ``_submitted``/``_approvals``
+        # guards and the record: two concurrent calls for the same
+        # trigger (redelivery is the ambient norm) would both pass the
+        # guards and both submit, minting two task lineages for one
+        # operator decision. Holding the gate across the submit makes
+        # concurrent calls behave exactly like sequential ones — the
+        # second caller sees the state the first recorded. The gate is
+        # an ``asyncio.Lock`` (never held across a failed submit: the
+        # context manager releases it on the way out, exception or not,
+        # and a failed submit records nothing, so a retry starts clean).
+        self._submit_gate = asyncio.Lock()
 
     async def create_task(
         self,
@@ -240,8 +268,21 @@ class AmbientTaskProducer:
 
         Idempotent per ``trigger_id``: a trigger already submitted or
         already recorded in the approval queue returns its existing state
-        without calling ``Runtime.submit`` a second time.
+        without calling ``Runtime.submit`` a second time. The guards, the
+        submit, and the correlation record run under the producer's
+        submit gate, so the promise holds under concurrency too — two
+        calls racing for the same trigger submit exactly once, and the
+        loser returns the winner's state instead of a second lineage.
         """
+        async with self._submit_gate:
+            return await self._create_task_locked(payload, decision)
+
+    async def _create_task_locked(
+        self,
+        payload: TriggerPayload,
+        decision: IntakeDecision,
+    ) -> TaskCreationResult:
+        """The gated :meth:`create_task` body; caller holds ``_submit_gate``."""
         if decision.trigger_id != payload.trigger_id:
             raise ValueError(
                 f"trigger_id mismatch: payload={payload.trigger_id!r}, "
@@ -329,12 +370,27 @@ class AmbientTaskProducer:
                 reason=REASON_APPROVAL_REQUIRED,
             )
 
-        correlation_id = await self._runtime.submit(
-            template.goal,
-            workspace_path=template.workspace,
-            mandate=mandate,
-            pipeline=template.pipeline,
-        )
+        try:
+            correlation_id = await self._runtime.submit(
+                template.goal,
+                workspace_path=template.workspace,
+                mandate=mandate,
+                pipeline=template.pipeline,
+            )
+        except PipelineSelectionError:
+            # ``Runtime.submit`` validates the pipeline name against the
+            # registry and the mandate's own scope *before any event is
+            # emitted*, so nothing was submitted and zero trace was left.
+            # A template whose pipeline cannot run under it is operator
+            # misconfiguration — a record, not a crash (invariant 4) —
+            # and the trigger is not recorded as submitted, so a fixed
+            # template can retry.
+            return TaskCreationResult(
+                trigger_id=payload.trigger_id,
+                outcome=OUTCOME_FAILED_PIPELINE,
+                mandate_template_ref=template_ref,
+                reason=REASON_PIPELINE_SELECTION,
+            )
         self._submitted[payload.trigger_id] = correlation_id
         return TaskCreationResult(
             trigger_id=payload.trigger_id,
@@ -349,7 +405,23 @@ class AmbientTaskProducer:
         *,
         decided_at: datetime | None = None,
     ) -> TaskCreationResult:
-        """Approve a pending ambient task and submit it under its template."""
+        """Approve a pending ambient task and submit it under its template.
+
+        Runs under the producer's submit gate for the same reason as
+        :meth:`create_task`: two concurrent approves cannot double-submit;
+        the second sees the approval already resolved and raises, exactly
+        as a sequential double-approve would.
+        """
+        async with self._submit_gate:
+            return await self._approve_locked(trigger_id, decided_at=decided_at)
+
+    async def _approve_locked(
+        self,
+        trigger_id: str,
+        *,
+        decided_at: datetime | None,
+    ) -> TaskCreationResult:
+        """The gated :meth:`approve` body; caller holds ``_submit_gate``."""
         approval = self._approvals.get(trigger_id)
         if approval is None:
             raise KeyError(f"no approval record for trigger_id {trigger_id!r}")
@@ -377,12 +449,24 @@ class AmbientTaskProducer:
                 reason=REASON_TEMPLATE_UNKNOWN,
             )
 
-        correlation_id = await self._runtime.submit(
-            template.goal,
-            workspace_path=template.workspace,
-            mandate=mandate,
-            pipeline=template.pipeline,
-        )
+        try:
+            correlation_id = await self._runtime.submit(
+                template.goal,
+                workspace_path=template.workspace,
+                mandate=mandate,
+                pipeline=template.pipeline,
+            )
+        except PipelineSelectionError:
+            # Same rule as ``_create_task_locked``: a selection refusal is
+            # operator misconfiguration answered with a record, and the
+            # approval stays pending so a fixed template can approve later.
+            return TaskCreationResult(
+                trigger_id=trigger_id,
+                outcome=OUTCOME_FAILED_PIPELINE,
+                mandate_template_ref=approval.mandate_template_ref,
+                approval=approval,
+                reason=REASON_PIPELINE_SELECTION,
+            )
         resolved = PendingApproval(
             trigger_id=approval.trigger_id,
             rule_id=approval.rule_id,
