@@ -249,14 +249,17 @@ def _read_bounded_bytes(path: Path, cap: int) -> tuple[bytes, int]:
 
     Opens with ``O_NOFOLLOW`` and ``O_NONBLOCK`` where available so a symlink
     swapped in after ``os.lstat`` cannot be followed and a swapped-in FIFO
-    cannot block before ``os.fstat``. Reads in bounded chunks of at most
-    ``cap + 1`` bytes total, raising :class:`CaptureCapExceeded` as soon as
-    the observed size exceeds ``cap``.
+    cannot block before ``os.fstat``. ``O_BINARY`` is OR-ed in where it
+    exists so ``os.read`` never translates newlines (Windows text mode),
+    keeping the capture byte-exact on every platform. Reads in bounded
+    chunks of at most ``cap + 1`` bytes total, raising
+    :class:`CaptureCapExceeded` as soon as the observed size exceeds ``cap``.
     """
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
     )
     fd = os.open(path, flags)
     try:
