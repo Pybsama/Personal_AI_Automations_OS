@@ -146,6 +146,8 @@ async def test_close_still_closes_db_when_sandbox_close_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A raising ``sandbox.close()`` is contained and cannot block ``db.close()``."""
+    import structlog.testing
+
     settings = _settings(tmp_path, monkeypatch)
     runtime = await Runtime.build(
         settings,
@@ -169,8 +171,15 @@ async def test_close_still_closes_db_when_sandbox_close_raises(
 
     monkeypatch.setattr(runtime.db, "close", recording_db_close)
     try:
-        await runtime.close()
+        with structlog.testing.capture_logs() as captured:
+            await runtime.close()
     finally:
         reset_settings_cache()
 
     assert db_closed is True
+    assert any(
+        entry.get("event") == "runtime.close_error"
+        and entry.get("log_level") == "warning"
+        and entry.get("component") == "sandbox"
+        for entry in captured
+    ), f"expected runtime.close_error warning for sandbox, got {captured}"
