@@ -736,6 +736,23 @@ class AcpClient:
             return None
         return LedgerToolJournal(self._ledger, uuid.uuid4())
 
+    async def load_session(
+        self, session_id: str, *, timeout_seconds: float = _DEFAULT_TIMEOUT
+    ) -> str:
+        """``session/load`` to resume an existing ACP session over the workspace (#380)."""
+        if self._workspace is None:
+            raise RuntimeError("start() before load_session()")
+        if not session_id.strip():
+            raise AcpError(INVALID_PARAMS, "session/load requires a non-empty sessionId")
+        reply = await self.call(
+            "session/load",
+            {"sessionId": session_id, "cwd": str(self._workspace), "mcpServers": []},
+            timeout_seconds=timeout_seconds,
+        )
+        result = _result_of(reply, "session/load")
+        loaded = result.get("sessionId")
+        return loaded if isinstance(loaded, str) and loaded else session_id
+
 
 def _journal_session_id(params: dict[str, Any]) -> str:
     """The journal-side session id for one agent request.
