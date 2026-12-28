@@ -30,12 +30,13 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from paa.agents.base import AgentContext, AgentMessage, AgentResult, MessageType
+from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult, MessageType
 from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
-from paa.agents.reasoning import WorkerCell
+from paa.agents.reasoning import CriticReviewer, StrategicPlanner, WorkerCell
 from paa.agents.specialists.coding import CodingSpecialist
-from paa.core.types import ComplexityModality, PermissionMode
+from paa.core.types import AgentRole, ComplexityModality, PermissionMode
 from paa.ledger.mandate import Mandate, MandateBasis, PolicyVersion, RequesterAsserted, Scope
+from paa.ledger.replay import TaskPhase
 from paa.ledger.store import LedgerStore
 from paa.sandbox.dryrun_backend import DryRunSandbox
 
@@ -127,6 +128,24 @@ def _scope(budget: int | None = 5) -> Scope:
         delegated_write_domains=["workspace"],
         allowed_capabilities=["refactor", "test-fix", "research"],
         resume_policy="park",
+    )
+
+
+def _delegating_scope(budget: int = 5) -> Scope:
+    """The same grant, affirmatively allowing a second delegation level.
+
+    The end-to-end path runs the worker at depth 1 (the execute stage
+    invokes it on ``agent_ctx.child()``), so its declared subtask's child
+    runs at depth 2: the dispatch gate's master switch (``spawn_children``)
+    must be on or the child is refused — a grant that did not
+    affirmatively allow a second level does not beget one.
+    """
+    return Scope(
+        budget=budget,
+        delegated_write_domains=["workspace"],
+        allowed_capabilities=["refactor", "test-fix", "research"],
+        resume_policy="park",
+        spawn_children=True,
     )
 
 
@@ -322,6 +341,32 @@ class TestSubtasklessStepsAreUnchanged:
         assert result.ok, result
         assert "delegated_subtasks" not in result.telemetry
 
+    async def test_an_explicit_none_is_no_declaration(self) -> None:
+        """``None`` spelled out is the same as the key being absent.
+
+        The absent key, ``None`` and ``[]`` are the only spellings that
+        mean "no declaration"; everything else falsy is malformed (the
+        refused-subtask suite below), so the honest-negative set is pinned
+        on both sides of that line.
+        """
+        dry = DryRunSandbox()
+        worker = WorkerCell(sandbox=dry)
+
+        result = await worker.run(
+            _msg(
+                {
+                    "action": "plain",
+                    "command": ["python3", "-c", "pass"],
+                    "subtasks": None,
+                }
+            ),
+            _ctx(),
+        )
+
+        assert result.ok, result
+        assert "delegated_subtasks" not in result.telemetry
+        assert len(dry.invocations) == 1
+
 
 class TestRefusedSubtasksAreTheStepFailure:
     """A refused or failed subtask is the step's own named failure."""
@@ -412,7 +457,11 @@ class TestRefusedSubtasksAreTheStepFailure:
 
         A dropped subtask is delegated work that never happens — the exact
         silence issue #402 exists to remove — so every malformed shape fails
-        the step, and none of them runs the sandbox on the way out.
+        the step, and none of them runs the sandbox on the way out. The
+        falsy spellings are the shapes the old guard used to drop as "no
+        declaration" (``""``, ``0``, ``False``, ``{}``): the step ran its
+        sandbox command and the declared work never happened, so they sit
+        in this matrix now, failing by name like the truthy non-lists.
         """
         bad_steps = [
             "coding",  # subtasks itself is not a list
@@ -422,6 +471,10 @@ class TestRefusedSubtasksAreTheStepFailure:
             [{"agent": "coding"}],  # no goal
             [{"agent": "coding", "goal": "  "}],  # blank goal
             [{"agent": "coding", "goal": 7}],  # goal is not a string
+            "",  # falsy: an empty string is a malformed declaration, not an absence
+            0,  # falsy: zero is likewise
+            False,  # falsy: so is a bare false
+            {},  # falsy: and an empty mapping
         ]
         for declared in bad_steps:
             dry = DryRunSandbox()
@@ -584,3 +637,119 @@ class TestTheMediatedPathThroughARealOrchestrator:
         kinds = await ledger.read_correlation_event_types(cid)
         assert "STATE_ROLLBACK_TRIGGERED" in {kind.value for kind in kinds}
         assert dry.invocations == [], "the refused step never reached the sandbox"
+
+
+class _ScriptedPlanModel:
+    """A ``ModelLike`` that answers the planner's structured call.
+
+    The wired declaration source is the schema the planner hands this seam:
+    the model follows ``_PLAN_SCHEMA``, so a schema that never named
+    ``subtasks`` could not author them. The double records the schema it
+    was handed so the end-to-end test can assert the wired call itself
+    carries the declaration vocabulary.
+    """
+
+    def __init__(self, response: dict[str, Any]) -> None:
+        self.response = response
+        self.calls = 0
+        self.schema: dict[str, Any] | None = None
+
+    async def complete_structured(self, prompt: str, schema: dict, **kw: Any) -> dict:
+        self.calls += 1
+        self.schema = schema
+        return self.response
+
+
+class _StageAgent(Agent):
+    """A stage-shaped stand-in returning a canned value (the pipeline suite's fake)."""
+
+    def __init__(self, role: AgentRole, value: Any) -> None:
+        super().__init__(name=role.value)
+        self.role = role
+        self._value = value
+
+    async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
+        return AgentResult.success(self._value)
+
+
+class TestTheWiredPlanPathDeclaresSubtasks:
+    """A plan carrying the declaration rides the delegation path end to end.
+
+    The classes above pin the producer from the worker down — the call
+    shape, the refusals, the mediated path through a real orchestrator —
+    but every one of them hands the worker a hand-built step. This one pins
+    the half above it: the planner's schema and prompt now name
+    ``subtasks`` (the declaration source, issue #402), the normaliser
+    passes the key through, and the full built-in pipeline — hydrate →
+    plan → policy → execute — drives the model-declared subtask through
+    ``Agent.delegate`` to a dispatched, budget-reserving child, with the
+    task still committing.
+    """
+
+    async def test_a_planned_subtask_rides_the_delegation_path_end_to_end(
+        self, ledger: LedgerStore
+    ) -> None:
+        declared = [{"agent": "coding", "goal": "refactor the module"}]
+        model = _ScriptedPlanModel(
+            {
+                "execution_steps": [
+                    {
+                        "index": 0,
+                        "action": "tidy the module",
+                        "command": ["python3", "-c", "pass"],
+                        "subtasks": declared,
+                    }
+                ],
+                "step_requirements": {},
+            }
+        )
+        dry = DryRunSandbox()
+        worker = WorkerCell(sandbox=dry)
+        orchestrator = ChiefOrchestrator(
+            ledger,
+            context_builder=_StageAgent(
+                AgentRole.CONTEXT_BUILDER_PLANNER,
+                {"routing_directive": "PROCEED_TO_PLANNER"},
+            ),
+            planner=StrategicPlanner(model=model),
+            policy=_StageAgent(
+                AgentRole.POLICY_RISK,
+                {"decision": "STATUS_APPROVED", "requires_human_gate": False},
+            ),
+            worker=worker,
+            critic=CriticReviewer(),  # no model, no validator: deterministic PASS
+            coding=CodingSpecialist(),
+            permission_mode=PermissionMode.AUTO,
+        )
+        # COMPLEX, not STANDARD: the execute stage invokes the worker on
+        # ``agent_ctx.child()`` (depth 1), so the subtask's child runs at
+        # depth 2 — past STANDARD's ceiling of 1, inside COMPLEX's 2.
+        request = TaskRequest(goal="tidy the module", modality=ComplexityModality.COMPLEX)
+        request.mandate = _mandate(_delegating_scope(budget=5))
+        cid = await orchestrator.submit(request)
+        outcome = await orchestrator.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED, outcome
+        # The plan came from the model-backed planner — the wired
+        # declaration source was consulted, not bypassed — and the schema
+        # it was handed names the field the step declared.
+        assert model.calls == 1
+        assert "subtasks" in (model.schema or {}).get("properties", {}).get(
+            "execution_steps", {}
+        ).get("items", {}).get("properties", {})
+        # The declared subtask rode the whole mediated path. The
+        # SUBAGENT_DISPATCH_ASSIGNED payload's remaining-steps fact (4 of
+        # the grant's 5, taken after this child's reservation) is the
+        # journaled evidence the reservation happened before launch — the
+        # in-memory per-lineage ledger the worker-level tests read is
+        # discarded with the finished lineage's dispatch state, but the
+        # journal keeps it.
+        events = await ledger.read_correlation(cid)
+        assigned = [
+            e for e in events if e.event_type.value == "SUBAGENT_DISPATCH_ASSIGNED"
+        ]
+        assert len(assigned) == 1
+        assert assigned[0].payload["manifest_id"] == "coding_specialist"
+        assert assigned[0].payload["budget_remaining_steps"] == 4
+        # The step's own sandbox command still ran after the delegation.
+        assert len(dry.invocations) == 1

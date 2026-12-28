@@ -61,12 +61,12 @@ is durable before any work (`orchestrator.py` docstring).
 1. Skip if `plan_steps` already present (resume).
 2. SIMPLE: emit `PLAN_COMPILED` with one step (`{action: goal, agent: worker}`,
    `bypassed_planner: true`) (`src/paa/pipelines/builtin.py:405`).
-3. Else `StrategicPlanner.run(message, ctx)` (`reasoning.py:78`):
+3. Else `StrategicPlanner.run(message, ctx)` (`reasoning.py:125`):
    - Model `complete_structured` with `_PLAN_SCHEMA` (requires `execution_steps`)
-     (`reasoning.py:101`); one retry on failure (`:93`); deterministic fallback
-     splits goal on conjunctions (`:129`).
+     (`reasoning.py:142`); one retry on failure (`:140`); deterministic fallback
+     splits goal on conjunctions (`:176`).
    - `_normalise()` preserves passthrough keys (`command`, `required_permissions`,
-     `path`, `risk_profile`, ...) — security requirement (`:156`).
+     `path`, `risk_profile`, ...) — security requirement (`:243`).
    - Validate `len(steps) <= max_plan_nodes()`; else `RecursionGuardError`
      (`src/paa/pipelines/builtin.py:513-518`).
 4. Emit `PLAN_COMPILED` with `execution_steps` + `step_requirements` (`src/paa/pipelines/builtin.py:518-525`).
@@ -93,7 +93,7 @@ is durable before any work (`orchestrator.py` docstring).
 ```
 for attempt in 0..max_step_retries (default 2):
     emit EXECUTION_STARTED {step_index, step, attempt, discriminator="step-N"}
-    WorkerCell.handle(message, ctx)  (reasoning.py:431)
+    WorkerCell.handle(message, ctx)  (reasoning.py:584)
         → SandboxSpec from modality profile (memory_mb, cpu_cores, timeout)
         → sandbox.run(spec) → SandboxResult
         → exit_code != 0 or timed_out → AgentResult.failure

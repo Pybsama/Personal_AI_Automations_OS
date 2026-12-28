@@ -215,6 +215,86 @@ class TestPlannerAsksForCommands:
         assert "command" in prompt, "the prompt never asks for an argv list"
 
 
+class TestPlannerAsksForSubtasks:
+    """The delegation producer's declaration source (issue #402).
+
+    ``WorkerCell`` produces the subtasks a *step* declares, but until the
+    schema and the prompt asked for them no wired path could author the
+    key: a model following ``_PLAN_SCHEMA`` never emitted ``subtasks``, so
+    the producer — and the dispatcher, subagent registry and ``BudgetLedger``
+    behind it — stayed unreachable from any model-driven run, and
+    ``_deterministic_plan`` never emitted it either. The schema and the
+    prompt are the two halves of the ask, the same shape as the command
+    ask above; the normaliser's declaration preservation is pinned below.
+    """
+
+    def test_the_plan_schema_declares_the_subtasks_field(self) -> None:
+        from paa.agents.reasoning import _PLAN_SCHEMA
+
+        step_schema = _PLAN_SCHEMA["properties"]["execution_steps"]["items"]
+        assert step_schema["properties"].get("subtasks") == {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "required": ["agent", "goal"],
+                "properties": {
+                    "agent": {"type": "string"},
+                    "goal": {"type": "string"},
+                },
+            },
+        }
+
+    def test_the_prompt_offers_the_declaration_to_the_model(self) -> None:
+        planner = StrategicPlanner(model=None)
+        prompt = planner._prompt("fix the login bug", {}, 7)
+        assert "subtasks" in prompt, "the prompt never offers the declaration"
+        assert "at most 3" in prompt, "the declaration is offered unbounded"
+
+    async def test_a_declared_subtask_survives_normalisation(self) -> None:
+        declared = [{"agent": "coding", "goal": "refactor the module"}]
+        model = ScriptedModel(
+            {
+                "execution_steps": [
+                    {
+                        "index": 0,
+                        "action": "tidy the module",
+                        "command": ["python3", "-c", "pass"],
+                        "subtasks": declared,
+                    }
+                ],
+                "step_requirements": {},
+            }
+        )
+        planner = StrategicPlanner(model=model)
+        result = await planner.run(
+            _msg(MessageType.PLAN_PROPOSAL, {"goal": "tidy the module"}), _ctx()
+        )
+
+        assert result.ok
+        step = result.value["execution_steps"][0]
+        assert step["subtasks"] == declared, "the declaration was stripped in normalisation"
+
+    async def test_the_deterministic_fallback_plans_no_declarations(self) -> None:
+        """The no-model splitter invents no delegation it has no basis for.
+
+        A ``subtasks`` declaration names a target agent; the deterministic
+        planner has no evidence for one, and a guessed target would fail
+        the step loudly through the mediator's manifest gate. The schema
+        and prompt above are the wired declaration source — the fallback's
+        posture is no declarations at all, pinned here so the asymmetry is
+        a decision, not drift.
+        """
+        planner = StrategicPlanner(model=None)
+        result = await planner.run(
+            _msg(MessageType.PLAN_PROPOSAL, {"goal": "tidy the module then test it"}), _ctx()
+        )
+
+        assert result.ok
+        for step in result.value["execution_steps"]:
+            assert "subtasks" not in step
+
+
 class TestPlannerTokenAccounting:
     """A model-backed plan must cost something the budget can see.
 

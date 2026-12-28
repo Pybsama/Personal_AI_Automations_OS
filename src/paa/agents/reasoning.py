@@ -74,6 +74,26 @@ _PLAN_SCHEMA: dict[str, Any] = {
                     # worker's no-op default and the requested work never
                     # happened. The prompt below asks for it explicitly.
                     "command": {"type": "array", "items": {"type": "string"}},
+                    # Issue #402's declaration source: the one step
+                    # property a model-authored plan may carry that the
+                    # worker routes somewhere other than its own sandbox —
+                    # ``WorkerCell._delegate_subtasks`` produces each entry
+                    # through ``Agent.delegate`` before the step's command
+                    # runs. Bounded at three work orders per step, the same
+                    # bound the prompt below states, so a plan cannot fan
+                    # out through the mediator unasked.
+                    "subtasks": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": {
+                            "type": "object",
+                            "required": ["agent", "goal"],
+                            "properties": {
+                                "agent": {"type": "string"},
+                                "goal": {"type": "string"},
+                            },
+                        },
+                    },
                     "agent": {"type": "string"},
                     "requires": {"type": "array", "items": {"type": "string"}},
                     "mutates": {"type": "boolean"},
@@ -165,6 +185,14 @@ class StrategicPlanner(Agent):
             {"index": i, "action": part, "agent": "worker", "requires": [], "mutates": True}
             for i, part in enumerate(parts[:ceiling])
         ] or [{"index": 0, "action": goal, "agent": "worker", "requires": [], "mutates": True}]
+        # Deliberately declaration-free (issue #402): a ``subtasks``
+        # declaration is a routing decision — which agent, for what goal —
+        # and this splitter has no basis for one. The schema and the prompt
+        # above are the wired declaration source; a target invented here
+        # would either guess an agent the goal never named (a guess the
+        # mediator's manifest gate fails loudly, taking the step with it)
+        # or name ``worker`` itself (the length-one cycle the delegation
+        # graph refuses). No declaration is the honest deterministic plan.
 
         log.info("planner.deterministic_fallback", steps=len(steps))
         return AgentResult.success(
@@ -252,7 +280,9 @@ class StrategicPlanner(Agent):
             "Decompose the goal into an ordered execution plan.\n"
             f"Emit at most {ceiling} steps. Each step must be independently executable.\n"
             "Each step must carry a ``command``: the argv list (executable + arguments)\n"
-            "the sandbox worker runs for that step. A step without a command does nothing.\n\n"
+            "the sandbox worker runs for that step. A step without a command does nothing.\n"
+            "A step that needs another agent's work first may declare ``subtasks``:\n"
+            "at most 3, each an object with an ``agent`` and a short imperative ``goal``.\n\n"
             f"GOAL:\n{goal}\n\nVERIFIED CONTEXT:\n{rendered or '(none)'}\n\n"
             "Return JSON matching the schema. Do not invent facts absent from the context."
         )
@@ -672,28 +702,34 @@ class WorkerCell(Agent):
         """Produce the step's declared subtasks through :meth:`Agent.delegate`.
 
         A subtask is declared on the step dict — the same free-form step
-        vocabulary the planner's passthrough already carries (a ``subtasks``
-        key survives :meth:`StrategicPlanner._normalise` untouched, exactly
-        as ``command`` and every other key the schema does not name does
-        today, so a hand-authored plan or a caller-built step can declare
-        them) — as ``{"subtasks": [{"agent": ..., "goal": ...}, ...]}``.
+        vocabulary the planner's passthrough carries (``_PLAN_SCHEMA``
+        declares ``subtasks`` and the prompt asks for it, and the key
+        survives :meth:`StrategicPlanner._normalise` untouched like every
+        non-coerced key, so a hand-authored plan or a caller-built step
+        can declare them too) — as ``{"subtasks": [{"agent": ..., "goal": ...}, ...]}``.
         Each declared subtask rides the base class's one delegation door,
         so the mediator's manifest resolution, budget reservation and
         recursion guard run for it: the machinery a worker step held
         ``can_delegate = True`` for since the beginning but no caller ever
         reached (issue #402).
 
-        Returns ``None`` when the step declares no ``subtasks`` (the
-        overwhelming majority): the sandbox command is all the work there
-        is and the caller's behavior is unchanged. A declared subtask that
-        is refused — an unresolvable target, an exhausted grant, the depth
-        or cycle guard — or that runs and fails is **this step's** failure,
-        named after the subtask with the child's own error record riding
-        verbatim under ``child_error``: never swallowed, never retried
-        inside the worker (the pipeline stage's per-attempt retry owns the
-        re-run). The success arm carries ``delegated_subtasks`` — the
-        count the caller merges into the step's success telemetry; the
-        children's own outcomes are the mediator's journal's to record,
+        Returns ``None`` when the step declares no subtasks — the key
+        absent, ``None``, or an empty list — (the overwhelming majority):
+        the sandbox command is all the work there is and the caller's
+        behavior is unchanged. Every other falsy spelling — ``""``, ``0``
+        or ``{}`` — is a malformed declaration, not a silent absence, and
+        fails the step by name below exactly like the truthy non-list
+        spellings.
+
+        A declared subtask that is refused — an unresolvable target, an
+        exhausted grant, the depth or cycle guard — or that runs and fails
+        is **this step's** failure, named after the subtask with the child's
+        own error record riding verbatim under ``child_error``: never
+        swallowed, never retried inside the worker (the pipeline stage's
+        per-attempt retry owns the re-run). The success arm carries
+        ``delegated_subtasks`` — the count the caller merges into the
+        step's success telemetry; the children's own outcomes are the
+        mediator's journal's to record,
         not this result's to re-attest. A malformed declaration fails the
         step by name rather than being dropped or coerced: a subtask the
         worker silently skipped is delegated work that never happens —
@@ -707,7 +743,13 @@ class WorkerCell(Agent):
         from paa.core.errors import PaaError, RecursionGuardError
 
         declared = step.get("subtasks")
-        if not declared:
+        # Only the honest "no declaration" spellings return ``None``: the
+        # key absent, ``None``, or ``[]``. Every other falsy value — ``""``,
+        # ``0``, ``False``, ``{}`` — falls to the malformed branch below:
+        # treating it as "no declaration" would let the step run its sandbox
+        # command while work the plan tried to declare never happens, the
+        # exact silence issue #402 exists to remove.
+        if declared is None or (isinstance(declared, list) and not declared):
             return None
         if not isinstance(declared, list):
             return self._malformed_subtasks_failure(index, None, declared)

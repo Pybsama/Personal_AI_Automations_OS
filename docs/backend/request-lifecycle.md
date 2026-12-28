@@ -45,10 +45,10 @@ Every emit re-projects (`project()`) so the next phase reads current state.
   step (`execution_steps: [{action: goal, agent: worker}]`) and
   `bypassed_planner: true` (`src/paa/pipelines/builtin.py:511`).
 - Otherwise sends `PLAN_PROPOSAL` to the strategic planner
-  (`reasoning.py:89`). The planner returns `execution_steps` (and
+  (`reasoning.py:109`). The planner returns `execution_steps` (and
   `step_requirements`); each step may carry passthrough keys (`command`,
   `required_permissions`, `path`, `risk_profile`, `always_human_gate`) which
-  are preserved by `_normalise` (`reasoning.py:215`).
+  are preserved by `_normalise` (`reasoning.py:243`).
 - Validates `len(steps) <= profile.max_plan_nodes()`; raises
   `RecursionGuardError` if exceeded (`src/paa/pipelines/builtin.py:504`).
 - Emits `PLAN_COMPILED` (`src/paa/pipelines/builtin.py:520`).
@@ -77,7 +77,7 @@ pipeline's `ctx.check_policy` reaches):
 ```
 for attempt in 0..max_step_retries:
     emit EXECUTION_STARTED {step_index, step, attempt, discriminator="step-N"}
-    → WorkerCell.handle (reasoning.py:554)
+    → WorkerCell.handle (reasoning.py:584)
         → declared subtasks first: Agent.delegate → mediate_delegation (#402)
         → SandboxSpec from modality profile (memory_mb, cpu_cores, timeout)
         → sandbox.run(spec) → SandboxResult

@@ -60,25 +60,29 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 recovery.
 
 ### `reasoning.py` — planner, critic, router, worker
-- `ModelLike` protocol (`reasoning.py:26`): `complete_structured(prompt,
+- `ModelLike` protocol (`reasoning.py:47`): `complete_structured(prompt,
   schema)` — the narrow model seam agents depend on.
-- `StrategicPlanner` (`:62`) — compiles goal+context into steps; deterministic
+- `StrategicPlanner` (`:109`) — compiles goal+context into steps; deterministic
   fallback when no model; `_normalise` preserves passthrough keys
-  (`:156`) — a security requirement (dangerous `command`/`required_permissions`
+  (`:243`) — a security requirement (dangerous `command`/`required_permissions`
   must reach policy + sandbox).
-- `CriticReviewer` (`:194`) — deterministic validation first, model second;
-  model can only downgrade (`:226`).
-- `TaskRouter` (`:323`) — optional; `should_route()` bypasses when a target
-  agent is named or <3 eligible agents (`:331`, ADR-0011).
-- `WorkerCell` (`:511`) — runs one step in a sandbox; `required_permissions =
-  (SANDBOX_RUN,)` (`:552`); returns patch/stdout, never applies its own patch.
+- `CriticReviewer` (`:291`) — deterministic validation first, model second;
+  model can only downgrade (`:353`).
+- `TaskRouter` (`:424`) — optional; `should_route()` bypasses when a target
+  agent is named or <3 eligible agents (`:459`, ADR-0011).
+- `WorkerCell` (`:541`) — runs one step in a sandbox; `required_permissions =
+  (SANDBOX_RUN,)` (`:582`); returns patch/stdout, never applies its own patch.
   It is also the wired pipeline's delegation producer (#402): a step's
   declared `subtasks` (`{"agent": ..., "goal": ...}`) each ride
   `Agent.delegate` before the step's own sandbox command
-  (`_delegate_subtasks`, `:669`), so the manifest capability checks, the
+  (`_delegate_subtasks`, `:699`), so the manifest capability checks, the
   budget reservation and the recursion guard run for a step that named no
   agent up front; a refused or failed subtask is the step's own failure,
-  and a step without `subtasks` never enters the path.
+  and a step without `subtasks` never enters the path. The declaration
+  source is the planner itself — `_PLAN_SCHEMA` declares `subtasks` (at
+  most 3, each an `agent` and a short imperative `goal`) and the prompt
+  asks for them; live for COMPLEX/MAX runs, whose recursion ceilings
+  admit the depth-2 child a STANDARD step's declaration would mint.
 
 ### `policy.py` — PolicyRiskAgent
 Deterministic risk gate, **no model consulted** (`policy.py:7`). Checks:
@@ -117,8 +121,8 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 |---|---|---|---|
 | `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:937`, `:994`, `:1029`, `:1132` |
 | `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |
-| `WorkerCell` → mediator | `delegate()` for declared subtasks | The producer that makes the machinery reachable from a wired run (#402) | `reasoning.py:669` |
-| `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
+| `WorkerCell` → mediator | `delegate()` for declared subtasks | The producer that makes the machinery reachable from a wired run (#402) | `reasoning.py:699` |
+| `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:142`, `:343`, `:481` |
 | `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |
 | `Context builders` → `Database`/vector/graph | fetch facts/semantic/graph | Build context packet | `context_agents.py:177`, `:277`, `:426` |
@@ -136,9 +140,9 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 - Missing permissions → `AgentResult.failure` (`PermissionDeniedError`)
   (`agents/base.py:333`).
 - Unexpected exception → structured failure (`agents/base.py:355`).
-- Planner schema failure → retries once, then gives up (`reasoning.py:93`).
+- Planner schema failure → retries once, then gives up (`reasoning.py:140`).
 - Critic deterministic failure → short-circuits, no model call
-  (`reasoning.py:226`).
+  (`reasoning.py:323`).
 - Policy block → `POLICY_BLOCKED`/`SECURITY_VIOLATION` event; terminal phase
   (`src/paa/pipelines/builtin.py:630-637`).
 - Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:826`).

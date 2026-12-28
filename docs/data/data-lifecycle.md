@@ -21,7 +21,7 @@ Each phase of `_hydrate` → `_plan` → `_check_policy` → `_execute_steps` �
 - `PLAN_COMPILED` carries `execution_steps` (array of step dicts; each may
   carry `command`, `required_permissions`, `path`, `risk_profile`,
   `always_human_gate` — passthrough keys preserved by `StrategicPlanner.
-  _normalise`, `reasoning.py:156`).
+  _normalise`, `reasoning.py:243`).
 - `POLICY_CLEARED` / `POLICY_BLOCKED` / `SECURITY_VIOLATION` carry `decision`
   and `reason`.
 - `EXECUTION_STARTED`/`COMPLETED`/`FAILED` carry `step_index`, `attempt`,
@@ -179,7 +179,7 @@ otherwise, is delivered to a sandbox at all.
 
 ### Creation
 `WorkerCell.handle()` runs a sandboxed command; `SandboxResult.stdout` becomes
-the `patch` in the step output (`reasoning.py:469`).
+the `patch` in the step output (`reasoning.py:678`).
 
 ### Validation
 `CriticValidatorAdapter` (`runtime.py:114`) adapts `DeterministicValidationEngine`
