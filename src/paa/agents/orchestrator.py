@@ -1187,12 +1187,17 @@ class ChiefOrchestrator:
         resume_phase: TaskPhase | None = None,
         note: str | None = None,
         approver: Mapping[str, str] | None = None,
+        authenticated_principal: str | None = None,
     ) -> TaskProjection:
         """Record a human's decision on a parked task.
 
         ``approver`` is ``{"kind": ..., "id": ...}`` as *asserted* by the
-        caller. It is recorded as ``approver_asserted`` and is not
-        authentication. When omitted the key is absent, as in older events.
+        caller. It is recorded as ``approver_asserted`` with
+        ``approver_self_asserted: True`` and is not authentication. When
+        ``authenticated_principal`` is provided (for example the API's shared
+        bearer-token principal), it is recorded separately so the audit trail
+        distinguishes the authenticated caller from the self-asserted body
+        approver. When omitted these keys are absent, as in older events.
 
         Only a real caller reaches this. Nothing in the automated path can
         clear its own gate, which is what makes ``AWAITING_HUMAN_ATTESTATION``
@@ -1257,6 +1262,7 @@ class ChiefOrchestrator:
                 phase=state.phase.value,
             )
 
+        principal = authenticated_principal.strip() if authenticated_principal else None
         phase = resume_phase or _GATE_RESUME_PHASES.get(question.role, TaskPhase.EXECUTING)
         await self.emit(
             cid,
@@ -1267,7 +1273,12 @@ class ChiefOrchestrator:
                 "note": note,
                 "gate": question.discriminator,
                 "gate_role": question.role,
-                **({"approver_asserted": asserted} if asserted else {}),
+                **(
+                    {"approver_asserted": asserted, "approver_self_asserted": True}
+                    if asserted
+                    else {}
+                ),
+                **({"authenticated_principal": principal} if principal else {}),
             },
             modality=state.modality,
             role=AgentRole.ORCHESTRATOR,

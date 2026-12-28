@@ -265,7 +265,7 @@ def create_app(runtime: Runtime) -> FastAPI:
                 cid,
                 approved=body.approved,
                 note=body.note,
-                approver=body.approver.model_dump(),
+                approver=body.approver.model_dump(), authenticated_principal=API_BEARER_PRINCIPAL,
             )
         except PaaError as exc:
             raise HTTPException(status_code=409, detail=redact(str(exc))) from exc
@@ -566,3 +566,8 @@ def _parse_uuid(value: str) -> uuid.UUID:
         return uuid.UUID(value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="invalid correlation id") from exc
+
+
+#: Principal recorded in the audit ledger for requests authenticated with the
+#: single shared API bearer token (until per-operator credentials exist, #308).
+API_BEARER_PRINCIPAL = "api-bearer-token"
