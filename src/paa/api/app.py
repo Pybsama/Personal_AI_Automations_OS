@@ -288,6 +288,7 @@ def create_app(runtime: Runtime) -> FastAPI:
                 approved=body.approved,
                 note=body.note,
                 approver=body.approver.model_dump(),
+                authenticated_principal=API_BEARER_PRINCIPAL,
             )
         except PaaError as exc:
             raise HTTPException(status_code=409, detail=redact(str(exc))) from exc
@@ -710,3 +711,6 @@ def _register_inbox_routes(app: FastAPI, runtime: Runtime, auth: list[Any]) -> F
         return InboxItemView(**updated.to_dict())
 
     return app
+#: Principal recorded in the audit ledger for requests authenticated with the
+#: single shared API bearer token (until per-operator credentials exist, #308).
+API_BEARER_PRINCIPAL = "api-bearer-token"
