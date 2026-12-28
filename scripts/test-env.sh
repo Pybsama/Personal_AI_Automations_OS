@@ -130,6 +130,7 @@ PY
 # for the interpreter in use. `|| true` keeps a missing pgserver flowing
 # into the honest `-x` guard below — that guard is the real signal.
 PGBIN="$($PYBIN -c 'import pgserver, os; print(os.path.join(os.path.dirname(pgserver.__file__), "pginstall", "bin"))' 2>/dev/null || true)"
+PGVECTOR_VERSION="0.8.0"
 up_postgres() {
     [ -x "$PGBIN/pg_ctl" ] || { echo "postgres: pgserver not installed"; return 1; }
     if [ -S "$RUN/pg/.s.PGSQL.5432" ] && "$PGBIN/pg_isready" -q -h "$RUN/pg" 2>/dev/null; then
@@ -149,6 +150,26 @@ up_postgres() {
         (cd "$RUN/trgm-build" && make USE_PGXS=1 PG_CONFIG="$PGBIN/pg_config" -j2 >/dev/null \
             && make USE_PGXS=1 PG_CONFIG="$PGBIN/pg_config" install >/dev/null)
     fi
+    # pgvector is a third-party extension the pgserver build may omit; build
+    # it from a pinned release tag against the shipped server headers.
+    if ! ls "$PGBIN/../share/postgresql/extension/" 2>/dev/null | grep -q "^vector.control"; then
+        local pgv_tmp
+        pgv_tmp="$(mktemp -d "$RUN/pgvector-build.XXXXXX")"
+        trap 'rm -rf '"$pgv_tmp"'' RETURN
+        curl -fsSL --retry 5 \
+            "https://github.com/pgvector/pgvector/archive/refs/tags/v${PGVECTOR_VERSION}.tar.gz" \
+            -o "$pgv_tmp/pgvector.tar.gz"
+        tar -xzf "$pgv_tmp/pgvector.tar.gz" -C "$pgv_tmp"
+        (cd "$pgv_tmp/pgvector-${PGVECTOR_VERSION}" \
+            && make PG_CONFIG="$PGBIN/pg_config" -j2 >/dev/null \
+            && make PG_CONFIG="$PGBIN/pg_config" install >/dev/null)
+        rm -rf "$pgv_tmp"
+        trap - RETURN
+    fi
+    "$PGBIN/psql" -h "$RUN/pg" -p 5432 -U postgres -d postgres \
+        -v ON_ERROR_STOP=1 \
+        -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" \
+        -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
     echo "postgres: up (socket $RUN/pg, trust auth, pg_trgm + vector present)"
 }
 
