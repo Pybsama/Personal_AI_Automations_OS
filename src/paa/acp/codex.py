@@ -91,6 +91,25 @@ def _sha256_file(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def _verify_binary_digest(
+    *,
+    binary_path: Path,
+    pinned_version: str,
+    normalized_expected: str,
+) -> tuple[str, str]:
+    """Compare ``binary_path``'s SHA-256 digest against an already-validated pin."""
+    observed = _sha256_file(binary_path)
+    if not hmac.compare_digest(observed, normalized_expected):
+        raise PaaError(
+            "CODEX_ACP_DIGEST_MISMATCH: installed codex-acp binary does not match pinned SHA-256",
+            binary=str(binary_path),
+            expected_version=pinned_version,
+            expected=normalized_expected,
+            observed=observed,
+        )
+    return pinned_version, observed
+
+
 def verify_codex_acp_pin(
     *,
     binary_path: Path,
@@ -102,16 +121,11 @@ def verify_codex_acp_pin(
         expected_version=expected_version,
         expected_sha256=expected_sha256,
     )
-    observed = _sha256_file(binary_path)
-    if not hmac.compare_digest(observed, normalized_expected):
-        raise PaaError(
-            "CODEX_ACP_DIGEST_MISMATCH: installed codex-acp binary does not match pinned SHA-256",
-            binary=str(binary_path),
-            expected_version=pinned_version,
-            expected=normalized_expected,
-            observed=observed,
-        )
-    return pinned_version, observed
+    return _verify_binary_digest(
+        binary_path=binary_path,
+        pinned_version=pinned_version,
+        normalized_expected=normalized_expected,
+    )
 
 
 def resolve_codex_acp_command(
@@ -139,9 +153,9 @@ def resolve_codex_acp_command(
             binary=binary_name,
             expected_version=pinned_version,
         )
-    verify_codex_acp_pin(
+    _verify_binary_digest(
         binary_path=Path(binary),
-        expected_version=pinned_version,
-        expected_sha256=normalized_expected,
+        pinned_version=pinned_version,
+        normalized_expected=normalized_expected,
     )
     return (binary,)

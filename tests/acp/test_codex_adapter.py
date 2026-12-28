@@ -101,6 +101,15 @@ def test_resolve_accepts_matching_pin_and_digest(
     assert verified_digest == digest
 
 
+def test_verify_refuses_unreadable_binary_path(tmp_path: Path) -> None:
+    with pytest.raises(PaaError, match="CODEX_ACP_BINARY_UNREADABLE"):
+        verify_codex_acp_pin(
+            binary_path=tmp_path,
+            expected_version="1.0.0",
+            expected_sha256="a" * 64,
+        )
+
+
 def test_codex_acp_binding_is_unverified_and_fails_closed(tmp_path: Path) -> None:
     binding = get_binding("codex-acp")
     assert binding.verified is False
