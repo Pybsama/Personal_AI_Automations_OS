@@ -183,3 +183,64 @@ class HealthResponse(BaseModel):
     decision_tracker: Any | None = None
     autonomy_state: Any | None = None
     agent_monitor: Any | None = None
+
+
+class HandoffRecordView(BaseModel):
+    """One recorded delegation dispatch, harness swap, or human gate handoff (#383)."""
+
+    kind: str
+    sequence_id: int | None = None
+    recorded_at: str
+    from_role: str | None = None
+    to_role: str | None = None
+    target_id: str | None = None
+    detail: str | None = None
+
+
+class TaskHierarchyNodeView(BaseModel):
+    """One node in the projected parent/child task hierarchy (#383)."""
+
+    node_id: str
+    parent_id: str | None = None
+    node_kind: str
+    role: str
+    status: str
+    is_active: bool
+    is_blocked: bool
+    blocked_reason: str | None = None
+    manifest_id: str | None = None
+    harness_kind: str | None = None
+    adapter_kind: str | None = None
+    mediation_mode: str | None = None
+    evidence_tier: str | None = None
+    invocation_id: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    detail: str | None = None
+    children: list[TaskHierarchyNodeView] = Field(default_factory=list)
+
+
+TaskHierarchyNodeView.model_rebuild()
+
+
+class TaskHierarchyResponse(BaseModel):
+    """Parent/child task graph projected from delegation and thread ledger events (#383)."""
+
+    correlation_id: str
+    root: TaskHierarchyNodeView
+    nodes: list[TaskHierarchyNodeView]
+    handoffs: list[HandoffRecordView]
+    active_node_ids: list[str]
+    blocked_node_ids: list[str]
+    child_count: int
+    segment_count: int
+    role_summary: dict[str, int]
+    role_filter: str | None = None
+    matched_node_ids: list[str] | None = None
+
+
+__all__ += [
+    "HandoffRecordView",
+    "TaskHierarchyNodeView",
+    "TaskHierarchyResponse",
+]
