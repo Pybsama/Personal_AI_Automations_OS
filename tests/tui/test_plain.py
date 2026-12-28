@@ -896,8 +896,8 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
     assert _slash_completer("/m", 2) is None
     # The full set for the bare slash, /details first (sorted, deterministic;
     # the /details command itself arrived from main with the 8b092839 merge,
-    # and /naming + /rename joined it with issue #62).
-    offers = [_slash_completer("/", state) for state in range(10)]
+    # /naming + /rename joined it with issue #62, and /policy with #318).
+    offers = [_slash_completer("/", state) for state in range(11)]
     assert offers == [
         "/details",
         "/help",
@@ -905,6 +905,7 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
         "/model",
         "/naming",
         "/new",
+        "/policy",
         "/quit",
         "/rename",
         "/sessions",
@@ -1351,6 +1352,40 @@ def test_plain_sessions_listing_leads_with_the_name(
     out = _out(chat)
     assert "▸ apollo planning · auto · session 00000000-000…" in out
     assert "▸ session 00000000-000…" in out  # the unnamed one is unchanged
+
+
+# ---------------------------------------------------------------------------
+# Issue #318: the plain surface speaks the same plain vocabulary as the
+# rewritten microcopy, and the door the POLICY tail advertises opens here.
+# ---------------------------------------------------------------------------
+
+
+def test_policy_is_in_the_plain_set_and_names_the_mode_and_the_door_out(
+    loop_thread: Any,
+) -> None:
+    """/policy renders the active permission mode, in plain terms (#318).
+
+    The POLICY microcopy's tail says "see the active policy with /policy" —
+    on this surface the door has to open, not answer "unknown command".
+    The rendering mirrors the TUI policy screen's grants block: the
+    permission mode, the session fence, the capabilities minted per turn,
+    and the env key that actually changes the mode.
+    """
+    chat, out = _chat_with_output(loop_thread, _FoldingService())
+
+    chat._dispatch_slash("/policy")
+
+    rendered = out.getvalue()
+    assert "unknown command '/policy'" not in rendered
+    assert "policy in effect — permission mode: ask" in rendered
+    assert "session fence: isolated" in rendered
+    assert "recall, remember, think" in rendered
+    assert "PAA_POLICY__MODE" in rendered
+    # The command is journaled like every slash this surface dispatches.
+    assert any(
+        row.get("event") == "ui.slash" and row.get("command") == "/policy"
+        for row in chat._journal.ring
+    )
 
 
 def test_the_open_breaker_refusal_is_plain_terms(

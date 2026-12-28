@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from rich.console import Console
 
 from paa import __version__
-from paa.chat.loop import build_chat_model
+from paa.chat.loop import CHAT_CAPABILITIES, build_chat_model
 from paa.chat.session import (
     NAME_SOURCE_MODEL,
     NAME_SOURCE_USER,
@@ -96,6 +96,7 @@ PLAIN_SLASH_COMMANDS: Final[dict[str, str]] = {
     "/memory": "memory snapshot — the substrate's own numbers",
     "/details": "diagnostics for the last turn (/details full: memory rail)",
     "/model": "show or set the model; save persists it (opt-in)",
+    "/policy": "the policy in effect — mode, grants, session fence (#318)",
     "/help": "list the plain-mode slash commands",
     "/quit": "leave paa chat",
 }
@@ -788,6 +789,8 @@ class PlainChat:
             self._submit_degrading(self._show_memory())
         elif command == "/model":
             self._model_command(argument)
+        elif command == "/policy":
+            self._show_policy()
         elif command == "/details":
             self._submit_degrading(self._show_details(full=argument == "full"))
         elif command == "/help":
@@ -885,6 +888,34 @@ class PlainChat:
             )
         if len(facts) > _RAIL_FACT_LIMIT:
             self._print_dim(f"  … and {len(facts) - _RAIL_FACT_LIMIT} more (hot tables)")
+
+    def _show_policy(self) -> None:
+        """/policy — the grants in effect, as lines (issue #318).
+
+        The TUI's ``/policy`` opens the policy screen, whose grants block
+        names the capabilities minted per turn, the permission mode and the
+        session fence. This surface has no screens, so the same facts render
+        as lines — the POLICY microcopy's tail sends ``/policy`` here, and
+        an advertised door must open. The denial log the screen pairs them
+        with stays a ledger read on this surface: each refusal already
+        names its rule in the chat, and the ledger keeps every row. The tail
+        also mirrors the microcopy's recovery door — the env key that
+        actually changes the mode — so seeing the policy ends with a way
+        to change it.
+        """
+        mode = self._wiring.permission_mode.value
+        fence = (
+            "isolated"
+            if not self._wiring.settings.cross_session_episodic
+            else "cross-session episodic ON"
+        )
+        grants = ", ".join(sorted(capability.value for capability in CHAT_CAPABILITIES))
+        self._note(f"policy in effect — permission mode: {mode} · session fence: {fence}")
+        self._print_dim(f"  capabilities (minted per turn): {grants}")
+        self._print_dim(
+            "  denials name the rule that fired and are recorded in the ledger; "
+            "change the mode with PAA_POLICY__MODE in your .env file"
+        )
 
     def _model_command(self, argument: str) -> None:
         """/model — show the model, or set it for subsequent turns."""
