@@ -2148,11 +2148,21 @@ class ChatApp(App[None]):
         self.exit()
 
     async def open_task_statuses(self, *, limit: int = 20) -> list[dict[str, Any]]:
-        """Return bounded open task statuses and parked escalations read-only (#430)."""
+        """Return bounded open task statuses and parked escalations read-only (#430).
+
+        The bounded budget is spent newest-first (the same discipline the
+        TUI panel's ``_gather_rows`` applies at ``tui/runner.py``): an
+        oldest-first cut evicts exactly the most recently touched lineages,
+        so once more than ``limit`` open tasks exist the row this feature
+        exists to surface — a just-parked ``AWAITING_HUMAN`` escalation —
+        is the one the badge would silently drop.
+        """
         from paa.ledger.recovery import open_task_correlations
         from paa.ledger.replay import replay
 
-        heads = await open_task_correlations(self._wiring.ledger, limit=limit)
+        heads = await open_task_correlations(
+            self._wiring.ledger, limit=limit, newest_first=True
+        )
         statuses: list[dict[str, Any]] = []
         for head in heads:
             cid = head.correlation_id

@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,7 @@ from paa.coder.permissions import PermissionMode
 from paa.coder.shell_tools import BASH_TOOL_NAME
 from paa.core.errors import PaaError
 from paa.core.types import ComplexityModality
+from paa.ledger.store import LedgerStore
 
 
 def _print_transcript(session: Any) -> None:
@@ -224,6 +226,18 @@ def register_agent(app: typer.Typer) -> None:
             )
             raise typer.Exit(1)
 
+        # ``--list-tools`` returns before any session context is built, so
+        # pairing it with ``--chat-session`` would validate the UUID, print
+        # the catalogue, and silently discard the explicitly-passed lineage.
+        # The same refuse-before-anything-is-built discipline as the flag
+        # checks above: a flag the operator typed is a flag worth honouring.
+        if list_tools and chat_session is not None:
+            console.print(
+                "[red]--list-tools and --chat-session are mutually exclusive[/red] — "
+                "the catalogue listing takes no session context"
+            )
+            raise typer.Exit(1)
+
         # ``as_modality`` is the same tolerant coercion the runtime tools use
         # on a model's own modality argument, so the CLI and the tools agree
         # on what "complex" means. It returns ``None`` for anything it cannot
@@ -242,7 +256,10 @@ def register_agent(app: typer.Typer) -> None:
                 raise typer.Exit(1)
             resolved_modality = parsed
 
-        import uuid
+        # UUID *format* is validated here — before anything is built — so a
+        # typo costs one refusal, not a runtime build. Whether the UUID
+        # names a real chat lineage is validated later, after the build,
+        # against the ledger (and before any authority row is recorded).
         resolved_chat_session: uuid.UUID | None = None
         if chat_session is not None:
             try:
@@ -349,6 +366,35 @@ def register_agent(app: typer.Typer) -> None:
                     _print_tools(built.tools)
                     return
 
+                # The chat handoff is resolved and validated BEFORE the
+                # mandate is recorded: a well-formed UUID with no ledger
+                # lineage is the likely typo case (the id is pasted by
+                # hand), and it must exit 1 without appending anything to
+                # the append-only ledger — an explicit-authority row for a
+                # coder session that never runs a turn is pollution, not
+                # audit. Same refuse-before-anything-is-recorded order as
+                # the flag checks above the runtime build.
+                effective_prompt = prompt or ""
+                if resolved_chat_session is not None:
+                    handoff = await _load_chat_handoff_context(
+                        built.runtime.ledger, resolved_chat_session
+                    )
+                    if handoff is None:
+                        console.print(
+                            f"[red]chat session {escape(str(resolved_chat_session))} "
+                            "not found[/red] — no ledger events recorded for this UUID"
+                        )
+                        raise typer.Exit(1)
+                    console.print(
+                        f"[dim]chat handoff: {escape(str(resolved_chat_session))} "
+                        "(read-only)[/dim]"
+                    )
+                    effective_prompt = (
+                        f"{handoff}\n\n{effective_prompt}"
+                        if effective_prompt
+                        else handoff
+                    )
+
                 # The operator running `paa agent` is the explicit
                 # requester for this session (N2.4): the mandate is
                 # recorded before the first model turn, on the runtime's
@@ -384,27 +430,6 @@ def register_agent(app: typer.Typer) -> None:
                     "[dim]mandate: explicit (requester asserted: "
                     "coder/operator)[/dim]"
                 )
-
-                effective_prompt = prompt or ""
-                if resolved_chat_session is not None:
-                    handoff = await _load_chat_handoff_context(
-                        built.runtime.ledger, resolved_chat_session
-                    )
-                    if handoff is None:
-                        console.print(
-                            f"[red]chat session {escape(str(resolved_chat_session))} "
-                            "not found[/red] — no ledger events recorded for this UUID"
-                        )
-                        raise typer.Exit(1)
-                    console.print(
-                        f"[dim]chat handoff: {escape(str(resolved_chat_session))} "
-                        "(read-only)[/dim]"
-                    )
-                    effective_prompt = (
-                        f"{handoff}\n\n{effective_prompt}"
-                        if effective_prompt
-                        else handoff
-                    )
 
                 result = await built.ask(effective_prompt)
                 if verbose:
@@ -697,8 +722,8 @@ async def prompt_yes(tool: str, arguments: dict[str, Any], reason: str) -> bool:
     return await asyncio.to_thread(_ask)
 
 async def _load_chat_handoff_context(
-    ledger: Any,
-    session_id: Any,
+    ledger: LedgerStore,
+    session_id: uuid.UUID,
 ) -> str | None:
     """Read a chat session's ledger lineage read-only for coder handoff.
 
