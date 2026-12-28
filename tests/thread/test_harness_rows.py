@@ -45,7 +45,7 @@ _CONTEXT = BindingContext(
     segment_id="seg-1",
 )
 
-_REAL_ROWS = ("claude-code", "codex", "opencode")
+_REAL_ROWS = ("claude-code", "codex", "opencode", "opencode-acp")
 _FAKE_ROWS = ("fake-alpha", "fake-beta", "fake-recorded")
 
 
@@ -160,7 +160,10 @@ class TestTheBindingCarriesTheTaskBrief:
         )
         for name in _REAL_ROWS:
             argv = _binding(name).command_for(delegated)
-            assert argv[-1] == "refactor the parser module"
+            if name == "opencode-acp":
+                assert argv == ("/bin/opencode", "acp")
+            else:
+                assert argv[-1] == "refactor the parser module"
 
     def test_a_thread_segment_keeps_the_one_shot_task_md_brief(
         self, monkeypatch: pytest.MonkeyPatch
@@ -168,7 +171,10 @@ class TestTheBindingCarriesTheTaskBrief:
         monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
         for name in _REAL_ROWS:
             argv = _binding(name).command_for(_CONTEXT)
-            assert argv[-1] == harness_module._ONE_SHOT_PROMPT
+            if name == "opencode-acp":
+                assert argv == ("/bin/opencode", "acp")
+            else:
+                assert argv[-1] == harness_module._ONE_SHOT_PROMPT
 
     def test_an_oversized_task_brief_refuses_at_the_context(self) -> None:
         # A brief is a work order, not a transcript: bounded at the context,

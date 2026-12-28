@@ -287,7 +287,7 @@ class TestTheShippedRegistry:
             if manifest.harness_kind not in ("command", "acp"):
                 continue
             assert manifest.evidence_tier == "T1"
-            assert manifest.binding_id in ("claude-code", "codex", "opencode")
+            assert manifest.binding_id in ("claude-code", "codex", "opencode", "opencode-acp")
 
     def test_opencode_acp_ships_alongside_command_fallback(self) -> None:
         """Issue #302: opencode-acp uses harness_kind='acp' and mediated mode
@@ -298,7 +298,7 @@ class TestTheShippedRegistry:
 
         assert acp_row.harness_kind == "acp"
         assert acp_row.mediation_mode == "mediated"
-        assert acp_row.binding_id == "opencode"
+        assert acp_row.binding_id == "opencode-acp"
         assert acp_row.evidence_tier == "T1"
         assert acp_row.capabilities == cmd_row.capabilities
         assert cmd_row.harness_kind == "command"
@@ -317,7 +317,7 @@ class TestTheShippedRegistry:
         assert decision.manifest_id == "opencode-acp"
         assert decision.harness_kind == "acp"
         assert decision.mediation_mode == "mediated"
-        assert decision.binding_id == "opencode"
+        assert decision.binding_id == "opencode-acp"
         assert decision.evidence_tier == "T1"
 
     def test_an_external_row_dispatches_against_its_binding(self) -> None:

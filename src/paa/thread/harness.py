@@ -328,6 +328,11 @@ def _opencode_argv(context: BindingContext) -> tuple[str, ...]:
     return (_vendor_bin("opencode"), "run", "--format", "json", _brief(context))
 
 
+def _opencode_acp_argv(context: BindingContext) -> tuple[str, ...]:
+    """OpenCode's native ACP server command, matching ``paa.acp.opencode``."""
+    return (_vendor_bin("opencode"), "acp")
+
+
 @dataclass(frozen=True, slots=True)
 class HarnessBinding:
     """One harness the thread can run a segment under.
@@ -749,6 +754,26 @@ OPENCODE = HarnessBinding(
     verified_at="2026-12-18",
 )
 
+#: ``opencode-acp``: OpenCode's native ACP server entrypoint (``opencode acp``),
+#: sharing the verified 1.19.6 facts, XDG allowlist, bypass paths, and T1 cap
+#: with ``OPENCODE`` until live ACP mediation is integration-proven (ADR-0060 §5).
+OPENCODE_ACP = HarnessBinding(
+    name="opencode-acp",
+    description=(
+        "OpenCode 1.19.6: native ACP server (opencode acp); "
+        "mediation is not yet integration-proven, tier cap T1"
+    ),
+    argv_factory=_opencode_acp_argv,
+    env_factory=_marker_env,
+    host_path_argv=True,
+    env_allowlist=OPENCODE.env_allowlist,
+    version_range=OPENCODE.version_range,
+    evidence_tier_cap=OPENCODE.evidence_tier_cap,
+    known_bypass_paths=OPENCODE.known_bypass_paths,
+    verified=OPENCODE.verified,
+    verified_at=OPENCODE.verified_at,
+)
+
 #: ``fake-recorded``: the offline fake harness whose contained runs are
 #: proven under the recorder — the repo-owned T3 row (INV-07, ADR-0060 §5).
 #: Its argv is deliberately the ``fake-alpha`` fixture (offline,
@@ -785,6 +810,7 @@ _REGISTRY: dict[str, HarnessBinding] = {
     CLAUDE_CODE.name: CLAUDE_CODE,
     CODEX.name: CODEX,
     OPENCODE.name: OPENCODE,
+    OPENCODE_ACP.name: OPENCODE_ACP,
 }
 
 

@@ -494,7 +494,7 @@ _OPENCODE_ACP = SubagentManifest(
         }
     ),
     expertise="labelled",
-    binding_id="opencode",
+    binding_id="opencode-acp",
     wall_clock_limit_s=1800,
     spend_cap="provider-enforced: PAA sees no token counts from the CLI (ADR-0060 §4)",
 )

@@ -129,11 +129,11 @@ def test_opencode_acp_manifest_matches_binding_facts_and_keeps_fallback() -> Non
     registry = shipped_registry()
     acp = registry.get("opencode-acp")
     cmd = registry.get("opencode")
-    binding = get_binding("opencode", require_verified=True)
+    binding = get_binding("opencode-acp", require_verified=True)
 
     assert acp.harness_kind == "acp"
     assert acp.mediation_mode == "mediated"
-    assert acp.binding_id == "opencode"
+    assert acp.binding_id == "opencode-acp"
     assert acp.evidence_tier == binding.evidence_tier_cap == "T1"
     assert acp.known_bypass_paths == frozenset(binding.known_bypass_paths)
     assert acp.expertise == "labelled"
@@ -156,7 +156,7 @@ def test_opencode_acp_cannot_overclaim_t2_before_binding_upgrade() -> None:
         env_allowlist=frozenset(),
         known_bypass_paths=frozenset({"declared bypass"}),
         expertise="labelled",
-        binding_id="opencode",
+        binding_id="opencode-acp",
         wall_clock_limit_s=1800,
     )
     with pytest.raises(PaaError) as exc_info:
@@ -170,7 +170,7 @@ def test_dispatch_selects_opencode_acp_for_mediated_and_command_for_unmediated()
     assert isinstance(mediated, SubagentAssignment)
     assert mediated.manifest_id == "opencode-acp"
     assert mediated.harness_kind == "acp"
-    assert mediated.binding_id == "opencode"
+    assert mediated.binding_id == "opencode-acp"
 
     fallback = dispatch(_task(mediation_mode="unmediated"), registry, _mandate())
     assert isinstance(fallback, SubagentAssignment)
@@ -230,3 +230,5 @@ async def test_opencode_acp_runs_through_adapter_and_stays_capped_at_t1(
     assert result.evidence_tier_achieved == "T1"
     assert fake_client.closed is True
     assert len(seen_commands) == 1
+    assert seen_commands[0] == ("/opt/opencode", "acp")
+    assert "run" not in seen_commands[0]
