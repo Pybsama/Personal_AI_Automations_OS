@@ -2517,6 +2517,73 @@ async def test_the_tool_confirm_modal_answers_an_ask(
         assert await asyncio.wait_for(_wait, 10) is False
 
 
+async def test_escape_closes_tool_confirm_modal_and_refuses_without_cancelling_turn(
+    paa_home: Path,
+    db: Database,
+    ledger: LedgerStore,
+    tmp_path: Path,
+) -> None:
+    """Esc belongs to an open ToolConfirmModal even during an active turn (#316)."""
+    from paa.chat.work_tools import ChatWorkTools
+    from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
+    from paa.coder.workspace import Workspace
+    from paa.tui.chat.screens import ToolConfirmModal
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    door = ChatWorkTools(ledger, Workspace(ws), policy=CoderPolicy())
+    wiring = ChatWiring.from_parts(
+        ledger=ledger,
+        db=db,
+        creator=MemoryCreator(db),
+        settings=ChatSettings(),
+        signals=SignalRepository(db, ContentAddressedStore(tmp_path / "cold")),
+        home=paa_home,
+        permission_mode=PermissionMode.ASK,
+        model=EchoChatModel(),
+        work_tools=door,
+    )
+    app = ChatApp(wiring)
+    async with app.run_test() as pilot:
+        deadline = time.monotonic() + _TURN_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            await pilot.pause()
+            if await wiring.service.list_sessions():
+                break
+
+        results: list[bool] = []
+
+        async def _run_turn() -> None:
+            results.append(
+                await app._confirm_tool_call("bash", {"command": "ls"}, "ask mode")
+            )
+
+        turn_task: asyncio.Task[None] = asyncio.create_task(_run_turn())
+        app._turn_task = turn_task
+        await pilot.pause()
+        assert isinstance(app.screen, ToolConfirmModal)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, ToolConfirmModal)
+        await asyncio.wait_for(turn_task, 10)
+        assert results == [False]
+        assert not turn_task.cancelled()
+
+        # Also guard direct action_escape() calls while a modal is open.
+        turn_task_2: asyncio.Task[None] = asyncio.create_task(_run_turn())
+        app._turn_task = turn_task_2
+        await pilot.pause()
+        assert isinstance(app.screen, ToolConfirmModal)
+
+        app.action_escape()
+        await pilot.pause()
+        assert not isinstance(app.screen, ToolConfirmModal)
+        await asyncio.wait_for(turn_task_2, 10)
+        assert results == [False, False]
+        assert not turn_task_2.cancelled()
+
+
 async def test_theme_save_with_opt_in_persists_the_choice(
     paa_home: Path,
     db: Database,

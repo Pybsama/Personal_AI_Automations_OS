@@ -506,7 +506,7 @@ class ChatApp(App[None]):
         Binding("ctrl+o", "show_sessions", "sessions"),
         Binding("f12", "log_drawer", "logs"),
         Binding("f2", "toggle_theme", "theme", show=False),
-        Binding("escape", "escape", "stop / back", show=False, priority=True),
+        Binding("escape", "escape", "stop / back", show=False),
     ]
 
     def __init__(
@@ -2133,14 +2133,14 @@ class ChatApp(App[None]):
         self.theme = HC_THEME_NAME if self.theme == CHAT_THEME_NAME else CHAT_THEME_NAME
 
     def action_escape(self) -> None:
-        """Esc: stop the streaming turn, else climb back toward the chat."""
+        """Esc: close an open modal, else stop the streaming turn, else go back."""
+        if isinstance(self.screen, ModalScreen):
+            self.screen.dismiss(None)
+            return
         if self._turn_task is not None and not self._turn_task.done():
             self._turn_task.cancel()
             return
-        if isinstance(self.screen, ModalScreen):
-            self.pop_screen()
-        else:
-            self.back_to_chat()
+        self.back_to_chat()
 
     async def action_quit(self) -> None:
         """Stop and await an active turn before closing the runtime."""
