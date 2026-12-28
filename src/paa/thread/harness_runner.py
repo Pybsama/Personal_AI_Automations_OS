@@ -17,13 +17,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from paa.recorder.core import RecorderCore
 from paa.sandbox.base import Sandbox, SandboxResult, SandboxSpec
 from paa.thread.harness import BindingContext, HarnessBinding, get_binding
-
-if TYPE_CHECKING:
-    from paa.recorder.core import RecorderCore
 
 
 @dataclass(frozen=True, slots=True)
