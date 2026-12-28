@@ -860,3 +860,19 @@ class TestScheduleAndFileWatchAdapters:
             # Protocol conformance is structural; the runtime check is a
             # shape canary so a renames above cannot strand the loop.
             assert ChannelAdapter is not None
+
+    def test_v1_guard_only_status_is_documented_honestly(self) -> None:
+        """Issue #434: docs disclose guard-only v1 and FileWatchAdapter stub."""
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[2]
+        adr_text = (repo_root / "docs" / "adr" / "0061-ambient-intake-guard.md").read_text(
+            encoding="utf-8"
+        )
+        readme_text = (repo_root / "README.md").read_text(encoding="utf-8")
+
+        assert "guard-only" in adr_text
+        assert "FileWatchAdapter.poll()" in adr_text
+        assert "guard-only v1 library" in readme_text
+        assert "FileWatchAdapter.poll()" in readme_text
+
