@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Security
 
+- Attestation evidence verification (`paa attest`) now chain-checks a `paa-record/1` flight record in full before redacting it, refuses hostile record lines (an unhashable `kind`, lone surrogates) by name instead of raising, and refuses an extra-evidence file that declares an embedded observe blob under a second kind (#298, PR #478).
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied
   `deploy/docker/daemon.json`, remove that argument from `/etc/docker/daemon.json` and restart
   Docker. A `paa` daemon run under gVisor should use the new `runsc-uds` runtime (#84).

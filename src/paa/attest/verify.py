@@ -109,6 +109,7 @@ __all__ = [
     "STATE_VERIFIED_WITH_WARNINGS",
     "CheckResult",
     "VerificationResult",
+    "evidence_chain_defect",
     "read_section",
     "validate_observed_row_against_evidence",
     "verify_bundle",
@@ -624,10 +625,26 @@ def _extract_witnessed_commands(
                 return [], f"paa-record/1 line {idx} is not valid JSON"
             if not isinstance(ev, dict):
                 return [], f"paa-record/1 line {idx} is not a JSON object"
+            # A JSON escape can carry a lone surrogate into a str that UTF-8
+            # cannot encode, and the digest is UTF-8 bytes over the envelope;
+            # the manifest door's walk guards the manifest, not blob text.
+            # Checked here, before the chain branch, so the refusal is the
+            # same under redaction (where the digest is not recomputed). The
+            # recorder replaces such text before hashing, so an honest line
+            # never reaches it.
+            if not _encodable(ev):
+                return [], (
+                    f"paa-record/1 line {idx} carries text that cannot be "
+                    "encoded as UTF-8 or is nested too deeply"
+                )
             if ev.get("schema") != _RECORD_SCHEMA:
                 return [], f"paa-record/1 line {idx} has wrong schema {ev.get('schema')!r}"
-            if ev.get("kind") not in _RECORD_EVENT_KINDS:
-                return [], f"paa-record/1 line {idx} has unknown event kind {ev.get('kind')!r}"
+            # A str test precedes the set membership: an unhashable ``kind``
+            # (a JSON array or object) would otherwise raise on ``in`` and turn
+            # the verdict into an exception instead of a named refusal.
+            event_kind = ev.get("kind")
+            if not isinstance(event_kind, str) or event_kind not in _RECORD_EVENT_KINDS:
+                return [], f"paa-record/1 line {idx} has unknown event kind {event_kind!r}"
             seq = ev.get("seq")
             if not isinstance(seq, int) or isinstance(seq, bool) or seq != expected_seq:
                 return [], f"paa-record/1 line {idx} has bad seq {seq!r}"
@@ -645,7 +662,7 @@ def _extract_witnessed_commands(
                 if ev.get("sha256") != expected_sha:
                     return [], f"paa-record/1 line {idx} sha256 does not match envelope"
                 prev_sha = expected_sha
-            if ev.get("kind") == "tool_result":
+            if event_kind == "tool_result":
                 ev_data = ev.get("data")
                 if isinstance(ev_data, dict) and ev_data.get("tool") == "bash":
                     argv = ev_data.get("argv")
@@ -764,6 +781,25 @@ def validate_observed_row_against_evidence(
     return _check_row_against_witnessed(kind, witnessed, row)
 
 
+def evidence_chain_defect(kind: str, data: bytes) -> str | None:
+    """Why ``data`` is not a sound evidence blob, its chain checked in FULL.
+
+    The producer's instrument for evidence it is about to *redact*: redaction
+    rewrites bytes inside the digests the chain is made of, so the redacted
+    copy can no longer be chain-checked — neither by :func:`build_bundle`
+    nor offline. The builder holds the original, and must prove its chain
+    here before discarding it (#298); otherwise a tampered flight record
+    that happens to carry a redactable secret rides into the bundle
+    unchecked, and redaction becomes a downgrade of the evidence rather
+    than a disclosure on top of it. Never relaxes the chain: a blob the
+    original of which does not verify is not made trustworthy by scrubbing.
+
+    Returns ``None`` when the blob is sound; an unsupported kind is a defect.
+    """
+    _, err = _extract_witnessed_commands(kind, data, allow_redacted_chain=False)
+    return err
+
+
 def _redacted_evidence_digests(redaction_raw: object) -> frozenset[str]:
     """Return the signed set of evidence blob digests rewritten by redaction."""
     if not isinstance(redaction_raw, dict):
@@ -781,26 +817,41 @@ def _consistency_check(
     *,
     redacted_digests: frozenset[str] = frozenset(),
 ) -> CheckResult:
-    """Cross-check every embedded observe bundle against the attested diff.
+    """Cross-check embedded evidence against the attested identity and rows.
 
-    The spec's §4.2 step 4: *test records refer to the same final
-    workspace/diff/commit identity*. For each ``paa-observe-bundle/1``
-    evidence blob the verifier recomputes the identity the run ended on —
-    its workspace, the git head it finished at, and the file count it saw —
-    and compares each to the diff section's. A test bundle that witnessed a
-    *different* final tree than the one attested fails this door, so "these
-    tests ran against this change" is a checked fact rather than a claim.
+    Two jobs, one door — both compare a *claim* in the signed sections to
+    the bytes of a blob the bundle carries:
 
-    The blob is read through the same bounded, read-only path as every other
-    payload (``MAX_BLOB_BYTES``), and only ``json.loads`` is applied to it —
-    a bundle's embedded commands are never executed (§4.2 security rule).
-    Evidence rows that are not observe bundles (the recorder's
-    ``paa-record/1`` flight records) carry no comparable workspace identity
-    and are skipped, not failed: the row's own signed ``kind`` names which
-    artifact it cites, and the skip is decided on that kind *before* the
-    parse — a flight record is JSONL (one JSON object per line), so strict
-    ``json.loads`` is this door's instrument for observe bundles, never a
-    format claim about every evidence blob the chain may carry.
+    * **Observe bundles vs. the attested diff** — the spec's §4.2 step 4:
+      *test records refer to the same final workspace/diff/commit
+      identity*. For each ``paa-observe-bundle/1`` evidence blob the
+      verifier recomputes the identity the run ended on — its workspace, the
+      git head it finished at, and the file count it saw — and compares each
+      to the diff section's. A test bundle that witnessed a *different*
+      final tree than the one attested fails this door, so "these tests ran
+      against this change" is a checked fact rather than a claim.
+    * **Observed rows vs. their cited evidence (#298)** — every
+      ``source: observed`` row in the commands and tests sections must be
+      *witnessed* by the blob its ``evidence_sha256`` names: the same argv,
+      the same exit code, the same state, each by exact type (``True`` never
+      passes for ``1``), with ``command_green`` agreeing with the exit code.
+      The cited blob is parsed under the kind its signed evidence row
+      declares; an unsupported kind, a malformed payload, or a broken
+      ``paa-record/1`` chain is a refusal, never a skip. A digest declared
+      under two kinds is refused outright: a row cannot say which artifact
+      it cites, and nothing may decide on its behalf.
+
+    The blobs are read through the same bounded, read-only path as every
+    other payload (``MAX_BLOB_BYTES``), and only ``json.loads`` is applied
+    to them — a bundle's embedded commands are never executed (§4.2
+    security rule). Evidence rows that are not observe bundles (the
+    recorder's ``paa-record/1`` flight records) carry no comparable
+    workspace identity and are skipped by the first job only, on the signed
+    kind and before the parse; the second job parses them as the JSONL they
+    are, one event per line. No parse failure is ever a skip. The
+    observed-row refusals for an undeclared citation or an unreadable blob
+    repeat what the integrity door already refuses; both doors report, so
+    the refusal stands even when this door is run on its own.
     """
     diff_section = parsed_sections.get("diff") or {}
     diff_git = _mapping(diff_section.get("git"))
