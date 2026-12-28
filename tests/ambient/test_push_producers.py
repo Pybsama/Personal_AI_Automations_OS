@@ -345,3 +345,91 @@ class TestOrchestratorApprovalPush:
             {"reason": "policy hold"},
         )
         assert channel.sent == []
+
+    async def test_open_gate_redacts_reason_before_pushing(
+        self, ledger: LedgerStore
+    ) -> None:
+        cid = uuid.uuid5(uuid.NAMESPACE_URL, "approval-push-redact")
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.TASK_REQUESTED,
+                payload={"goal": "redact check"},
+            )
+        )
+        channel = _RecordingChannel()
+        notifier = PushNotifier(_ambient(), channel, clock=lambda: NOON)
+        orch = ChiefOrchestrator(ledger, push_notifier=notifier)
+        ctx = AgentContext(
+            correlation_id=cid,
+            session_id=uuid.uuid5(uuid.NAMESPACE_URL, "approval-push-sess-3"),
+        )
+        secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
+        await orch.open_gate_with_id(
+            ctx,
+            AgentRole.POLICY_RISK,
+            {"reason": f"failed with key {secret}"},
+        )
+        assert len(channel.sent) == 1
+        assert secret not in channel.sent[0]
+
+
+class TestDefaultNotifierWiring:
+    def test_build_default_push_notifier_wires_httpx_transport_when_configured(
+        self,
+    ) -> None:
+        from paa.ambient.channels import HttpxTelegramTransport, TelegramAdapter
+        from paa.ambient.notify import build_default_push_notifier
+
+        configured = AmbientSettings(
+            enabled=True,
+            telegram=TelegramChannelSettings(
+                bot_token="123456:TEST_TOKEN",
+                operator_chat_id="999",
+                allowed_sender_ids=("999",),
+            ),
+        )
+        notifier = build_default_push_notifier(configured)
+        assert isinstance(notifier._channel, TelegramAdapter)
+        assert isinstance(notifier._channel._transport, HttpxTelegramTransport)
+
+        rt = SimpleNamespace(settings=SimpleNamespace(ambient=configured))
+        daemon = Daemon(rt)  # type: ignore[arg-type]
+        resolved = daemon._resolve_notifier()
+        assert resolved is not None
+        assert isinstance(resolved._channel, TelegramAdapter)
+        assert isinstance(resolved._channel._transport, HttpxTelegramTransport)
+
+    def test_build_default_push_notifier_keeps_unconfigured_transport_none(
+        self,
+    ) -> None:
+        from paa.ambient.channels import TelegramAdapter
+        from paa.ambient.notify import build_default_push_notifier
+
+        unconfigured = AmbientSettings(enabled=True)
+        notifier = build_default_push_notifier(unconfigured)
+        assert isinstance(notifier._channel, TelegramAdapter)
+        assert notifier._channel._transport is None
+
+    def test_daemon_reuses_runtime_push_notifier(self) -> None:
+        shared = PushNotifier(_ambient(), _RecordingChannel(), clock=lambda: NOON)
+        rt = SimpleNamespace(push_notifier=shared)
+        daemon = Daemon(rt)  # type: ignore[arg-type]
+        assert daemon._resolve_notifier() is shared
+
+    async def test_notify_async_runs_channel_send_off_event_loop_thread(self) -> None:
+        import threading
+
+        loop_thread = threading.get_ident()
+        send_threads: list[int] = []
+
+        class _ThreadRecordingChannel(_RecordingChannel):
+            def send(self, message: str) -> SendResult:
+                send_threads.append(threading.get_ident())
+                return super().send(message)
+
+        channel = _ThreadRecordingChannel()
+        notifier = PushNotifier(_ambient(), channel, clock=lambda: NOON)
+        outcome = await notifier.notify_async("failure", "offloaded")
+        assert outcome.pushed is True
+        assert send_threads and send_threads[0] != loop_thread

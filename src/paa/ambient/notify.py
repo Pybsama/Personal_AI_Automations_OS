@@ -24,6 +24,7 @@ refusal.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,7 +32,14 @@ from typing import Final
 
 import structlog
 
-from paa.ambient.channels import CHANNEL_UNCONFIGURED, TRANSPORT_ERROR, ChannelAdapter, SendResult
+from paa.ambient.channels import (
+    CHANNEL_UNCONFIGURED,
+    TRANSPORT_ERROR,
+    ChannelAdapter,
+    HttpxTelegramTransport,
+    SendResult,
+    TelegramAdapter,
+)
 from paa.ambient.intake import DECISION_TASK_CREATED
 from paa.ambient.schedule import in_quiet_hours
 from paa.config import AmbientSettings
@@ -46,6 +54,7 @@ __all__ = [
     "DigestUndecidedEntry",
     "PushNotifier",
     "PushOutcome",
+    "build_default_push_notifier",
     "build_digest",
     "emit_push",
     "should_push",
@@ -231,6 +240,32 @@ class PushNotifier:
             correlation_id=correlation_id,
             now=now,
         )
+
+    async def notify_async(
+        self,
+        case: str,
+        message: str,
+        *,
+        correlation_id: str | None = None,
+    ) -> PushOutcome:
+        """Async variant of :meth:`notify` offloading channel I/O to a thread."""
+        return await asyncio.to_thread(
+            self.notify,
+            case,
+            message,
+            correlation_id=correlation_id,
+        )
+
+
+def build_default_push_notifier(settings: AmbientSettings) -> PushNotifier:
+    """Build the default Telegram-backed :class:`PushNotifier` from settings.
+
+    Constructs :class:`HttpxTelegramTransport` only when ``bot_token`` is
+    configured so an unconfigured channel stays structurally offline.
+    """
+    tg = settings.telegram
+    transport = HttpxTelegramTransport(bot_token=tg.bot_token) if tg.bot_token else None
+    return PushNotifier(settings, TelegramAdapter(tg, transport=transport))
 
 
 # ---------------------------------------------------------------------------

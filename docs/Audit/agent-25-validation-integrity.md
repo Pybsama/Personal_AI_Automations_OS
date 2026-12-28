@@ -582,7 +582,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security (fail-open posture)
 - Component: runtime
-- Location: src/paa/runtime.py:1628-1629 (`except Exception: log.warning("runtime.validator_unavailable")`
+- Location: src/paa/runtime.py:2022-2023 (`except Exception: log.warning("runtime.validator_unavailable")`
   — the critic then runs with `validation_engine=None`; reasoning.py:280-281 treats a None
   validator as "pass deterministic stage")
 - Root cause: import/construction failure of first-party validation code is absorbed as a

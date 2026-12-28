@@ -235,7 +235,7 @@ class Daemon:
             except Exception as exc:
                 redacted_error = redact(str(exc))
                 log.error("daemon.task_failed", correlation_id=cid, error=redacted_error)
-                self._emit_push(
+                await self._emit_push(
                     "failure",
                     f"Task {cid} failed: {redacted_error}",
                     correlation_id=str(cid),
@@ -729,7 +729,7 @@ class Daemon:
             cid = verdict.correlation_id
             if cid != self._last_stalled_cid:
                 self._last_stalled_cid = cid
-                self._emit_push(
+                await self._emit_push(
                     "blocked_on_operator",
                     f"Watchdog {verdict.render()}",
                     correlation_id=cid,
@@ -739,34 +739,34 @@ class Daemon:
         return verdict
 
     def _resolve_notifier(self) -> PushNotifier | None:
-        """Return the injected notifier or build the default Telegram one."""
+        """Return the injected/runtime notifier or build the default Telegram one."""
         if self._notifier is not None:
+            return self._notifier
+        from paa.ambient.notify import PushNotifier, build_default_push_notifier
+
+        shared = getattr(self._rt, "push_notifier", None)
+        if isinstance(shared, PushNotifier):
+            self._notifier = shared
             return self._notifier
         settings = getattr(self._rt, "settings", None)
         if settings is None:
             return None
-        from paa.ambient.channels import TelegramAdapter
-        from paa.ambient.notify import PushNotifier
-
-        self._notifier = PushNotifier(
-            settings.ambient,
-            TelegramAdapter(settings.ambient.telegram),
-        )
+        self._notifier = build_default_push_notifier(settings.ambient)
         return self._notifier
 
-    def _emit_push(
+    async def _emit_push(
         self,
         case: str,
         message: str,
         *,
         correlation_id: str | None = None,
     ) -> PushOutcome | None:
-        """Emit one push event without ever crashing the calling loop."""
+        """Emit one push event off the event loop without crashing the calling loop."""
         notifier = self._resolve_notifier()
         if notifier is None:
             return None
         try:
-            return notifier.notify(
+            return await notifier.notify_async(
                 case,
                 message,
                 correlation_id=correlation_id,

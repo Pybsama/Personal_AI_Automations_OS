@@ -1084,10 +1084,12 @@ class ChiefOrchestrator:
             discriminator=discriminator,
         )
         if not already_open and self._push_notifier is not None:
+            from paa.models.base import redact
+
             reason = payload.get("reason")
-            detail = f" ({reason})" if isinstance(reason, str) and reason else ""
+            detail = f" ({redact(reason)})" if isinstance(reason, str) and reason else ""
             try:
-                self._push_notifier.notify(
+                await self._push_notifier.notify_async(
                     "needs_approval",
                     (
                         f"Approval needed for {ctx.correlation_id} "

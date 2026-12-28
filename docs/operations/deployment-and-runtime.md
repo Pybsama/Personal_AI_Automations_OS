@@ -34,7 +34,7 @@ Programmatic: `Runtime.build()` (`src/paa/runtime.py:1395`):
 4. Model router built (or a `model_adapter` injected); `RouterModelAdapter`
    wraps it.
 5. Optional backends: `_try_vector`, `_try_graph`, `_try_queue` — degrade, never
-   raise (`runtime.py:1653-1676`).
+   raise (`runtime.py:1654-1684`).
 6. `_build_agents()` constructs planner, policy, worker, critic, context
    builders, router (`runtime.py:1975`).
 7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1913`).

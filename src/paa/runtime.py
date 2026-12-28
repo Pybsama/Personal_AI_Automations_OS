@@ -1578,13 +1578,9 @@ class Runtime:
                 db, settings
             )
 
-            from paa.ambient.channels import TelegramAdapter
-            from paa.ambient.notify import PushNotifier
+            from paa.ambient.notify import build_default_push_notifier
 
-            push_notifier = PushNotifier(
-                settings.ambient,
-                TelegramAdapter(settings.ambient.telegram),
-            )
+            push_notifier = build_default_push_notifier(settings.ambient)
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1642,6 +1638,11 @@ class Runtime:
             with contextlib.suppress(Exception):
                 await db.close()
             raise
+
+    @property
+    def push_notifier(self) -> Any:
+        """The shared ambient push notifier wired into the orchestrator."""
+        return getattr(self.orchestrator, "_push_notifier", None)
 
 
 # ---------------------------------------------------------------------------
