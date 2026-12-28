@@ -186,7 +186,11 @@ def observe(
             console.print(f"[red]--env expects KEY=VAL, got {item!r}[/red]")
             raise typer.Exit(2)
         key, _, val = item.partition("=")
-        if not key or key.upper() in _RESERVED_CHILD_ENV:
+        # Blank keys (empty or whitespace-only) join the reserved refusal —
+        # the same blank-key rule ``build_child_env`` owns at the boundary
+        # (#338), surfaced here at the door as a usage error rather than a
+        # SandboxError at spawn.
+        if not key.strip() or key.upper() in _RESERVED_CHILD_ENV:
             console.print(
                 f"[red]--env refuses reserved child key {key!r}[/red] — "
                 "the sandbox owns PATH, HOME, temp and loader variables"

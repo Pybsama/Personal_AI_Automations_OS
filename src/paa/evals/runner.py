@@ -568,10 +568,15 @@ class EvalRunner:
         self._ledger = ledger
         self._policy = policy or EVAL_POLICY
         # Extra env every harness receives, merged over the adapter's own.
-        # The test seam: a run under an interpreter whose ``paa`` resolves
-        # elsewhere (an editable install pointing at another checkout)
-        # forwards ``PYTHONPATH`` here so the spawned proxy grandchild
-        # imports the same tree the scorer did. Production passes nothing.
+        # The old test seam (forwarding ``PYTHONPATH`` so the spawned proxy
+        # grandchild imported the same tree the scorer did) died at #338:
+        # ``build_child_env`` refuses ``PYTHONPATH`` in ``spec.env``, so
+        # nothing here can name an import path — the mediated grandchild
+        # runs as THIS interpreter and imports the ``paa`` that interpreter
+        # resolves, i.e. the environment's install. In the suite that is
+        # the editable venv ``src_on_path()`` documents
+        # (``tests/evals/conftest.py`` — the seam is now only the backend
+        # pin). Production passes nothing.
         self._child_env = dict(child_env) if child_env else {}
 
     def eval_dir_for(self, eval_id: str) -> Path:

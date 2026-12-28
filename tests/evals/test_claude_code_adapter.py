@@ -112,8 +112,11 @@ def _spawn_launcher(
     env["PAA_RECORD_RUN_DIR"] = str(run_dir)
     env["PAA_EVAL_HARNESS_RANGE"] = CLAUDE_CODE.version_range
     # The launcher imports the registry's own version grammar (design D1-A:
-    # one parser, two call sites), so it needs this checkout importable — the
-    # same seam the runner forwards to the sandbox's children.
+    # one parser, two call sites), so it needs this checkout importable. This
+    # is a raw ``subprocess.run`` env, NOT the sandbox's spec.env —
+    # ``build_child_env`` refuses ``PYTHONPATH`` there (#338), so the
+    # runner's children import the environment's installed ``paa`` and this
+    # probe sets the import path by hand.
     env["PYTHONPATH"] = src_dir()
     if not missing_bin:
         env["PAA_EVAL_HARNESS_BIN"] = str(stub)

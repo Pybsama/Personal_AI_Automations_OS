@@ -221,13 +221,15 @@ def _mcp_config_json(run_dir: str) -> str:
     The recorded_fake precedent's proxy stanza (``evals/harnesses/
     recorded_fake.py``), in the vendor's own config shape: the proxy command
     is this checkout's CLI under THIS interpreter, because the child PATH is
-    the sandbox's minimal three-dir PATH and the runner's child env forwards
-    what the grandchild needs to import the same tree the scorer did. The
-    command carries ``-u`` (issue #370): the proxy grandchild's stdout is
-    the NDJSON protocol stream the vendor reads frame by frame, so the
-    interpreter must not block-buffer a reply on it. The config carries NO
-    secrets — only a command and argv — and lands in the run dir, never the
-    workspace.
+    the sandbox's minimal three-dir PATH — and no import path is forwarded
+    anymore: ``build_child_env`` refuses ``PYTHONPATH`` in ``spec.env``
+    (#338), so the grandchild imports whatever ``paa`` THIS interpreter
+    resolves — the environment's install (the suite's editable venv), which
+    is the same tree the scorer imported. The command carries ``-u``
+    (issue #370): the proxy grandchild's stdout is the NDJSON protocol
+    stream the vendor reads frame by frame, so the interpreter must not
+    block-buffer a reply on it. The config carries NO secrets — only a
+    command and argv — and lands in the run dir, never the workspace.
     """
     config = {
         "mcp": {

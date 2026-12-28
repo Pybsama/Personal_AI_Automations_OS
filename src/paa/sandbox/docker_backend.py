@@ -997,9 +997,12 @@ class DockerSandbox(Sandbox):
             # (drive letters, backslashes) — unusable in a Linux container
             # and a leak of the host toolchain's shape. PATH cannot join
             # the strip set above: a Linux container needs one, so the
-            # Windows-shaped value is *remapped*. A PATH the caller
-            # allowlisted deliberately (``spec.env``) is not
-            # Windows-shaped and passes through untouched.
+            # Windows-shaped value is *remapped*. Only the sandbox's own
+            # bootstrap PATH can land here: since #338, ``build_child_env``
+            # refuses a caller-supplied ``PATH`` in ``spec.env`` at the
+            # boundary, so the old "a PATH the caller allowlisted
+            # deliberately passes through untouched" case no longer exists
+            # — what reaches this remap is always the built value.
             child_env["PATH"] = _CONTAINER_DEFAULT_PATH
         # A Windows host's ``build_child_env`` takes the Windows branch, which
         # points TEMP/TMP at the workspace instead of HOME/TMPDIR (the scratch

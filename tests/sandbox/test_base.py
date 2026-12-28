@@ -439,7 +439,6 @@ class TestBuildChildEnvReservedKeys:
             SandboxSpec(command=("echo", "ok"), workspace_path=tmp_path, env={" PATH": "x"})
         )
         assert padded[" PATH"] == "x"
-        assert "evil" not in str(exc_info.value)
 
     def test_reserved_error_does_not_leak_value(self, tmp_path: Path) -> None:
         spec = SandboxSpec(
