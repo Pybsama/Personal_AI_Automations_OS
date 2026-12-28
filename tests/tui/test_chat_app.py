@@ -2583,6 +2583,24 @@ async def test_escape_closes_tool_confirm_modal_and_refuses_without_cancelling_t
         assert results == [False, False]
         assert not turn_task_2.cancelled()
 
+        # With no modal open and focus in the composer, Esc still cancels _turn_task.
+        chat = app.chat_screen
+        assert chat is not None
+        chat.prompt.focus()
+        pending = asyncio.Event()
+
+        async def _park_turn() -> None:
+            await pending.wait()
+
+        turn_task_3: asyncio.Task[None] = asyncio.create_task(_park_turn())
+        app._turn_task = turn_task_3
+        await pilot.pause()
+        assert not isinstance(app.screen, ToolConfirmModal)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert turn_task_3.cancelled()
+
 
 async def test_theme_save_with_opt_in_persists_the_choice(
     paa_home: Path,
