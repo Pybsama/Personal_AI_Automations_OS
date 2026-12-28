@@ -721,9 +721,16 @@ class ChatExtensionSurface:
             # ``installed/..`` would scan outside the staging root.
             return None
         name_root = self.installed_root / skill_name
-        if not name_root.is_dir():
+        if name_root.is_symlink() or not name_root.is_dir():
             return None
-        versions = [child for child in name_root.iterdir() if child.is_dir()]
+        root_resolved = self.installed_root.resolve()
+        versions = [
+            child
+            for child in name_root.iterdir()
+            if child.is_dir()
+            and not child.is_symlink()
+            and child.resolve().is_relative_to(root_resolved)
+        ]
         if not versions:
             return None
         return max(versions, key=_staged_version_key)
@@ -800,6 +807,27 @@ class ChatExtensionSurface:
                 skill_name=package_name,
                 version=version,
             )
+        if sig_state is SignatureState.UNTRUSTED_KEY:
+            sig = str(row["signature"] or "")
+            pub_key = str(row["publisher_key"] or "")
+            if (
+                manifest.signature != sig
+                or manifest.publisher_key != pub_key
+            ):
+                raise SkillContractError(
+                    "marketplace record signature fields disagree with manifest",
+                    skill_name=package_name,
+                    version=version,
+                )
+            raise SkillContractError(
+                "marketplace package is signed by an untrusted key",
+                skill_name=package_name,
+                version=version,
+            )
+        # Note: SignatureState.UNVERIFIED is permitted here so that the
+        # explicit two-step flow ``install --allow-unverified --no-activate``
+        # followed by ``paa skills activate`` continues to work; the bytes
+        # are still bound to the recorded manifest digest below.
         if sig_state is SignatureState.VALID:
             sig = str(row["signature"] or "")
             pub_key = str(row["publisher_key"] or "")
@@ -828,12 +856,7 @@ class ChatExtensionSurface:
                     version=version,
                 )
 
-        if stored_hash.startswith("v2:"):
-            computed = SkillPackage.hash_files(files)
-        else:
-            computed = SkillPackage._hash_files_v1(files)
-
-        if not hmac.compare_digest(computed, stored_hash):
+        if not SkillPackage(manifest, files).verify_content_hash():
             raise SkillContractError(
                 "staged skill bytes do not match recorded marketplace content_hash",
                 skill_name=package_name,
