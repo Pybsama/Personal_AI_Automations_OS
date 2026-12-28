@@ -326,13 +326,17 @@ def apply_event(state: TaskProjection, event: LedgerEvent) -> TaskProjection:
             # (terminal, never resumed), but the projection must not misstate
             # a step's history (#323).
             discriminator = event.discriminator
-            if discriminator is not None and discriminator.startswith("step-"):
-                if (
+            if (
+                discriminator is not None
+                and discriminator.startswith("step-")
+                and (
                     sa := _record_step_attempt(
                         state.step_attempts, payload, event.attempt, discriminator
                     )
-                ) is not None:
-                    updates["step_attempts"] = sa
+                )
+                is not None
+            ):
+                updates["step_attempts"] = sa
 
         case EventType.CRITIQUE_CONCLUDED:
             updates["validation_verdict"] = payload.get("verdict")
