@@ -822,18 +822,20 @@ def build_child_env(
     # case-insensitively ensures no caller can overwrite PATH, HOME, TMPDIR,
     # loader hooks, PYTHONPATH, or PAA_RECURSION_DEPTH even if an outer door
     # forgets to pre-filter.
-    reserved = sorted(k for k in spec.env if k.upper() in RESERVED_CHILD_ENV)
-    if reserved:
+    bad_keys = sorted(
+        k for k in spec.env if not k.strip() or k.strip().upper() in RESERVED_CHILD_ENV
+    )
+    if bad_keys:
         raise SandboxError(
-            f"reserved child env key(s) refused at sandbox boundary: {', '.join(reserved)}",
-            keys=reserved,
+            "reserved or blank child env key(s) refused at sandbox boundary: "
+            f"{', '.join(repr(k) for k in bad_keys)}",
+            keys=bad_keys,
         )
 
     # Caller allowlist wins for non-reserved keys — passing a secret
     # deliberately is the supported way to give a workload a credential it
     # genuinely needs.
     env.update(spec.env)
-    env[RECURSION_DEPTH_ENV] = str(child_depth)
     return env
 
 

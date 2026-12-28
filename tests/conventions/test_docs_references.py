@@ -258,7 +258,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
         "src/paa/tui/chat/console.py:359",
         "SkillRegistry(self._db).list_active()",
     ),
-    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:915", "async def open("),
+    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:917", "async def open("),
     (
         "docs/MCP_AND_PLUGINS.md",
         "src/paa/skills/adapters/mcp.py:315",

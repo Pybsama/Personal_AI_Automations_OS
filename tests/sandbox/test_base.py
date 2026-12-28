@@ -1,4 +1,3 @@
-
 """The sandbox's self-report, rendered once for every surface.
 
 ``paa doctor`` (CLI) and the TUI dashboard both show what the sandbox backend
@@ -352,7 +351,6 @@ def test_a_backend_that_omits_the_containment_fact_gets_no_row() -> None:
     assert "containment" not in dict(rows)
 
 
-
 class TestBuildChildEnvReservedKeys:
     """build_child_env refuses RESERVED_CHILD_ENV at the owning boundary (#338)."""
 
@@ -407,3 +405,40 @@ class TestBuildChildEnvReservedKeys:
         assert env["CUSTOM_FLAG"] == "1"
         assert "PATH" in env
         assert "PAA_RECURSION_DEPTH" in env
+
+    def test_empty_value_for_reserved_key_is_still_refused(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"PATH": "", "LD_PRELOAD": ""})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == ["LD_PRELOAD", "PATH"]
+
+    def test_duplicate_case_reserved_keys_both_reported(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"path": "/a", "PATH": "/b"})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == ["PATH", "path"]
+
+    def test_blank_and_padded_reserved_keys_refused(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"": "x", " PATH ": "evil"})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == ["", " PATH "]
+        assert "evil" not in str(exc_info.value)
+
+    def test_reserved_error_does_not_leak_value(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"ld_preload": "/tmp/evil.so"})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert "evil" not in str(exc_info.value)
