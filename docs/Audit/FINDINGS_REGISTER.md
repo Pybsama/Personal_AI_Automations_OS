@@ -7,7 +7,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | ID | Severity | Category | Component | Location | Confidence | Verification | Status |
 |---|---|---|---|---|---|---|---|
 | F-25-01 | Critical | security | coder/git_integrity + coder/git_tools | src/paa/coder/git_integrity.py:182-204 (probe scope: `git config --local --list` | confirmed | CONFIRMED Critical (orchestrator: --local probe vs config.worktree; docstring admits filter exposure) | OPEN |
-| F-02-01 | High | correctness | agents/pipelines (orchestrator → WorkerC | src/paa/agents/reasoning.py:459; src/paa/agents/orchestrator.py:709-717; src/paa | confirmed | CONFIRMED (agent-27; second site agent-16 F-16-09) | OPEN |
+| F-02-01 | High | correctness | agents/pipelines (orchestrator → WorkerC | src/paa/agents/reasoning.py:459; src/paa/agents/orchestrator.py:716-724; src/paa | confirmed | CONFIRMED (agent-27; second site agent-16 F-16-09) | OPEN |
 | F-03-01 | High | correctness / consistency | paa.ledger.events ↔ paa.storage.relation | src/paa/ledger/events.py:41-66 (`canonical_json` + `_json_fallback`), src/paa/le | confirmed | CONFIRMED, latent (agent-27; downgrade proposed to Medium) | OPEN |
 | F-04-01 | High | correctness / performance | ledger.recovery, ledger.store | `src/paa/ledger/store.py:379-391` (`open_correlations`: `WHERE is_terminal = 0 O | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-04-02 (merged alias — see canonical) | High | consistency / docs | ledger.recovery, runtime wiring | `src/paa/runtime.py:685-690` (`RecoveryEngine(ledger, db, requeuer=queue, ...)`  | confirmed | CONFIRMED (agent-27; 4 discoverers) | OPEN |
@@ -70,7 +70,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-05-03 | Medium | security | agents/policy.py (LOCKDOWN check) + sand | src/paa/agents/policy.py:86-88 (`_NET_PATTERNS = requests\.|urllib|httpx\.|socke | confirmed | not individually verified | OPEN |
 | F-05-04 | Medium | security/consistency | ledger/mandate.py consumers (runtime.py, | src/paa/ledger/mandate.py:161-162 (Scope: workspace, permission_mode, budget, pi | confirmed | not individually verified | OPEN |
 | F-05-05 | Medium | security/consistency | ledger/mandate.py + runtime.py + orchest | src/paa/runtime.py:326-334 (the only hash comparison, in `submit`); src/paa/daem | confirmed | not individually verified | OPEN |
-| F-05-06 | Medium | security/auditing | agents/orchestrator.py + api/app.py (+ c | src/paa/agents/orchestrator.py:786-857 (`clear_human_gate` payload = `{resume_ph | confirmed | not individually verified | OPEN |
+| F-05-06 | Medium | security/auditing | agents/orchestrator.py + api/app.py (+ c | src/paa/agents/orchestrator.py:793-864 (`clear_human_gate` payload = `{resume_ph | confirmed | not individually verified | OPEN |
 | F-05-07 (merged alias — see canonical) | Medium | security/attestation | attest/bundle.py + observe/bundle.py | src/paa/attest/bundle.py:465-506 (`_observe_evidence` checks phase/tier/resume o | confirmed | not individually verified | OPEN |
 | F-05-08 | Medium | auditing/consistency | coder/pipeline.py + cli/pipeline.py | src/paa/cli/pipeline.py:589-596 (facade built with `call_journal` but no `tool_j | confirmed | not individually verified | OPEN |
 | F-06-01 | Medium | security / consistency (effective-vs-req | paa.sandbox.wsl_backend | src/paa/sandbox/wsl_backend.py:128-129 (static `isolation_level`), 310–323 (unsh | confirmed | CONFIRMED (agent-27 spot) | OPEN |
@@ -193,9 +193,9 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-02-04 | Low | correctness | agents/delegation | src/paa/agents/delegation.py:104-113 (`projected = self._node_count + 1` on ever | confirmed | not individually verified | OPEN |
 | F-02-05 | Low | roadmap gap | thread/engine + thread/record + cli/thre | src/paa/thread/record.py:71-80 (`ThreadStatus`); src/paa/thread/engine.py:450-456 | confirmed | not individually verified | OPEN |
 | F-02-06 | Low | consistency | thread/engine + thread/journal | src/paa/thread/engine.py:570-582 (journal `segment_started` → `open_segment` → ` | confirmed | not individually verified | OPEN |
-| F-02-08 | Low | consistency | agents/orchestrator | src/paa/agents/orchestrator.py:646-662 (`STATE_ROLLBACK_TRIGGERED`, `attempt=0`, | confirmed | not individually verified | OPEN |
+| F-02-08 | Low | consistency | agents/orchestrator | src/paa/agents/orchestrator.py:646-669 (`STATE_ROLLBACK_TRIGGERED`, `attempt=0`, | confirmed | not individually verified | OPEN |
 | F-02-09 (merged alias — see canonical) | Low | correctness | agents/policy | src/paa/agents/policy.py:208 (`self._rule_cache: … | None = None`), 267–278 (`_l | confirmed | not individually verified | OPEN |
-| F-02-10 | Low | consistency (migration edge) | agents/orchestrator | src/paa/agents/orchestrator.py:841-856 (release emits `attempt=state.attempts`,  | likely | not individually verified | OPEN |
+| F-02-10 | Low | consistency (migration edge) | agents/orchestrator | src/paa/agents/orchestrator.py:848-863 (release emits `attempt=state.attempts`,  | likely | not individually verified | OPEN |
 | F-02-11 | Low | improvement | thread/handoff + cli/thread | src/paa/thread/handoff.py:298-323 (`read_packet`) and docstring claim at 8–11 (" | confirmed | not individually verified | OPEN |
 | F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:485-509 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |
 | F-02-13 | Low | testing | tests/agents, tests/effects, tests/threa | tests/agents/test_orchestrator.py:1312-1326 (`TestResume` runs the task once and | confirmed | not individually verified | OPEN |

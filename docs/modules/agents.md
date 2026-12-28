@@ -56,7 +56,7 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
   (default 2, `src/paa/agents/orchestrator.py:197`).
 - `_commit` (`src/paa/pipelines/builtin.py:702`) — `MUTATION_COMMITTED` (terminal).
 
-`mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:786`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:875`) runs
+`mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:793`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:882`) runs
 recovery.
 
 ### `reasoning.py` — planner, critic, router, worker

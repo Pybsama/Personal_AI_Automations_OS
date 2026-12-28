@@ -22,7 +22,7 @@ All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`)
 `run(correlation_id)` calls `project(self._ledger, correlation_id)`
 (`src/paa/agents/orchestrator.py:582`). If the projection is terminal, it returns immediately
 (`src/paa/agents/orchestrator.py:582`). Otherwise it builds an `AgentContext` from the
-modality profile (`_context_for`, `src/paa/agents/orchestrator.py:709`).
+modality profile (`_context_for`, `src/paa/agents/orchestrator.py:716`).
 
 ## Phase 2 — Hydrate context
 
@@ -64,7 +64,7 @@ pipeline's `ctx.check_policy` reaches):
     (`src/paa/pipelines/builtin.py:626`).
   - Returns; phase becomes `BLOCKED` (terminal).
 - On `requires_human_gate`: emits `AWAITING_HUMAN_ATTESTATION`; phase parks
-  (`src/paa/agents/orchestrator.py:1072`). Never auto-clears across restart
+  (`src/paa/agents/orchestrator.py:1079`). Never auto-clears across restart
   (`ledger/replay.py:65`).
 - Otherwise emits `POLICY_CLEARED` with `risk_score` (`src/paa/pipelines/builtin.py:694`);
   phase becomes `EXECUTING`.
@@ -77,7 +77,7 @@ pipeline's `ctx.check_policy` reaches):
 ```
 for attempt in 0..max_step_retries:
     emit EXECUTION_STARTED {step_index, step, attempt, discriminator="step-N"}
-    → WorkerCell.handle (reasoning.py:592)
+    → WorkerCell.handle (reasoning.py:602)
         → SandboxSpec from modality profile (memory_mb, cpu_cores, timeout)
         → sandbox.run(spec) → SandboxResult
         → if exit_code != 0 or timed_out: AgentResult.failure
@@ -121,7 +121,7 @@ else (budget exhausted):
 | Human gate rejected | `HUMAN_GATE_REJECTED` | BLOCKED | Terminal |
 
 `EXECUTION_FAILED` is emitted by the `except PaaError` branch in `run()`
-(`src/paa/agents/orchestrator.py:662`), which re-projects and returns the error payload.
+(`src/paa/agents/orchestrator.py:669`), which re-projects and returns the error payload.
 
 ## Sequence diagram
 

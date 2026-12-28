@@ -100,8 +100,8 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   (`tests/ledger/test_mandate.py:928`, six tests + the gate-level pair in
   `tests/agents/test_policy.py`, commit 5701c7b0, task T-304) — and the one guarantee that
   wave 0 called MISSING: the grant-posture bound on resume landed at the run-context mint
-  (`src/paa/agents/orchestrator.py:709`, `_context_for`, with the pure grant-row ceiling
-  `src/paa/agents/orchestrator.py:2589`), and its strict-xfail pin was promoted to the plain
+  (`src/paa/agents/orchestrator.py:716`, `_context_for`, with the pure grant-row ceiling
+  `src/paa/agents/orchestrator.py:2599`), and its strict-xfail pin was promoted to the plain
   BLOCKED assertion `test_a_loosened_policy_does_not_widen_the_grants_posture`
   (`tests/ledger/test_mandate.py:1051`; commit 6044d951, task T-309).
 - **Decision (documented, T-304's Decision section, now fully in code):** stale policy at
@@ -116,7 +116,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
 - **Residual gaps + owners:** none — the last named gap (the stale `src/paa/ledger/mandate.py:51`
   docstring sentence) landed in the wave-3 improve pass (commit 742fd586, task T-311):
   the module docstring now states the reverse bound and points at the promoted pin
-  (`src/paa/ledger/mandate.py:51`; the bound itself at `src/paa/agents/orchestrator.py:709`,
+  (`src/paa/ledger/mandate.py:51`; the bound itself at `src/paa/agents/orchestrator.py:716`,
   its pin at `tests/ledger/test_mandate.py:1051`). The register's original row (NEED posted
   by T-309, owner "future wave") is retired; a future wave following it would have redone
   landed work.
