@@ -113,6 +113,14 @@ _DEFAULT_TIMEOUT: Final = 10.0
 #: Ledger refusal reasons are bounded, exactly as the MCP server bounds its own.
 _MAX_REASON_CHARS: Final = 200
 
+#: Streamed ``session/update`` kinds that are journalled in bounded form
+#: (issue #417). All other update kinds (notably ``agent_message_chunk``
+#: transcript chunks) stay excluded from the ledger per ADR-0046/ADR-0053.
+_TOOL_UPDATE_KINDS: Final = frozenset({"tool_call", "tool_call_update"})
+_MAX_UPDATE_FIELD_CHARS: Final = 128
+_MAX_UPDATE_TITLE_CHARS: Final = 160
+_MAX_UPDATE_PREVIEW_CHARS: Final = 240
+
 #: The permission-option kinds that carry an approval, and the reject kinds
 #: an allow verdict fails closed onto when the agent offered no allow door.
 #: The journal keys off the *selected* kind — a fail-closed selection is a
@@ -182,6 +190,7 @@ class AcpClient:
         # flood is counted in the log rather than re-observed line by line.
         self._refused_requests = 0
         self._dropped_updates = 0
+        self._tool_update_frames = 0
         # The one-turn-at-a-time rule, enforced: a second concurrent prompt on
         # one session would overwrite the first's update sink (and the first's
         # finally would delete the shared entry). The server front refuses the
@@ -508,8 +517,15 @@ class AcpClient:
             params = message.get("params")
             if not isinstance(params, dict):
                 return
+            ledger = getattr(self, "_ledger", None)
+            summary: dict[str, Any] | None = None
+            if ledger is not None:
+                summary = _summarize_tool_update(
+                    params,
+                    frame_count=getattr(self, "_tool_update_frames", 0) + 1,
+                )
             sink = self._update_sinks.get(str(params.get("sessionId") or ""))
-            if sink is None:
+            if sink is None and summary is None:
                 return
             if len(self._request_tasks) >= _MAX_AGENT_REQUESTS:
                 # Streamed updates are lossy data: past the bound the honest
@@ -523,9 +539,59 @@ class AcpClient:
                     in_flight=len(self._request_tasks),
                 )
                 return
-            task = asyncio.create_task(self._run_update_sink(sink, params))
+            if summary is not None:
+                self._tool_update_frames = getattr(self, "_tool_update_frames", 0) + 1
+            task = asyncio.create_task(self._handle_update(sink, params, summary))
             self._request_tasks.add(task)
             task.add_done_callback(self._request_tasks.discard)
+
+    async def _handle_update(
+        self,
+        sink: UpdateSink | None,
+        params: dict[str, Any],
+        summary: dict[str, Any] | None,
+    ) -> None:
+        """Journal a bounded tool-call summary (if any) and forward to ``sink``."""
+        if summary is not None:
+            await self._journal_tool_update(params, summary)
+        if sink is not None:
+            await self._run_update_sink(sink, params)
+
+    async def _journal_tool_update(
+        self, params: dict[str, Any], summary: dict[str, Any]
+    ) -> None:
+        """Write one bounded ``tool_call`` / ``tool_call_update`` summary via
+        the existing :class:`LedgerToolJournal` seam. Errors are logged, never
+        propagated — a journal failure on a streamed notification must not
+        abort the mediation."""
+        try:
+            encoded = canonical_json(summary)
+            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            preview = (
+                encoded
+                if len(encoded) <= _MAX_UPDATE_PREVIEW_CHARS
+                else encoded[: _MAX_UPDATE_PREVIEW_CHARS - 1] + "…"
+            )
+            tool_label = str(
+                summary.get("tool")
+                or summary.get("tool_call_id")
+                or summary["session_update"]
+            )
+            ctx = ToolCtx(
+                session_id=_journal_session_id(params),
+                call_id=uuid.uuid4().hex,
+                tool=tool_label,
+                args_sha256=digest,
+                args_preview_redacted=preview,
+                isolation_level=IsolationLevel.NONE,
+            )
+            journal = self._journal_for(ctx)
+            if journal is None:
+                return
+            await journal.before(ctx)
+            await journal.after(ctx, ok=True, result_sha=digest)
+        except Exception as exc:
+            log.warning("acp.client.tool_update_journal_error", error=str(exc))
 
     async def _run_update_sink(self, sink: UpdateSink, params: dict[str, Any]) -> None:
         """One streamed update to the caller's sink; a sink error is logged,
@@ -754,6 +820,44 @@ def _journal_session_id(params: dict[str, Any]) -> str:
     """
     raw = params.get("sessionId")
     return quote(str(raw) if raw else "acp", safe="")
+
+
+def _truncate_field(value: Any, max_chars: int) -> str | None:
+    """Return a bounded string representation, or ``None`` for absent/empty values."""
+    if value is None:
+        return None
+    text = str(value)
+    if not text:
+        return None
+    return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+
+
+def _summarize_tool_update(
+    params: dict[str, Any], *, frame_count: int
+) -> dict[str, Any] | None:
+    """Extract a bounded summary from a ``tool_call`` / ``tool_call_update`` frame.
+
+    Returns ``None`` for all non-tool update kinds so message chunks and other
+    transcript frames are never journalled (ADR-0046/ADR-0053). Raw inputs,
+    outputs, and content bodies are intentionally excluded.
+    """
+    inner = params.get("update")
+    if not isinstance(inner, dict):
+        return None
+    kind = inner.get("sessionUpdate")
+    if kind not in _TOOL_UPDATE_KINDS:
+        return None
+    raw_tool = inner.get("name")
+    if not raw_tool:
+        raw_tool = inner.get("tool")
+    return {
+        "session_update": kind,
+        "tool_call_id": _truncate_field(inner.get("toolCallId"), _MAX_UPDATE_FIELD_CHARS),
+        "tool": _truncate_field(raw_tool, _MAX_UPDATE_FIELD_CHARS),
+        "title": _truncate_field(inner.get("title"), _MAX_UPDATE_TITLE_CHARS),
+        "status": _truncate_field(inner.get("status"), _MAX_UPDATE_FIELD_CHARS),
+        "frame_count": frame_count,
+    }
 
 
 def _select_permission_option(
