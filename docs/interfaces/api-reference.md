@@ -58,7 +58,7 @@ minimal install.
    (`api/app.py:511`).
 2. `runtime.submit(goal, modality, required_slots, workspace_path,
    target_agent)` → writes `TASK_REQUESTED` + `TASK_QUEUED`, enqueues to the
-   queue, returns `correlation_id` (`src/paa/runtime.py:703`, `src/paa/agents/orchestrator.py:429`).
+   queue, returns `correlation_id` (`src/paa/runtime.py:704`, `src/paa/agents/orchestrator.py:430`).
 3. If `body.run` is true: `runtime.run(cid)` drives to terminal; returns
    `queued=False` and the final phase. Otherwise returns `queued=True`,
    `phase="QUEUED"`.
@@ -98,7 +98,7 @@ for the projection. Invalid UUID → 400.
 updated task status.
 
 Only an external caller reaches this; nothing in the automated path can clear
-its own gate (`src/paa/agents/orchestrator.py:707`).
+its own gate (`src/paa/agents/orchestrator.py:708`).
 
 ### `POST /tasks/{correlation_id}/correction`
 **Handler:** `api/app.py:177`

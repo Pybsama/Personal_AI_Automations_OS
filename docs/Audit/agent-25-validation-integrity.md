@@ -60,12 +60,12 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 
 ## Execution paths traced
 
-1. **Worker output → critic gate** (`src/paa/runtime.py:127-151 CriticValidatorAdapter.validate` →
+1. **Worker output → critic gate** (`src/paa/runtime.py:128-152 CriticValidatorAdapter.validate` →
    `src/paa/validation/engine.py:215-276 validate`): adapter maps the worker output dict onto a
    `ValidationArtifact` with `source_files`, `patch`, `payload(+schema)`,
    `workspace_path=settings.storage.workspace_root` — and **never** sets `run_tests` or
    `expected_manifest_hash`; `DeterministicValidationEngine()` is constructed with no sandbox
-   (`runtime.py:1673`), so `test_runner` is `None`. The wired gate therefore runs at most
+   (`runtime.py:1680`), so `test_runner` is `None`. The wired gate therefore runs at most
    schema → AST → patch. Check order and short-circuit semantics verified
    (`src/paa/validation/engine.py:228-259`); empty-artifact → FAIL verified (`src/paa/validation/engine.py:263-264`).
 2. **Critic consumption** (`reasoning.py:310-321 _deterministic`): catches any engine exception
@@ -339,7 +339,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: consistency
 - Component: validation/engine + runtime
-- Location: src/paa/runtime.py:118-124 (adapter builds `ValidationArtifact` from five keys
+- Location: src/paa/runtime.py:119-125 (adapter builds `ValidationArtifact` from five keys
   only), :933-938 (`DeterministicValidationEngine()` with no `sandbox` → `test_runner=None` at
   src/paa/validation/engine.py:212); src/paa/validation/engine.py:245-249 (`run_tests` branch), :377-398 (drift check)
 - Root cause: the adapter predates (or never grew) the two artifact fields; the engine's
@@ -582,7 +582,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security (fail-open posture)
 - Component: runtime
-- Location: src/paa/runtime.py:2022-2023 (`except Exception: log.warning("runtime.validator_unavailable")`
+- Location: src/paa/runtime.py:2029-2030 (`except Exception: log.warning("runtime.validator_unavailable")`
   — the critic then runs with `validation_engine=None`; reasoning.py:280-281 treats a None
   validator as "pass deterministic stage")
 - Root cause: import/construction failure of first-party validation code is absorbed as a

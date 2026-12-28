@@ -42,7 +42,7 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 
 ### `orchestrator.py` — Chief Orchestrator
 `run(cid)` projects the lineage; if terminal, returns immediately
-(`src/paa/agents/orchestrator.py:427`). Phases:
+(`src/paa/agents/orchestrator.py:428`). Phases:
 - `_hydrate` (`src/paa/pipelines/builtin.py:883`) — context builder; parks on
   `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:842`).
 - `_plan` (`src/paa/pipelines/builtin.py:959`) — planner; SIMPLE bypasses model
@@ -53,10 +53,10 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
   `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:694`).
 - `_execute_steps` (`src/paa/pipelines/builtin.py:993`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
-  (default 2, `src/paa/agents/orchestrator.py:197`).
+  (default 2, `src/paa/agents/orchestrator.py:198`).
 - `_commit` (`src/paa/pipelines/builtin.py:702`) — `MUTATION_COMMITTED` (terminal).
 
-`mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:786`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:875`) runs
+`mediate_delegation()` (`src/paa/agents/orchestrator.py:578`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:787`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:876`) runs
 recovery.
 
 ### `reasoning.py` — planner, critic, router, worker
@@ -109,16 +109,16 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 | Component | Relationship | Why | Source |
 |---|---|---|---|
 | `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:937`, `:994`, `:1029`, `:1132` |
-| `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |
+| `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:578` |
 | `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
-| `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
+| `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:180` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |
 | `Context builders` → `Database`/vector/graph | fetch facts/semantic/graph | Build context packet | `context_agents.py:177`, `:277`, `:426` |
-| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1975` |
+| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1982` |
 
 ## Runtime behavior
 
-- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1975`).
+- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1982`).
 - Each `Agent.run()` is async, applies cross-cutting guarantees, returns
   `AgentResult`.
 - Delegation is mediated, non-blocking at topology level (DAG wait graph).
@@ -140,7 +140,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 - Changing an agent's `handle()` signature breaks the `Agent` ABC contract
   (`src/paa/agents/base.py:298`).
 - Adding a delegation requires `can_delegate = True` and orchestrator
-  registration (`agents/base.py:308`, `src/paa/agents/orchestrator.py:230`).
+  registration (`agents/base.py:308`, `src/paa/agents/orchestrator.py:231`).
 - Changing `TERMINAL_EVENTS` affects recovery scanning (`core/types.py:273`,
   `ledger/store.py:304`).
 - Tests: `tests/agents/` (70 tests per README).
@@ -149,7 +149,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 
 - `src/paa/agents/specialists/` is an empty package (`AGENTS.md:146`).
 - Router is optional; when absent, `_classify()` heuristic picks modality
-  (`src/paa/agents/orchestrator.py:402`).
+  (`src/paa/agents/orchestrator.py:403`).
 - Deterministic planner fallback is crude (splits on conjunctions).
 
 ## Related documents

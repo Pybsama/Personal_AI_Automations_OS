@@ -63,6 +63,7 @@ from paa.pipelines.builtin import (
 )
 
 if TYPE_CHECKING:
+    from paa.ambient.notify import PushNotifier
     from paa.context.allocator import AllocationResult
     from paa.ledger.store import LedgerStore
 
@@ -246,7 +247,7 @@ class ChiefOrchestrator:
         tracer: Tracer | None = None,
         subagent_registry: SubagentRegistry | None = None,
         package_trust_boundary: PackageTrustBoundary | None = None,
-        push_notifier: Any = None,
+        push_notifier: PushNotifier | None = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue

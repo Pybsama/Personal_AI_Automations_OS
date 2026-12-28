@@ -15,14 +15,14 @@ outcome through the backend. It reflects the actual execution order in
 | Daemon dispatch loop | `daemon.py:180` | `_claim_and_run()` → `Runtime.run(cid)` |
 | Recovery requeue | `recovery.py:1966` | `_requeue()` → queue → daemon dispatch |
 
-All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`).
+All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:583`).
 
 ## Phase 1 — Project existing state
 
 `run(correlation_id)` calls `project(self._ledger, correlation_id)`
-(`src/paa/agents/orchestrator.py:582`). If the projection is terminal, it returns immediately
-(`src/paa/agents/orchestrator.py:582`). Otherwise it builds an `AgentContext` from the
-modality profile (`_context_for`, `src/paa/agents/orchestrator.py:709`).
+(`src/paa/agents/orchestrator.py:583`). If the projection is terminal, it returns immediately
+(`src/paa/agents/orchestrator.py:583`). Otherwise it builds an `AgentContext` from the
+modality profile (`_context_for`, `src/paa/agents/orchestrator.py:710`).
 
 ## Phase 2 — Hydrate context
 
@@ -64,7 +64,7 @@ pipeline's `ctx.check_policy` reaches):
     (`src/paa/pipelines/builtin.py:626`).
   - Returns; phase becomes `BLOCKED` (terminal).
 - On `requires_human_gate`: emits `AWAITING_HUMAN_ATTESTATION`; phase parks
-  (`src/paa/agents/orchestrator.py:1072`). Never auto-clears across restart
+  (`src/paa/agents/orchestrator.py:1073`). Never auto-clears across restart
   (`ledger/replay.py:65`).
 - Otherwise emits `POLICY_CLEARED` with `risk_score` (`src/paa/pipelines/builtin.py:694`);
   phase becomes `EXECUTING`.
@@ -121,7 +121,7 @@ else (budget exhausted):
 | Human gate rejected | `HUMAN_GATE_REJECTED` | BLOCKED | Terminal |
 
 `EXECUTION_FAILED` is emitted by the `except PaaError` branch in `run()`
-(`src/paa/agents/orchestrator.py:662`), which re-projects and returns the error payload.
+(`src/paa/agents/orchestrator.py:663`), which re-projects and returns the error payload.
 
 ## Sequence diagram
 

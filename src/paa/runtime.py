@@ -31,7 +31,7 @@ import math
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
@@ -74,6 +74,7 @@ from paa.storage.relational.base import RelationalBackend
 
 if TYPE_CHECKING:
     from paa.agents.base import Agent
+    from paa.ambient.notify import PushNotifier
     from paa.ledger.replay import TaskProjection
     from paa.models.router import EscalatingModelRouter
 
@@ -1640,9 +1641,15 @@ class Runtime:
             raise
 
     @property
-    def push_notifier(self) -> Any:
+    def push_notifier(self) -> PushNotifier | None:
         """The shared ambient push notifier wired into the orchestrator."""
-        return getattr(self.orchestrator, "_push_notifier", None)
+        # ``getattr`` with a default rather than direct attribute access:
+        # hosts and tests may hand the runtime a duck-typed orchestrator
+        # whose ``_push_notifier`` was never set — the annotation is the
+        # callers' contract, and the read itself must not crash a stub.
+        return cast(
+            "PushNotifier | None", getattr(self.orchestrator, "_push_notifier", None)
+        )
 
 
 # ---------------------------------------------------------------------------
