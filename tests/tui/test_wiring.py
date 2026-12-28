@@ -432,7 +432,7 @@ class TestWithNaming:
         from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
         from paa.coder.workspace import Workspace
 
-        async def _confirm(name: str, args: dict[str, object]) -> bool:
+        async def _confirm(name: str, args: dict[str, Any], reason: str) -> bool:
             return True
 
         door = ChatWorkTools(ledger, Workspace(paa_home), policy=CoderPolicy())
@@ -448,5 +448,15 @@ class TestWithNaming:
         switched = wiring.with_naming("auto")
         assert switched.work_tools is door
         assert switched.service.work_tools is door
-        assert switched.work_tools._confirm is _confirm
         assert switched.resilient is wiring.resilient
+        assert switched.service.work_tools._confirm is not None
+        assert await switched.service.work_tools._confirm("x", {}, "reason") is True
+
+        # Chained switches preserve identity as well.
+        switched_back = switched.with_naming("manual")
+        assert switched_back.work_tools is door
+        assert switched_back.service.work_tools is door
+        assert switched_back.resilient is wiring.resilient
+
+        # When no workspace door is bound, None stays None.
+        assert self._wiring(ledger, db).with_naming("auto").work_tools is None

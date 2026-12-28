@@ -727,11 +727,8 @@ class TestTheWiringDoor:
         switched_model = wiring.with_model("echo")
         assert switched_model.work_tools is door
         assert switched_model.service.work_tools is door
-        switched_naming = wiring.with_naming("auto")
-        assert switched_naming.work_tools is door
-        assert switched_naming.service.work_tools is door
 
-    def test_with_naming_preserves_bound_confirm_and_none_default(
+    async def test_with_naming_preserves_bound_confirm_and_none_default(
         self, tmp_path: Path
     ) -> None:
         from paa.chat.work_tools import ChatWorkTools
@@ -742,7 +739,10 @@ class TestTheWiringDoor:
         class _Ledger:
             pass
 
-        async def _confirm(name: str, args: dict[str, object]) -> bool:
+        calls: list[tuple[str, dict[str, Any], str]] = []
+
+        async def _confirm(name: str, args: dict[str, Any], reason: str) -> bool:
+            calls.append((name, args, reason))
             return True
 
         door = ChatWorkTools(
@@ -762,8 +762,10 @@ class TestTheWiringDoor:
         switched = wiring.with_naming("auto")
         assert switched.work_tools is door
         assert switched.service.work_tools is door
-        assert switched.work_tools._confirm is _confirm
         assert switched.resilient is wiring.resilient
+        assert switched.service.work_tools._confirm is not None
+        assert await switched.service.work_tools._confirm("x", {}, "reason") is True
+        assert calls == [("x", {}, "reason")]
 
         no_door = ChatWiring.from_parts(
             ledger=_Ledger(),  # type: ignore[arg-type]
