@@ -32,7 +32,6 @@ __all__ = [
     "commands_for",
     "dashboard_help_lines",
     "resolve_command",
-    "slash_commands_for",
     "slash_help_map",
 ]
 
@@ -106,7 +105,11 @@ COMMANDS: Final[tuple[CommandEntry, ...]] = (
         usage="<goal|name>",
         summary="start a new task (dashboard) or session (chat)",
         surfaces=_ALL_SURFACES,
-        surface_usage=((Surface.DASHBOARD, "<goal>"), (Surface.CHAT, "[<name>]")),
+        surface_usage=(
+            (Surface.DASHBOARD, "<goal>"),
+            (Surface.CHAT, "[<name>]"),
+            (Surface.PLAIN, "[<name>]"),
+        ),
         surface_help=(
             (Surface.DASHBOARD, "submit a task and let the agent work"),
             (Surface.CHAT, "start a fresh session (optionally: /new <name>)"),
@@ -160,7 +163,7 @@ COMMANDS: Final[tuple[CommandEntry, ...]] = (
         usage="[<id>]",
         summary="walk the event chain for <id> or the current session",
         surfaces=_DASHBOARD_AND_CHAT,
-        surface_usage=((Surface.DASHBOARD, "<id>"),),
+        surface_usage=((Surface.DASHBOARD, "<id>"), (Surface.CHAT, "")),
         surface_help=(
             (Surface.DASHBOARD, "walk the event chain for <id>"),
             (Surface.CHAT, "this session's event chain (Ctrl+L)"),
@@ -293,11 +296,6 @@ def resolve_command(token: str, surface: Surface) -> str | None:
     return _LOOKUP_BY_SURFACE[surface].get(head)
 
 
-def slash_commands_for(surface: Surface) -> tuple[CommandEntry, ...]:
-    """Return canonical entries for a slash-command surface (chat or plain)."""
-    return commands_for(surface)
-
-
 def slash_help_map(surface: Surface) -> dict[str, str]:
     """Build the ``{"/name": "help text"}`` mapping for ``surface``."""
     return {
@@ -319,7 +317,7 @@ def _dashboard_order_key(entry: CommandEntry) -> int:
         "help",
         "quit",
     )
-    return order.index(entry.canonical)
+    return order.index(entry.canonical) if entry.canonical in order else len(order)
 
 
 def dashboard_help_lines() -> list[str]:

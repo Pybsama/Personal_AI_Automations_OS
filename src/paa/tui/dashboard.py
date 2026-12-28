@@ -21,6 +21,7 @@ from paa.core.types import ComplexityModality
 from paa.improvement.reflection import format_reflection_health
 from paa.ledger.replay import TaskPhase
 from paa.sandbox.base import sandbox_report_rows
+from paa.tui.commands import dashboard_help_lines
 from paa.tui.snapshot import Snapshot
 from paa.tui.theme import DEFAULT_THEME, TOKEN_KINDS, Theme
 
@@ -49,8 +50,6 @@ def _phase_colour(phase: TaskPhase, theme: Theme) -> str:
 
 
 def render_help(theme: Theme = DEFAULT_THEME) -> Panel:
-    from paa.tui.commands import dashboard_help_lines
-
     body = Text("\n".join(dashboard_help_lines()), style=theme.colour("dashboard.text"))
     return Panel(
         body, title="[bold]help[/bold]", border_style=theme.colour("dashboard.border")

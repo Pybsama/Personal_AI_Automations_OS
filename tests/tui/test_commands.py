@@ -100,3 +100,52 @@ def test_dashboard_help_renders_from_shared_table() -> None:
     for line in dashboard_help_lines():
         if line:
             assert line in rendered
+
+
+def test_surface_usage_matches_runtime_contract() -> None:
+    by_name = {entry.canonical: entry for entry in COMMANDS}
+    assert by_name["new"].usage_for(Surface.DASHBOARD) == "<goal>"
+    assert by_name["new"].usage_for(Surface.CHAT) == "[<name>]"
+    assert by_name["new"].usage_for(Surface.PLAIN) == "[<name>]"
+    assert by_name["ledger"].usage_for(Surface.DASHBOARD) == "<id>"
+    assert by_name["ledger"].usage_for(Surface.CHAT) == ""
+
+
+async def test_chat_app_dispatch_slash_resolves_aliases() -> None:
+    from types import SimpleNamespace
+
+    from paa.tui.chat.app import ChatApp
+
+    events: list[str] = []
+
+    async def fake_quit() -> None:
+        events.append("quit")
+
+    chat = SimpleNamespace(
+        journal=SimpleNamespace(log=lambda *args, **kwargs: None),
+        system_line=lambda msg: events.append(f"system:{msg}"),
+        show_help=lambda: events.append("help"),
+        action_quit=fake_quit,
+    )
+    await ChatApp._dispatch_slash(chat, "/?")
+    await ChatApp._dispatch_slash(chat, "/exit")
+    assert events == ["help", "quit"]
+
+
+def test_plain_chat_dispatch_slash_resolves_aliases() -> None:
+    from types import SimpleNamespace
+
+    from paa.tui.chat.plain import PlainChat
+
+    notes: list[str] = []
+    plain = SimpleNamespace(
+        _journal=SimpleNamespace(log=lambda *args, **kwargs: None),
+        _print_help=lambda: notes.append("help"),
+        _note=notes.append,
+        _stop=False,
+    )
+    PlainChat._dispatch_slash(plain, "/?")
+    assert notes == ["help"]
+    assert plain._stop is False
+    PlainChat._dispatch_slash(plain, "/exit")
+    assert plain._stop is True
