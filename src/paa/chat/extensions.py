@@ -440,14 +440,14 @@ class ChatExtensionSurface:
         harness_attached: bool = False,
         always_gate_risk_profile: float = 0.90,
         runtime: Runtime | None = None,
-        tools_enabled: bool = False,
+        tools_enabled: bool = False, allow_weak_isolation: bool = False,
     ) -> None:
         from paa.marketplace.installer import PackageInstaller
 
         self._ledger = ledger
         self._db = db
         self._home = Path(home) if home is not None else _default_home()
-        self._sandbox = sandbox
+        self._sandbox, self._allow_weak_isolation = sandbox, allow_weak_isolation
         self._permission_mode = permission_mode
         self._mandate_permissions = mandate_permissions
         self._harness_attached = harness_attached
@@ -474,7 +474,7 @@ class ChatExtensionSurface:
             db,
             scanner=scanner,
             sandbox=sandbox,
-            allow_unverified=allow_unverified,
+            allow_unverified=allow_unverified, allow_weak_isolation=allow_weak_isolation,
         )
         self._registry = SkillRegistry(db)
         # One adapter instance for discovery and claw_hub invocation:
@@ -1018,12 +1018,12 @@ class ChatExtensionSurface:
             # prompt) would still execute when invoked by name. Inside the
             # refusal boundary so the denial is journalled, like every
             # other pre-execution refusal this door raises.
-            missing = contract.missing_permissions(self._grants())
-            if missing:
-                raise PermissionDeniedError(
-                    missing=[p.value for p in missing],
-                    mode=self._permission_mode.value,
-                )
+            _enforce_dispatch_gates(
+                contract=contract, grants=self._grants(),
+                mode=self._permission_mode,
+                isolation=isolation,
+                allow_weak=self._allow_weak_isolation,
+            )
             result = await usa.dispatch(
                 skill_name,
                 dict(arguments),
@@ -1109,6 +1109,7 @@ class ChatExtensionSurface:
             self._registry,
             [adapter] if adapter else [],
             always_gate_risk_profile=self._always_gate_risk_profile,
+            allow_weak_isolation=self._allow_weak_isolation,
         )
 
     def _grants(self) -> frozenset[Permission]:
@@ -1225,3 +1226,37 @@ def _staged_version_key(path: Path) -> tuple[int, int, int, int, tuple[Any, ...]
         for token in prerelease.split(".")
     )
     return (major, minor, patch, 0, tokens)
+
+
+def _enforce_dispatch_gates(
+    *,
+    contract: SkillContract,
+    grants: frozenset[Permission],
+    mode: PermissionMode,
+    isolation: Any,
+    allow_weak: bool,
+) -> None:
+    """Enforce mandate permissions and real containment before USA dispatch (#313)."""
+    missing = contract.missing_permissions(grants)
+    if missing:
+        raise PermissionDeniedError(
+            missing=[p.value for p in missing],
+            mode=mode.value,
+        )
+    if contract.provider != "native" and not isolation.is_real_containment:
+        level_name = isolation.name.lower()
+        if not allow_weak:
+            raise PermissionDeniedError(
+                missing=[
+                    f"REAL_CONTAINMENT_REQUIRED: third-party skill {contract.skill_name!r} "
+                    f"(provider={contract.provider}) requires real containment "
+                    f"(NAMESPACE or better), got {level_name}"
+                ],
+                mode=mode.value,
+            )
+        log.warning(
+            "chat.extensions.weak_isolation_opt_in",
+            skill=contract.skill_name,
+            provider=contract.provider,
+            isolation_level=level_name,
+        )
