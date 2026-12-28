@@ -2078,14 +2078,14 @@ def pipeline_install(
         "publisher signature is checked before them.",
     ),
     allow_unverified: bool = typer.Option(
-        False,
-        "--allow-unverified",
-        help="A local directory or a git worktree is unsigned; this opt-in "
-        "is what the signature gate needs. For a hub source it also waives "
-        "the pre-gates check of the index entry's publisher signature. The "
-        "other four gates, the conformance run and the capability review "
-        "still run.",
+        False, "--allow-unverified",
+        help="Opt-in for unsigned local/git/hub sources; other gates still run.",
     ),
+    allow_weak_isolation: bool = typer.Option(
+        False, "--allow-weak-isolation",
+        help="Opt-in to run the smoke gate on process-level isolation (< NAMESPACE).",
+    ),
+    # (keep line count stable for docs references)
 ) -> None:
     """Install a pipeline package: gates, conformance, review, then stage.
 
@@ -2117,7 +2117,7 @@ def pipeline_install(
                 sandbox=runtime.sandbox,
                 scanner=AstSecurityScanner(),
                 permission_mode=runtime.settings.policy.mode,
-                allow_unverified=allow_unverified,
+                allow_unverified=allow_unverified, allow_weak_isolation=allow_weak_isolation,
                 approver=terminal_review_approver(who="cli"),
             )
         except PaaError as exc:
