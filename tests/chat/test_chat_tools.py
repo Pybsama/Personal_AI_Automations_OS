@@ -177,6 +177,83 @@ class TestTheDefaultOffPosture:
         finally:
             await runtime.close()
 
+    async def test_flag_off_refuses_stale_native_directive_without_journalling(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #435: a flag-off surface over a home where a flag-on
+        session registered native tools must refuse a typed
+        ``@use-skill list_tasks`` directive as unknown or inactive with
+        ZERO new ``TOOL_CALL_*`` ledger rows (no PROPOSED, no DENIED).
+        """
+        from paa.core.errors import SkillContractError
+        from paa.skills.registry import SkillRegistry
+
+        home = tmp_path / "home"
+        # Session one: flag on — registers built-in native rows into the
+        # persistent registry.
+        runtime = await _build_runtime(home)
+        try:
+            surface_on = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            assert any(
+                c.skill_name == "list_tasks"
+                for c in await surface_on.capability_catalogue()
+            )
+            before_rows = await _tool_call_rows(runtime)
+        finally:
+            await runtime.close()
+
+        # Session two: same home, flag-off extension surface — the stale
+        # registry row persists, but dispatch must refuse it cleanly as
+        # unknown or inactive before writing any TOOL_CALL_* ledger row.
+        runtime = await _build_runtime(home)
+        try:
+            assert await SkillRegistry(runtime.db).get("list_tasks") is not None
+            surface_off = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=False,
+            )
+            with pytest.raises(SkillContractError, match="unknown or inactive"):
+                await surface_off.dispatch_skill(
+                    "list_tasks", {}, session_id=uuid.uuid4()
+                )
+            assert await _tool_call_rows(runtime) == before_rows
+
+            # Also through a full chat turn receiving @use-skill list_tasks.
+            class _ListTasksModel:
+                async def reply(self, prompt: str, *, on_delta: Any) -> ChatReply:
+                    return ChatReply(text="@use-skill list_tasks\n{}", tokens_used=1)
+
+            service = ChatService(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                creator=runtime.memory_creator,
+                settings=ChatSettings(),
+                permission_mode=PermissionMode.ASK,
+                model=_ListTasksModel(),
+                signals=SignalRepository(
+                    runtime.db, ContentAddressedStore(runtime.settings.home / "cold")
+                ),
+                extensions=surface_off,
+            )
+            sid = await service.create_session()
+            result = await service.send(sid, "list my tasks")
+            assert result.status == "failed"
+            assert "unknown or inactive" in (result.error or "")
+            assert await _tool_call_rows(runtime) == before_rows
+        finally:
+            await runtime.close()
+
 
 class TestTheBuiltinCatalogue:
     """With the flag on, the read-only built-ins are chat capabilities."""

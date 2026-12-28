@@ -936,8 +936,8 @@ class ChatExtensionSurface:
         flag-off session can only dispatch into ``no native callable
         registered`` failures. The adapter table is the truth a native
         row is dispatchable *here*; a stale row reads as "not offered",
-        and a dispatch typed against it still fails honestly on the
-        adapter's own refusal.
+        and a dispatch typed against it is refused at the door as unknown
+        or inactive before any journal row is written.
         """
         await self._ensure_builtin_tools()
         granted = self._grants()
@@ -987,6 +987,18 @@ class ChatExtensionSurface:
             # the user (no catalogue round first) still needs them resolved.
             await self._ensure_builtin_tools()
             contract = await self._registry.get(skill_name)
+        if contract is not None and contract.provider == "native":
+            # Mirror capability_catalogue's native-adapter membership check:
+            # a persistent native row from an earlier tools_enabled session
+            # is not dispatchable here unless this surface's adapter holds
+            # its callable. Ensure lazy registration runs first in case a
+            # flag-on session restarted over a persisted registry.
+            bound = {c.skill_name for c in await self._native.discover()}
+            if contract.skill_name not in bound:
+                await self._ensure_builtin_tools()
+                bound = {c.skill_name for c in await self._native.discover()}
+            if contract.skill_name not in bound:
+                contract = None
         if contract is None:
             raise SkillContractError(
                 "skill is unknown or inactive", skill_name=skill_name
