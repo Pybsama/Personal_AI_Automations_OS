@@ -561,8 +561,9 @@ class TestObservedHarnessVersion:
         *,
         stdout: str = "",
         stderr: str = "",
-        exit_code: int = 0,
+        exit_code: int | None = 0,
         bundle_stdout: str = "",
+        bundle_stderr: str = "",
     ) -> str:
         from paa.observe.bundle import capped_stream
 
@@ -586,6 +587,8 @@ class TestObservedHarnessVersion:
         bundle.command = harness
         if bundle_stdout:
             bundle.transcript_stdout = capped_stream("stdout", bundle_stdout, cap_bytes=4096)
+        if bundle_stderr:
+            bundle.transcript_stderr = capped_stream("stderr", bundle_stderr, cap_bytes=4096)
         bundle.finalise()
         observe_path = run_dir / "observe-bundle.json"
         bundle.write(observe_path)
@@ -661,5 +664,60 @@ class TestObservedHarnessVersion:
             tmp_path,
             ("pytest", "-v"),
             stdout="platform linux -- Python 3.12.1\n",
+        )
+        assert "unregistered command; version unclaimed" in line
+
+    def test_short_capital_v_flag_surfaces_observed_version(self, tmp_path: Path) -> None:
+        line = self._run_with_harness(
+            tmp_path,
+            ("codex", "-V"),
+            stdout="codex-cli 0.179.0\n",
+        )
+        assert "unregistered command; observed version 0.179.0" in line
+
+    def test_version_subcommand_surfaces_observed_version(self, tmp_path: Path) -> None:
+        line = self._run_with_harness(
+            tmp_path,
+            ("codex", "version"),
+            stdout="codex-cli 0.179.0\n",
+        )
+        assert "unregistered command; observed version 0.179.0" in line
+
+    def test_version_output_on_stderr_surfaces_observed_version(
+        self, tmp_path: Path
+    ) -> None:
+        line = self._run_with_harness(
+            tmp_path,
+            ("codex", "--version"),
+            stderr="codex-cli 0.179.0\n",
+        )
+        assert "unregistered command; observed version 0.179.0" in line
+
+    def test_version_output_from_observe_bundle_stderr(self, tmp_path: Path) -> None:
+        line = self._run_with_harness(
+            tmp_path,
+            ("codex", "--version"),
+            bundle_stderr="codex-cli 0.179.0\n",
+        )
+        assert "unregistered command; observed version 0.179.0" in line
+
+    def test_none_exit_code_version_query_says_could_not_be_determined(
+        self, tmp_path: Path
+    ) -> None:
+        line = self._run_with_harness(
+            tmp_path,
+            ("codex", "--version"),
+            stdout="codex-cli 0.179.0\n",
+            exit_code=None,
+        )
+        assert "unregistered command; version could not be determined" in line
+
+    def test_version_flag_after_double_dash_keeps_version_unclaimed(
+        self, tmp_path: Path
+    ) -> None:
+        line = self._run_with_harness(
+            tmp_path,
+            ("git", "grep", "--", "--version"),
+            stdout="match 1.2.3\n",
         )
         assert "unregistered command; version unclaimed" in line

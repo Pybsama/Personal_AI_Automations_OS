@@ -190,7 +190,14 @@ def _is_version_invocation(harness_argv: list[str]) -> bool:
     args = harness_argv[1:]
     if not args:
         return False
-    return args[0] == "version" or any(arg in _VERSION_FLAGS for arg in args)
+    if args[0] == "version":
+        return True
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in _VERSION_FLAGS:
+            return True
+    return False
 
 
 def _harness_version_label(
