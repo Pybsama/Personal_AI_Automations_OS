@@ -221,7 +221,7 @@ within the major from here.
 child declares `{"effects": [{path, action}]}`, the host validates the
 whole declare through the shared validator against *its* workspace jail,
 mints the effect itself, and rides it on the declare row's own completion
-(`_execute_declare`, `:2444`) — the declare call *is* the owner, so the
+(`_execute_declare`, `:2445`) — the declare call *is* the owner, so the
 journal's owner-must-be-call invariant holds trivially. v1 carries one
 declared effect per declare call (the seq stream is the child's; a run
 declaring K effects pipelines K declare calls) — a larger list refuses the

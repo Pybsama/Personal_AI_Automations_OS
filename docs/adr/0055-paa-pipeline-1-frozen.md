@@ -167,7 +167,7 @@ distinction is now stated in code as well as here:
   three — `completed` / `failed` / `needs_human` — and never derive it
   from the enum: the sandboxed adapter's `_RESULT_STATUSES`
   (`src/paa/pipelines/sandboxed.py:137`) is a literal, and the RPC
-  host's run-result fold (`src/paa/pipelines/rpc_host.py:1077`) refuses
+  host's run-result fold (`src/paa/pipelines/rpc_host.py:1078`) refuses
   any resolved status outside the three, naming the closed vocabulary.
   Before this amendment the sandboxed door derived its set from the enum
   (`frozenset({status.value for status in PipelineStatus})`), which is
