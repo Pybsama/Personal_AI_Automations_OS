@@ -101,9 +101,13 @@ export class PipelineClient {
         this.failPending(`child exited (${signal ?? code ?? -1})`);
         resolve(code ?? -1);
       });
+      child.on("error", (err) => {
+        this.failPending(`child process error: ${err.message}`);
+        resolve(-1);
+      });
     });
+    // Tradeoff: rejects immediately on exit before stdout finishes draining at close.
     child.once("exit", (code, signal) => this.failPending(`child exited (${signal ?? code ?? -1})`));
-    child.once("error", (err) => this.failPending(`child process error: ${err.message}`));
     child.stdin?.on("error", (err) => this.failPending(`stdin error: ${err.message}`));
     child.stdout?.on("error", (err) => this.failPending(`stdout error: ${err.message}`));
     child.stderr?.on("error", (err) => this.failPending(`stderr error: ${err.message}`));
@@ -121,8 +125,9 @@ export class PipelineClient {
   private writeFrame(frame: Record<string, unknown>): void {
     const stdin = this.child.stdin;
     if (this.exitReason !== undefined || !stdin || stdin.destroyed || stdin.writableEnded) return;
+    const payload = `${JSON.stringify(frame)}\n`; // outside catch: bad frame must not kill child
     try {
-      stdin.write(`${JSON.stringify(frame)}\n`, (err) => {
+      stdin.write(payload, (err) => {
         if (err) this.failPending(`stdin write error: ${err.message}`);
       });
     } catch (err) {
@@ -150,7 +155,12 @@ export class PipelineClient {
     const id = this.nextId++;
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.writeFrame({ jsonrpc: "2.0", id, method, params });
+      try {
+        this.writeFrame({ jsonrpc: "2.0", id, method, params });
+      } catch (err) {
+        this.pending.delete(id);
+        reject(err as Error);
+      }
     });
   }
 

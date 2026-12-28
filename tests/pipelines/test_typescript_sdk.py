@@ -129,7 +129,7 @@ class TestExitAndErrorHandling:
         ts = _INDEX_TS.read_text(encoding="utf-8")
         assert "export class ConnectionError extends Error" in ts
         assert 'child.once("exit"' in ts
-        assert 'child.once("error"' in ts
+        assert 'child.on("error"' in ts
         assert 'child.once("close"' in ts
         assert 'child.stdin?.on("error"' in ts
         assert 'child.stdout?.on("error"' in ts
@@ -138,3 +138,4 @@ class TestExitAndErrorHandling:
         assert "this.exitReason !== undefined" in ts
         assert "stdin.destroyed || stdin.writableEnded" in ts
         assert "this.writeFrame(" in ts
+        assert "const payload = `${JSON.stringify(frame)}\\n`;" in ts
