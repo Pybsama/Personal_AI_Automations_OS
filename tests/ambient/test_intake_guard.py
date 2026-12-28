@@ -860,3 +860,90 @@ class TestScheduleAndFileWatchAdapters:
             # Protocol conformance is structural; the runtime check is a
             # shape canary so a renames above cannot strand the loop.
             assert ChannelAdapter is not None
+
+
+class TestRuleMatcherFromConfig:
+    """Issue #431: StaticRuleMatcher is buildable directly from AmbientSettings."""
+
+    def test_empty_default_rules_refuse_allowlisted_triggers(self) -> None:
+        from paa.ambient.intake import REASON_NO_MATCHING_RULE, build_rule_matcher
+
+        settings = _settings()
+        assert settings.rules == ()
+        matcher = build_rule_matcher(settings)
+        assert matcher == StaticRuleMatcher()
+
+        payload = TriggerPayload.from_bytes(
+            trigger_id="tg-no-rule",
+            channel="telegram",
+            sender="111",
+            sender_known=True,
+            raw=b"hello",
+            received_at=NOW,
+        )
+        decision = evaluate(payload, settings, matcher, IntakePolicy(), now=NOW)
+        assert decision.decision == DECISION_REFUSED_NO_MATCHING_RULE
+        assert decision.reason == REASON_NO_MATCHING_RULE
+
+    def test_configured_rules_match_expected_triggers(self) -> None:
+        from paa.ambient.intake import build_rule_matcher
+        from paa.config import AmbientTriggerRuleSettings
+
+        settings = _settings(
+            rules=(
+                AmbientTriggerRuleSettings(
+                    rule_id="tg-ops",
+                    channel="telegram",
+                    sender="111",
+                    mandate_template_ref="ambient.telegram-ops",
+                    requires_approval=True,
+                ),
+            )
+        )
+        matcher = build_rule_matcher(settings)
+        matching = TriggerPayload.from_bytes(
+            trigger_id="tg-match",
+            channel="telegram",
+            sender="111",
+            sender_known=True,
+            raw=b"run digest",
+            received_at=NOW,
+        )
+        decision = evaluate(matching, settings, matcher, IntakePolicy(), now=NOW)
+        assert decision.decision == DECISION_TASK_CREATED
+        assert decision.rule_id == "tg-ops"
+        assert decision.mandate_template_ref == "ambient.telegram-ops"
+        assert decision.requires_approval is True
+
+        wrong_sender = TriggerPayload.from_bytes(
+            trigger_id="tg-wrong-sender",
+            channel="telegram",
+            sender="222",
+            sender_known=True,
+            raw=b"run digest",
+            received_at=NOW,
+        )
+        settings_with_222 = _settings(
+            telegram=TelegramChannelSettings(allowed_sender_ids=("111", "222")),
+            rules=settings.rules,
+        )
+        refused = evaluate(
+            wrong_sender, settings_with_222, matcher, IntakePolicy(), now=NOW
+        )
+        assert refused.decision == DECISION_REFUSED_NO_MATCHING_RULE
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"rule_id": "", "channel": "telegram", "mandate_template_ref": "m"},
+            {"rule_id": "r", "channel": "telegram", "mandate_template_ref": ""},
+            {"rule_id": "r", "channel": "slack", "mandate_template_ref": "m"},
+        ],
+    )
+    def test_invalid_rule_row_fails_closed_at_load(self, kwargs: dict[str, Any]) -> None:
+        from pydantic import ValidationError
+
+        from paa.config import AmbientTriggerRuleSettings
+
+        with pytest.raises(ValidationError):
+            AmbientTriggerRuleSettings(**kwargs)

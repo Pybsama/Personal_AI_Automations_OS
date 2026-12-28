@@ -14,7 +14,7 @@ that change `PAA_HOME` must call `reset_settings_cache()` (`config.py:1574`).
 
 `.env` is read by **two** layers:
 1. **pydantic-settings** for `PAA_*` settings fields (`config.py:426`).
-2. **`dotenv_value(name)`** (`config.py:1604`) for variables that are *not*
+2. **`dotenv_value(name)`** (`config.py:1659`) for variables that are *not*
    settings fields — chiefly each provider's API key, named per registry row
    (`registry.ProviderSpec.api_key_env`). It parses `.env` **without** writing
    to `os.environ` (which would inject every `PAA_*` line into the process,
@@ -301,10 +301,10 @@ Provider `api_key_env` tuples are defined per row in `registry.py:_SPECS`
 
 ## Validation
 
-- `SettingsConfigDict(validate_default=True)` (`config.py:1353`) — defaults are
+- `SettingsConfigDict(validate_default=True)` (`config.py:1474`) — defaults are
   validated too.
 - `extra="ignore"` — unknown `PAA_*` fields are ignored, not errors
-  (`config.py:1344-1351`).
+  (`config.py:1468-1475`).
 - A variable defined in `.env.example` but never consumed by the application
   is **not** an active runtime setting.
 
