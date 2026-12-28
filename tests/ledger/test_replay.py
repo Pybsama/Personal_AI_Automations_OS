@@ -537,3 +537,47 @@ class TestStepAttemptsProjection:
         await ledger.save_snapshot(cid, full.state_version, stale_dump)
         rebuilt = await project(ledger, cid, use_snapshot=True)
         assert rebuilt.step_attempts == {0: 1}
+
+    def test_discriminator_fallback_and_non_decreasing(self) -> None:
+        cid = uuid.uuid4()
+        events = [
+            make(cid, EventType.TASK_REQUESTED, version=1),
+            make(cid, EventType.EXECUTION_STARTED, version=2).model_copy(
+                update={"attempt": 2, "discriminator": "step-3"}
+            ),
+            # Out-of-order lower attempt must not decrement step_attempts[3].
+            make(cid, EventType.VALIDATION_FAILED, version=3).model_copy(
+                update={"attempt": 0, "discriminator": "step-3"}
+            ),
+            # Non-ASCII digit, bool, and negative attempts must not raise or record.
+            make(cid, EventType.EXECUTION_STARTED, version=4).model_copy(
+                update={"attempt": 0, "discriminator": "step-²"}
+            ),
+            make(cid, EventType.EXECUTION_STARTED, version=5, step_index=True).model_copy(
+                update={"attempt": 0}
+            ),
+            make(cid, EventType.EXECUTION_STARTED, version=6, step_index=4).model_copy(
+                update={"attempt": True}
+            ),
+            make(cid, EventType.EXECUTION_STARTED, version=7, step_index=4).model_copy(
+                update={"attempt": -1}
+            ),
+            # Step-scoped EXECUTION_FAILED advances step_attempts too.
+            make(cid, EventType.EXECUTION_FAILED, version=8, step_index=5).model_copy(
+                update={"attempt": 1, "discriminator": "step-5"}
+            ),
+        ]
+        proj = replay(events)
+        assert proj.step_attempts == {3: 3, 5: 2}
+
+    def test_json_snapshot_string_keys_round_trip(self) -> None:
+        from paa.ledger.replay import TaskProjection
+
+        cid = uuid.uuid4()
+        proj = TaskProjection.model_validate(
+            {
+                "correlation_id": str(cid),
+                "step_attempts": {"0": 2, "3": 1},
+            }
+        )
+        assert proj.step_attempts == {0: 2, 3: 1}

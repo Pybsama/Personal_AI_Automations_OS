@@ -196,12 +196,12 @@ def _record_step_attempt(
     discriminator: str | None = None,
 ) -> dict[int, int] | None:
     """Return an updated ``step_attempts`` map if this event names a valid step."""
-    if isinstance(attempt, bool) or attempt < 0:
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
         return None
     raw_idx = payload.get("step_index")
     if raw_idx is None and discriminator and discriminator.startswith("step-"):
         suffix = discriminator.removeprefix("step-")
-        if suffix.isdigit():
+        if suffix.isascii() and suffix.isdigit():
             raw_idx = int(suffix)
     if raw_idx is None or isinstance(raw_idx, bool):
         return None
@@ -311,12 +311,12 @@ def apply_event(state: TaskProjection, event: LedgerEvent) -> TaskProjection:
             if etype is EventType.VALIDATION_FAILED:
                 updates["phase"] = TaskPhase.EXECUTING  # retryable, not fatal
                 updates["validation_verdict"] = payload.get("verdict", "FAIL_REJECT_RETRY")
-                if (
-                    sa := _record_step_attempt(
-                        state.step_attempts, payload, event.attempt, event.discriminator
-                    )
-                ) is not None:
-                    updates["step_attempts"] = sa
+            if (
+                sa := _record_step_attempt(
+                    state.step_attempts, payload, event.attempt, event.discriminator
+                )
+            ) is not None:
+                updates["step_attempts"] = sa
 
         case EventType.CRITIQUE_CONCLUDED:
             updates["validation_verdict"] = payload.get("verdict")
