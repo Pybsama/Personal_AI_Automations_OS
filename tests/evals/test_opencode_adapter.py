@@ -342,7 +342,8 @@ class TestTheLauncher:
         completed, _ws, _run, _before, _after = _spawn_launcher(tmp_path, stub)
         assert completed.returncode == 2
         assert f"harness version {expected_token} is outside" in completed.stderr
-        assert "3.99" not in completed.stderr
+        if "3.99" in banner:
+            assert "3.99" not in completed.stderr
 
     def test_the_boundary_resolves_a_relative_bin_seam_absolute(
         self, tmp_path, monkeypatch

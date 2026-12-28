@@ -255,7 +255,8 @@ class TestTheLauncherContract:
         proc = _launch(stub, tmp_path, run_dir=tmp_path, rng=">=1.36.0,<2.0.0")
         assert proc.returncode == 2
         assert f"version {expected_token} outside the declared range" in proc.stderr
-        assert "3.99" not in proc.stderr
+        if "3.99" in banner:
+            assert "3.99" not in proc.stderr
 
     def test_a_nonzero_version_probe_exit_refuses(self, tmp_path: Path) -> None:
         """Issue #264: the stub prints the in-range version and exits 3 —

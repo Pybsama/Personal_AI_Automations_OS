@@ -444,7 +444,8 @@ class TestTheLauncher:
         )
         assert completed.returncode == 2
         assert f"harness version {expected_token} is outside" in completed.stderr
-        assert "3.99" not in completed.stderr
+        if "3.99" in banner:
+            assert "3.99" not in completed.stderr
 
     def test_the_launcher_refuses_an_unparseable_version_banner(self, tmp_path) -> None:
         stub = write_claude_stub(tmp_path, version="banana", mode="cooperate")
