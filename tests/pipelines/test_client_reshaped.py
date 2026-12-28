@@ -417,11 +417,21 @@ def json_of(frames: list[tuple[str, dict[str, Any]]], index: int = -1) -> str:
     return json.dumps(frames[index])
 
 
-async def test_serve_skips_oversized_integer_json_frame_and_continues(
+@pytest.mark.parametrize(
+    ("bad_frame", "expected_exc"),
+    [
+        (f'{{"jsonrpc":"2.0","id":1,"value":{"9" * 5000}}}', "ValueError"),
+        ("[" * 2000 + "]" * 2000, "RecursionError"),
+    ],
+    ids=["oversized-int", "deeply-nested"],
+)
+async def test_serve_skips_malformed_json_frame_and_continues(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    bad_frame: str,
+    expected_exc: str,
 ) -> None:
-    """A >4300-digit JSON integer raises ValueError, not JSONDecodeError; serve() survives."""
+    """Non-JSONDecodeError failures (ValueError, RecursionError) must not kill serve()."""
     import io
 
     monkeypatch.setenv(client_module.BEARER_ENV, "tok-test")
@@ -431,8 +441,6 @@ async def test_serve_skips_oversized_integer_json_frame_and_continues(
     ) -> dict[str, Any]:
         return {"status": "completed", "summary": objective}
 
-    huge_int = "9" * 5000
-    bad_frame = f'{{"jsonrpc":"2.0","id":1,"value":{huge_int}}}'
     init_frame = json.dumps(
         {
             "jsonrpc": "2.0",
@@ -457,6 +465,6 @@ async def test_serve_skips_oversized_integer_json_frame_and_continues(
     assert replies[0]["id"] == 2
     assert replies[0]["result"]["name"] == "test-pipe"
     stderr = capsys.readouterr().err
-    assert "ValueError" in stderr
-    assert huge_int not in stderr
+    assert expected_exc in stderr
+    assert bad_frame[:40] not in stderr
 
