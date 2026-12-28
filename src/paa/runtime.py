@@ -1618,7 +1618,7 @@ class Runtime:
                 specialist_registry=specialist_registry,
                 usage_recorder=usage_recorder,
             )
-
+            _bind_coding_specialist(runtime)
             if run_recovery:
                 await runtime.boot_recovery()
 
@@ -2068,3 +2068,29 @@ def _load_anti_goals(settings: Settings) -> list[str]:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     return [line for line in lines if line]
+
+
+def _bind_coding_specialist(runtime: Runtime) -> None:
+    """Attach runtime-owned coder tools and journals to the coding specialist (#305)."""
+    coding = runtime.agents.get("coding")
+    if not isinstance(coding, CodingSpecialist):
+        return
+
+    def _tools_factory(workspace: Path | None) -> dict[str, Any]:
+        from paa.coder.runtime_tools import build_runtime_tools
+
+        tools: dict[str, Any] = dict(build_runtime_tools(runtime))
+        if workspace is not None and workspace.is_dir():
+            from paa.coder.work_tools import build_work_tools
+            from paa.coder.workspace import Workspace
+
+            tools.update(build_work_tools(Workspace(workspace), sandbox=runtime.sandbox))
+        return tools
+
+    coding.bind_runtime(
+        ledger=runtime.ledger,
+        blob_store=getattr(runtime, "blob_store", None),
+        tools_factory=_tools_factory,
+        transcript_dir=runtime.settings.home / "coder" / "transcripts",
+        model_router=runtime.model_router,
+    )

@@ -1,69 +1,54 @@
-"""The pilot ``coding`` specialist. PLAN:integration-fix:P011, ADR-0041.
+"""The ``coding`` specialist executor. PLAN:integration-fix:P011, ADR-0041, #305.
 
-Pilot-first: exactly one specialist ships (``coding``). The other RFC §11.8
-examples (research/writing/data-analysis/ops, plus five further deferred
-examples) are gated behind this pilot's routing-precision gate and are
-deliberately *not* built here — no stubs, no empty modules.
+Pilot-first: exactly one specialist ships (``coding``). The specialist is a
+leaf: it is only ever reached through ``ChiefOrchestrator.mediate_delegation``
+(the sole agent→agent path), and it never delegates back out
+(``can_delegate = False``).
 
-The specialist is a leaf: it is only ever reached through
-``ChiefOrchestrator.mediate_delegation`` (the sole agent→agent path), and it
-never delegates back out (``can_delegate = False``). The delegation graph's
-depth/cycle/node guards therefore always see it as a terminal node.
-
-**Tool surface — constrained JSON, not native tool calls.** The specialist
-speaks the same narrow ``ModelLike`` seam as every reasoning agent, and its
-turn schema is :func:`paa.coder.model_adapter.turn_schema` over
-:data:`CODING_TOOL_NAMES`: tool names sit in a JSON-schema ``enum``, so the
-model physically cannot emit a tool outside the offered surface. Since N1.5
-the pilot offers the full catalogue the coder agent drives (runtime
-ledger/memory tools plus the filesystem-read, filesystem-write, shell and
-git work tools), so the enum can propose every step the tools dict can
-execute. Its mutating half is nine names: the runtime triple
-``MUTATING_RUNTIME_TOOLS`` (``submit_task`` / ``run_task`` /
-``remember_fact``) plus the six work-tool mutating names (``write_file`` /
-``edit_file`` / ``apply_patch`` / ``bash`` / ``git_stage`` / ``git_commit``),
-the latter matching ``DEFAULT_MUTATING_TOOLS`` globs (including the
-``git_stage*`` glob N1.5 added — that name matches nothing without it).
-Offering the mutating names changes no execution path: the specialist
-*proposes* tool calls for a later executor, it never runs them. A mutating
-tool outside both sets would become read-only-by-accident;
-:mod:`tests.agents.test_coding_specialist_p011` pins the coverage so a
-future tool cannot slip in uncovered.
-
-**What the pilot does not do.** The specialist's ``handle`` returns the
-model's constrained turn (text + proposed tool calls); executing those calls
-is a later task, gated by the same precision gate that gates the other four
-specialists. What this task proves is routing, guards and the rollback emit
-— the ADR's own cost list is one enum member, one registration, one package,
-one emit site, and the 50-task routing test.
+Since #305, when a model is wired the specialist executes its delegated goal
+through the shared coder loop (:class:`~paa.coder.pipeline.CoderLoopFacade` +
+:class:`~paa.coder.pipeline.CoderToolLoopPipeline`) rather than returning an
+unexecuted single-turn proposal. Permission policy, confirmation (fail-closed
+by default), hooks, and ledger journaling (``CallJournal`` +
+``LedgerToolJournal``) all ride the single shared facade seam.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import json
+import uuid
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult
 from paa.agents.reasoning import ModelLike
+from paa.coder.agent import MUTATING_RUNTIME_TOOLS
+from paa.coder.hooks import HookRegistry
+from paa.coder.journal import LedgerToolJournal
+from paa.coder.loop import ConfirmCallback, ModelTurn, Tool, ToolCall
 from paa.coder.model_adapter import turn_schema
-from paa.core.types import AgentRole
+from paa.coder.permissions import DEFAULT_MUTATING_TOOLS, ToolPermissionPolicy
+from paa.coder.permissions import PermissionMode as CoderPermissionMode
+from paa.coder.pipeline import CoderLoopFacade, CoderToolLoopPipeline
+from paa.coder.runtime_tools import READ_ONLY_TOOLS
+from paa.coder.session import Session
+from paa.core.types import AgentRole, PermissionMode
+from paa.pipelines.base import PipelineTask
+from paa.pipelines.journal import CallJournal
+
+if TYPE_CHECKING:
+    from paa.coder.workspace import Workspace
 
 __all__ = ["CODING_TOOL_NAMES", "CodingSpecialist"]
 
 log = structlog.get_logger(__name__)
 
-#: The pilot's offered tool surface. The read-only half is exactly
-#: ``READ_ONLY_TOOLS`` in ``coder/runtime_tools.py`` (eleven names: the six
-#: runtime reads plus the filesystem-read and git-read halves N1.5
-#: aggregated there); the mutating half is ``MUTATING_RUNTIME_TOOLS`` in
-#: ``coder/agent.py`` (the runtime triple) plus the six work-tool mutating
-#: names, each matching a ``DEFAULT_MUTATING_TOOLS`` glob. Kept as a literal
-#: tuple (not imported from either module) so the enum is fixed at import
-#: time and the policy-coverage test reads exactly what the model can emit.
-#: Deliberate pin growth at N1.5: if the specialist enum stayed narrower
-#: than the agent's tools dict it could never propose a work-tool step, and
-#: the constrained-JSON enum can only emit names that are in it.
+#: The pilot's offered tool surface. Kept as a literal tuple so the enum is
+#: fixed at import time and the policy-coverage test reads exactly what the
+#: model can emit.
 CODING_TOOL_NAMES: tuple[str, ...] = (
     "check_runtime",
     "list_tasks",
@@ -87,17 +72,88 @@ CODING_TOOL_NAMES: tuple[str, ...] = (
     "git_commit",
 )
 
+_PERMISSION_MODE_MAP: dict[PermissionMode, CoderPermissionMode] = {
+    PermissionMode.READ_ONLY: CoderPermissionMode.PLAN,
+    PermissionMode.SUPERVISED: CoderPermissionMode.PLAN,
+    PermissionMode.LOCKDOWN: CoderPermissionMode.PLAN,
+    PermissionMode.ASK: CoderPermissionMode.ASK,
+    PermissionMode.HIGH_RISK: CoderPermissionMode.ASK,
+    PermissionMode.AUTO: CoderPermissionMode.ACCEPT_EDITS,
+    PermissionMode.SAFE: CoderPermissionMode.ACCEPT_EDITS,
+}
+
+
+class _ModelLikeToolAdapter:
+    """Bridge ``ModelLike.complete_structured`` to ``ToolCallingModel.propose``."""
+
+    def __init__(
+        self,
+        *,
+        model: ModelLike,
+        ctx: AgentContext,
+        goal: str,
+        tool_names: tuple[str, ...],
+    ) -> None:
+        self._model = model
+        self._ctx = ctx
+        self._goal = goal
+        self._tool_names = tool_names
+        self._step = 0
+        self.proposed_calls: list[dict[str, Any]] = []
+        self.saw_real_text: bool = False
+
+    async def propose(
+        self, window: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> ModelTurn:
+        self._step += 1
+        if self._step == 1:
+            prompt = f"coding delegation: {self._goal}"
+        else:
+            tail = json.dumps(window[-6:], default=str)
+            prompt = f"coding delegation: {self._goal}\n\nRecent tool results:\n{tail}"
+        schema_names = list(self._tool_names) if self._tool_names else list(CODING_TOOL_NAMES)
+        raw = await self._model.complete_structured(
+            prompt,
+            turn_schema(schema_names),
+            modality=self._ctx.modality,
+            permission_mode=self._ctx.permission_mode,
+            correlation_id=self._ctx.correlation_id,
+            reason="coding delegation",
+        )
+        model_text = raw.get("text")
+        text = ""
+        if isinstance(model_text, str):
+            text = model_text
+            self.saw_real_text = True
+
+        parsed_calls: list[ToolCall] = []
+        raw_calls = raw.get("tool_calls", [])
+        if isinstance(raw_calls, list):
+            for idx, entry in enumerate(raw_calls):
+                if not isinstance(entry, dict):
+                    continue
+                self.proposed_calls.append(entry)
+                name = entry.get("name")
+                if not isinstance(name, str) or not name:
+                    continue
+                args = entry.get("arguments")
+                arguments = dict(args) if isinstance(args, dict) else {}
+                call_id = entry.get("call_id")
+                if not isinstance(call_id, str) or not call_id:
+                    call_id = f"step{self._step}-call{idx}"
+                parsed_calls.append(
+                    ToolCall(name=name, arguments=arguments, call_id=call_id)
+                )
+        return ModelTurn(text=text, tool_calls=parsed_calls, tokens=0)
+
 
 class CodingSpecialist(Agent):
-    """A leaf coding specialist reached only through ``mediate_delegation``.
+    """A leaf coding specialist executing via ``CoderLoopFacade`` + ``CoderToolLoopPipeline``.
 
     ``model`` is optional: with no model the specialist still answers
-    deterministically from the delegation payload (an empty packet — no
-    ``goal`` key — is a valid input and returns an empty-goal result rather
-    than raising). With a model, one constrained turn is taken and its
-    ``{text, tool_calls[]}`` is returned verbatim for the caller to act on;
-    ``ModelTurn.tokens`` is always 0 on this seam, so runs are bounded by
-    callers with ``max_steps``, never ``max_tokens``.
+    deterministically from the delegation payload. With a model, it runs the
+    shared coder loop under the caller's routing context and permission mode,
+    defaulting confirmation to fail-closed (``_deny_confirm``).
     """
 
     role: AgentRole = AgentRole.CODING_SPECIALIST
@@ -110,50 +166,164 @@ class CodingSpecialist(Agent):
         model: ModelLike | None = None,
         ledger: Any = None,
         orchestrator: Any = None,
+        tools: Mapping[str, Tool] | None = None,
+        tools_factory: Callable[[Path | None], dict[str, Tool]] | None = None,
+        workspace: Path | None = None,
+        permission_mode: CoderPermissionMode | None = None,
+        confirm: ConfirmCallback | None = None,
+        hooks: HookRegistry | None = None,
+        max_steps: int = 25,
+        transcript_dir: Path | None = None,
+        blob_store: Any = None,
+        model_router: Any = None,
     ) -> None:
         super().__init__(name=name or "coding", ledger=ledger, orchestrator=orchestrator)
         self._model = model
+        self._tools = dict(tools) if tools is not None else None
+        self._tools_factory = tools_factory
+        self._workspace_path = workspace
+        self._permission_mode = permission_mode
+        self._confirm = confirm
+        self._hooks = hooks
+        self._max_steps = max(1, max_steps)
+        self._transcript_dir = transcript_dir
+        self._blob_store = blob_store
+        self._model_router = model_router
+
+    def bind_runtime(
+        self,
+        *,
+        ledger: Any = None,
+        blob_store: Any = None,
+        tools_factory: Callable[[Path | None], dict[str, Tool]] | None = None,
+        transcript_dir: Path | None = None,
+        model_router: Any = None,
+    ) -> None:
+        """Attach runtime-owned services after ``Runtime.build`` finishes."""
+        if ledger is not None and self._ledger is None:
+            self._ledger = ledger
+        if blob_store is not None and self._blob_store is None:
+            self._blob_store = blob_store
+        if tools_factory is not None and self._tools_factory is None:
+            self._tools_factory = tools_factory
+        if transcript_dir is not None and self._transcript_dir is None:
+            self._transcript_dir = transcript_dir
+        if model_router is not None and self._model_router is None:
+            self._model_router = model_router
+
+    def _resolve_workspace(self, message: AgentMessage) -> tuple[Path | None, Workspace | None]:
+        raw_ws = message.payload.get("workspace")
+        ws_path: Path | None = None
+        if isinstance(raw_ws, Path):
+            ws_path = raw_ws
+        elif isinstance(raw_ws, str) and raw_ws.strip():
+            ws_path = Path(raw_ws.strip())
+        elif self._workspace_path is not None:
+            ws_path = self._workspace_path
+        if ws_path is None:
+            return None, None
+        from paa.coder.workspace import Workspace
+
+        return ws_path, Workspace(ws_path) if ws_path.is_dir() else None
+
+    def _resolve_tools(self, ws_path: Path | None) -> dict[str, Tool]:
+        if self._tools is not None:
+            return dict(self._tools)
+        if self._tools_factory is not None:
+            return dict(self._tools_factory(ws_path))
+        return {}
 
     async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
         goal = str(message.payload.get("goal", ""))
-        text = f"coding specialist accepted delegation (goal={goal!r})"
-        tool_calls: list[dict[str, Any]] = []
-        if self._model is not None:
-            raw = await self._model.complete_structured(
-                f"coding delegation: {goal}",
-                turn_schema(list(CODING_TOOL_NAMES)),
-                # Forward the routing context exactly as the reasoning agents
-                # do: the escalation router decides *whether this call may
-                # leave the machine* from the modality and the permission
-                # mode, and attributes the crossing to the lineage from the
-                # correlation id. A specialist that drops them escalates
-                # under the adapter's permissive default mode and records
-                # the crossing against a synthetic correlation id — the
-                # audit trail then cannot say which task's work left.
-                modality=ctx.modality,
-                permission_mode=ctx.permission_mode,
-                correlation_id=ctx.correlation_id,
-                reason="coding delegation",
+        default_text = f"coding specialist accepted delegation (goal={goal!r})"
+        if self._model is None:
+            return AgentResult.success(
+                {
+                    "agent": self.name,
+                    "role": self.role.value,
+                    "goal": goal,
+                    "text": default_text,
+                    "tool_calls": [],
+                }
             )
-            # A provider that ignores ``response_format`` can return an
-            # explicit ``{"text": null}``: ``dict.get``'s default only fires
-            # on a *missing* key, so ``str(raw.get("text", text))`` would
-            # narrate the literal "None". Only a real string replaces the
-            # deterministic acceptance text — the same defensive posture the
-            # seam adapter takes (``model_adapter._to_turn`` degrades
-            # non-string text to "").
-            model_text = raw.get("text")
-            if isinstance(model_text, str):
-                text = model_text
-            calls = raw.get("tool_calls", [])
-            if isinstance(calls, list):
-                tool_calls = [c for c in calls if isinstance(c, dict)]
+
+        ws_path, workspace_obj = self._resolve_workspace(message)
+        tools = self._resolve_tools(ws_path)
+        tool_names = tuple(tools.keys()) if tools else CODING_TOOL_NAMES
+        adapter = _ModelLikeToolAdapter(
+            model=self._model,
+            ctx=ctx,
+            goal=goal,
+            tool_names=tool_names,
+        )
+        session = Session(transcript_dir=self._transcript_dir)
+        coder_mode = self._permission_mode or _PERMISSION_MODE_MAP.get(
+            ctx.permission_mode, CoderPermissionMode.ASK
+        )
+        run_id = uuid.uuid4()
+        ledger = self._ledger
+        call_journal = (
+            CallJournal(ledger, run_id, blob_store=self._blob_store)
+            if ledger is not None
+            else None
+        )
+        tool_journal = (
+            LedgerToolJournal(ledger, ctx.correlation_id, blob_store=self._blob_store)
+            if ledger is not None
+            else None
+        )
+        policy = ToolPermissionPolicy(
+            mode=coder_mode,
+            allow=[*READ_ONLY_TOOLS],
+            mutating_tools=(*DEFAULT_MUTATING_TOOLS, *MUTATING_RUNTIME_TOOLS),
+        )
+        facade = CoderLoopFacade(
+            model=adapter,
+            tools=tools,
+            session=session,
+            run_id=run_id,
+            call_journal=call_journal,
+            permissions=policy,
+            hooks=self._hooks,
+            confirm=self._confirm,
+            tool_journal=tool_journal,
+            workspace=workspace_obj,
+            modality=ctx.modality,
+            permission_mode=ctx.permission_mode,
+        )
+        effective_max_steps = self._max_steps if tools else 1
+        pipeline_result = await CoderToolLoopPipeline().run(
+            PipelineTask(
+                goal=goal,
+                correlation_id=ctx.correlation_id,
+                session_id=ctx.session_id,
+                params={"max_steps": effective_max_steps},
+            ),
+            facade,
+        )
+        if pipeline_result.summary:
+            text = pipeline_result.summary
+        elif adapter.saw_real_text:
+            text = ""
+        else:
+            text = default_text
+
+        metrics = dict(pipeline_result.metrics)
         return AgentResult.success(
             {
                 "agent": self.name,
                 "role": self.role.value,
                 "goal": goal,
                 "text": text,
-                "tool_calls": tool_calls,
+                "tool_calls": adapter.proposed_calls,
+                "status": pipeline_result.status.value,
+                "stopped_reason": metrics.get("stopped_reason"),
+                "steps": metrics.get("steps", 0),
+                "executed_calls": metrics.get("executed_calls", 0),
+                "denied_calls": metrics.get("denied_calls", 0),
+                "metrics": metrics,
+                "artifacts": [
+                    {"kind": a.kind, "sha256": a.sha256} for a in pipeline_result.artifacts
+                ],
             }
         )
