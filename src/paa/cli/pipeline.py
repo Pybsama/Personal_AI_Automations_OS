@@ -276,8 +276,8 @@ def run(
     allow: list[str] = typer.Option(
         None, "--allow", help="The mandate's pipeline scope (repeatable)."
     ),
-    mode: str = typer.Option(
-        "ask", "--mode", help="ask | plan | accept_edits | bypass (coder loop)."
+    mode: str | None = typer.Option(
+        None, "--mode", help="ask | plan | accept_edits | bypass (coder loop)."
     ),
     yes: bool = typer.Option(
         False, "--yes", help="Auto-approve permission prompts (the coder loop)."
@@ -315,6 +315,18 @@ def run(
         console.print(
             f"[red]--gate is the improve loop's validation gate list;[/red] "
             f"{row.name} has no deterministic validation gates"
+        )
+        raise typer.Exit(1)
+
+    if (mode is not None or yes) and row.name != "coder.tool-loop":
+        flags = [
+            f for f, passed in (("--mode", mode is not None), ("--yes", yes)) if passed
+        ]
+        flag_str = " and ".join(flags)
+        verb = "is" if len(flags) == 1 else "are"
+        console.print(
+            f"[red]{flag_str} {verb} only honoured by coder.tool-loop;[/red] "
+            f"{row.name} does not use permission modes or prompts"
         )
         raise typer.Exit(1)
 
@@ -425,7 +437,8 @@ def run(
 
     _run(
         _dispatch_selected(
-            row, goal, params=params, overlay=overlay, allow=allow, mode=mode,
+            row, goal, params=params, overlay=overlay, allow=allow,
+            mode=mode if mode is not None else "ask",
             yes=yes, gates=gate,
         )
     )
