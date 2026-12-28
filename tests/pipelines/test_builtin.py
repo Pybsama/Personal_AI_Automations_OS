@@ -825,6 +825,14 @@ class TestTheMemoryHubDoors:
         for bad_query in ("", "   ", "\x00Aurora"):
             with pytest.raises(InvalidCallParamsError):
                 await facade.recall(bad_query)
+        # A non-int ``k`` — the float a JSON hand-off produces, and the bool
+        # Python counts as an int — is refused at the door rather than
+        # slicing FactRepository's keyword tiers with a ``TypeError`` (the
+        # coder ``recall_facts`` tool meets the same value with
+        # ``_clamp_int``'s int coercion before it reaches the repository).
+        for bad_k in (2.5, 2.0, "4", None, True):
+            with pytest.raises(InvalidCallParamsError):
+                await facade.recall("Aurora", k=bad_k)  # type: ignore[arg-type]
         for bad_fact in ({}, {"text": ""}, {"text": "   "}, {"text": 7}):
             with pytest.raises(InvalidCallParamsError):
                 await facade.remember(bad_fact)

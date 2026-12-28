@@ -43,18 +43,18 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 ### `orchestrator.py` — Chief Orchestrator
 `run(cid)` projects the lineage; if terminal, returns immediately
 (`src/paa/agents/orchestrator.py:437`). Phases:
-- `_hydrate` (`src/paa/pipelines/builtin.py:988`) — context builder; parks on
-  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:947`).
-- `_plan` (`src/paa/pipelines/builtin.py:1064`) — planner; SIMPLE bypasses model
-  (`src/paa/pipelines/builtin.py:1070`); validates `max_plan_nodes()`
-  (`src/paa/pipelines/builtin.py:618`).
-- `_check_policy` (`src/paa/pipelines/builtin.py:632`) — policy agent; blocked → `POLICY_BLOCKED`/
+- `_hydrate` (`src/paa/pipelines/builtin.py:1002`) — context builder; parks on
+  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:961`).
+- `_plan` (`src/paa/pipelines/builtin.py:1078`) — planner; SIMPLE bypasses model
+  (`src/paa/pipelines/builtin.py:1084`); validates `max_plan_nodes()`
+  (`src/paa/pipelines/builtin.py:632`).
+- `_check_policy` (`src/paa/pipelines/builtin.py:646`) — policy agent; blocked → `POLICY_BLOCKED`/
   `SECURITY_VIOLATION`; human gate → `AWAITING_HUMAN_ATTESTATION`; else
-  `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:799`).
-- `_execute_steps` (`src/paa/pipelines/builtin.py:1098`) — per step: `EXECUTION_STARTED` → worker → critic
+  `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:813`).
+- `_execute_steps` (`src/paa/pipelines/builtin.py:1112`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
   (default 2, `src/paa/agents/orchestrator.py:198`).
-- `_commit` (`src/paa/pipelines/builtin.py:807`) — `MUTATION_COMMITTED` (terminal).
+- `_commit` (`src/paa/pipelines/builtin.py:821`) — `MUTATION_COMMITTED` (terminal).
 
 `mediate_delegation()` (`src/paa/agents/orchestrator.py:587`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:803`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:892`) runs
 recovery.
@@ -108,17 +108,17 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:732`, `:937`, `:994`, `:1029`, `:1132` |
+| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:746`, `:1056`, `:1113`, `:1148`, `:1251` |
 | `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:587` |
 | `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
 | `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |
 | `Context builders` → `Database`/vector/graph | fetch facts/semantic/graph | Build context packet | `context_agents.py:177`, `:277`, `:426` |
-| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1975` |
+| `Runtime.build` | constructs all agents | Composition root | `runtime.py:2024` |
 
 ## Runtime behavior
 
-- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1975`).
+- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:2024`).
 - Each `Agent.run()` is async, applies cross-cutting guarantees, returns
   `AgentResult`.
 - Delegation is mediated, non-blocking at topology level (DAG wait graph).
@@ -132,8 +132,8 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 - Critic deterministic failure → short-circuits, no model call
   (`reasoning.py:226`).
 - Policy block → `POLICY_BLOCKED`/`SECURITY_VIOLATION` event; terminal phase
-  (`src/paa/pipelines/builtin.py:735-637`).
-- Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:931`).
+  (`src/paa/pipelines/builtin.py:749-756`).
+- Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:945`).
 
 ## Modification impact
 

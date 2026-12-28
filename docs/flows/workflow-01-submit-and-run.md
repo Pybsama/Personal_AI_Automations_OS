@@ -41,7 +41,7 @@ is durable before any work (`orchestrator.py` docstring).
 
 ### 3. Hydrate — build context packet
 
-`_hydrate()` (`src/paa/pipelines/builtin.py:761`):
+`_hydrate()` (`src/paa/pipelines/builtin.py:775`):
 1. Skip if `context_packet` already present (resume).
 2. Emit `CONTEXT_HYDRATION_REQUESTED`.
 3. `PlannerContextBuilder.run(message, ctx)` (`context_agents.py:377`):
@@ -52,12 +52,12 @@ is durable before any work (`orchestrator.py` docstring).
    - `_graph_neighbours()` — bounded traversal by `graph_hops`.
    - `BoundedContextGatherer.compile()` packs within `token_ceiling` (1500).
 4. If `routing_directive == HARD_STOP_ESCALATE_TO_USER` → emit
-   `AWAITING_HUMAN_ATTESTATION` (parks; `src/paa/pipelines/builtin.py:818`), return.
-5. Emit `CONTEXT_HYDRATED` with `context_packet` (`src/paa/pipelines/builtin.py:986`).
+   `AWAITING_HUMAN_ATTESTATION` (parks; `src/paa/pipelines/builtin.py:832`), return.
+5. Emit `CONTEXT_HYDRATED` with `context_packet` (`src/paa/pipelines/builtin.py:1000`).
 
 ### 4. Plan — compile execution steps
 
-`_plan()` (`src/paa/pipelines/builtin.py:929`):
+`_plan()` (`src/paa/pipelines/builtin.py:943`):
 1. Skip if `plan_steps` already present (resume).
 2. SIMPLE: emit `PLAN_COMPILED` with one step (`{action: goal, agent: worker}`,
    `bypassed_planner: true`) (`src/paa/pipelines/builtin.py:467`).
@@ -68,8 +68,8 @@ is durable before any work (`orchestrator.py` docstring).
    - `_normalise()` preserves passthrough keys (`command`, `required_permissions`,
      `path`, `risk_profile`, ...) — security requirement (`:156`).
    - Validate `len(steps) <= max_plan_nodes()`; else `RecursionGuardError`
-     (`src/paa/pipelines/builtin.py:618-518`).
-4. Emit `PLAN_COMPILED` with `execution_steps` + `step_requirements` (`src/paa/pipelines/builtin.py:623-525`).
+     (`src/paa/pipelines/builtin.py:632-637`).
+4. Emit `PLAN_COMPILED` with `execution_steps` + `step_requirements` (`src/paa/pipelines/builtin.py:637-644`).
 
 ### 5. Policy — deterministic risk gate
 
@@ -81,13 +81,13 @@ is durable before any work (`orchestrator.py` docstring).
      anti-goals (cosine ≥ 0.82 or phrase match, `:270`).
    - Risk score [0,1]; `_needs_gate()` decides human-gate need by mode (`:318`).
 3. Blocked → `POLICY_BLOCKED` (or `SECURITY_VIOLATION` on anti-goal) → phase
-   `BLOCKED` (terminal) (`src/paa/pipelines/builtin.py:735-637`).
-4. Human gate required → `AWAITING_HUMAN_ATTESTATION` → phase parks (`src/paa/pipelines/builtin.py:757-671`).
-5. Cleared → `POLICY_CLEARED` + `risk_score` → phase `EXECUTING` (`src/paa/pipelines/builtin.py:798`).
+   `BLOCKED` (terminal) (`src/paa/pipelines/builtin.py:749-756`).
+4. Human gate required → `AWAITING_HUMAN_ATTESTATION` → phase parks (`src/paa/pipelines/builtin.py:771-790`).
+5. Cleared → `POLICY_CLEARED` + `risk_score` → phase `EXECUTING` (`src/paa/pipelines/builtin.py:812`).
 
 ### 6. Execute steps — per step in sandbox
 
-`_execute_steps()` (`src/paa/pipelines/builtin.py:911`). For each step not in
+`_execute_steps()` (`src/paa/pipelines/builtin.py:925`). For each step not in
 `completed_steps`:
 
 ```
@@ -109,11 +109,11 @@ on budget exhausted: raise PaaError → EXECUTION_FAILED (terminal)
 
 `EXECUTION_COMPLETED` fires **per step**, not per task; phase stays `EXECUTING`
 until all steps done (`ledger/replay.py:240`, ADR-0010). Re-project after each step
-(`src/paa/pipelines/builtin.py:1185`).
+(`src/paa/pipelines/builtin.py:1199`).
 
 ### 7. Commit — terminal
 
-`_commit()` (`src/paa/pipelines/builtin.py:817`): emit `MUTATION_COMMITTED`
+`_commit()` (`src/paa/pipelines/builtin.py:831`): emit `MUTATION_COMMITTED`
 {steps_completed, tokens_consumed}; phase `COMMITTED` (terminal).
 
 ## Sequence diagram

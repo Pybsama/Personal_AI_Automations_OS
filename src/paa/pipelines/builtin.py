@@ -551,9 +551,13 @@ class BuiltinPipelineFacade:
         Parameters are validated here (the typed-door convention): a blank
         query or one carrying a NUL — which would truncate the LIKE pattern
         the keyword tier builds into a pattern that matches every row — is
-        refused as a bad call, exactly as the coder tool refuses it, and
-        ``k`` is clamped into the quota that tool's schema declares (1..50)
-        rather than passed to the substrate unbounded.
+        refused as a bad call, exactly as the coder tool refuses it; ``k``
+        is clamped into the quota that tool's schema declares (1..50)
+        rather than passed to the substrate unbounded; and a non-int ``k``
+        — the float a JSON hand-off produces — is refused as a bad call
+        here rather than slicing the repository with a ``TypeError``, the
+        way the coder tool's ``_clamp_int`` meets the same hazard by
+        int-coercing before the repository sees the value.
         """
         self._grants.require(Capability.RECALL)
         if self._memory is None:
@@ -568,6 +572,16 @@ class BuiltinPipelineFacade:
             # reaches this door from stage or sub-agent code, the same way
             # the tool's reaches it from the model.
             raise InvalidCallParamsError("query must not contain a NUL byte")
+        if isinstance(k, bool) or not isinstance(k, int):
+            # The typed-door convention's half for ``k``: the value classes
+            # JSON deserialization produces (float, and bool, which Python
+            # counts as an int) must fail as a bad call at the door — not
+            # as a slice ``TypeError`` deep inside FactRepository, whose
+            # keyword tiers slice ``facts[: max(0, limit)]``. The coder
+            # ``recall_facts`` tool this door mirrors meets the same hazard
+            # with ``_clamp_int``'s int coercion; this door is typed, so a
+            # non-int ``k`` is refused outright.
+            raise InvalidCallParamsError("recall 'k' must be an integer")
         return await self._memory.recall(query, k=max(1, min(_RECALL_K_MAX, k)))
 
     async def remember(self, fact: Mapping[str, Any]) -> None:

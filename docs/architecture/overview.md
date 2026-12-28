@@ -93,7 +93,7 @@ Each is attempted inside `_try_vector` / `_try_graph` / `_try_queue` /
 in-process fallback with a logged warning. The runtime must boot on a laptop
 with only core dependencies installed.
 
-`src/paa/runtime.py:1658`, `:1658`, `:1668`, `:1913`.
+`src/paa/runtime.py:1658`, `:1671`, `:1681`, `:1962`.
 
 ### 3. No generative reasoning in the control path
 
@@ -158,7 +158,7 @@ Orchestrator phases (`src/paa/agents/orchestrator.py:437`):
    `max_step_retries`).
 6. `_commit` — `MUTATION_COMMITTED` (terminal).
 
-`src/paa/pipelines/builtin.py:761`–`862`.
+`src/paa/pipelines/builtin.py:775`–`862`.
 
 ## Delegation safety
 

@@ -9,18 +9,18 @@ Traces a task parked on `AWAITING_HUMAN_ATTESTATION` and later cleared via
 
 Two gate points in the built-in pipeline's `run()`:
 
-1. **Context hydration** (`src/paa/pipelines/builtin.py:969`): if the planner context packet's
+1. **Context hydration** (`src/paa/pipelines/builtin.py:983`): if the planner context packet's
    `routing_directive` is `HARD_STOP_ESCALATE_TO_USER` (density < 0.40), emit
    `AWAITING_HUMAN_ATTESTATION` with `{reason: "insufficient context density",
    vacant_slots: [...]}` and return (`:527`).
 
-2. **Policy check** (`src/paa/pipelines/builtin.py:687`): if `PolicyRiskAgent` returns
+2. **Policy check** (`src/paa/pipelines/builtin.py:701`): if `PolicyRiskAgent` returns
    `requires_human_gate` (e.g. SUPERVISED mode + mutating step, risk ≥ 0.5 in
    ASK, `always_gate_risk_profile ≥ 0.90`, `policy.py:318`), emit
-   `AWAITING_HUMAN_ATTESTATION` with `{reason, ...}` and return (`src/paa/pipelines/builtin.py:975`).
+   `AWAITING_HUMAN_ATTESTATION` with `{reason, ...}` and return (`src/paa/pipelines/builtin.py:989`).
 
-3. **Post-execution** (`src/paa/pipelines/builtin.py:898`): after `_execute_steps`, if
-   `state.phase is AWAITING_HUMAN`, return (`src/paa/pipelines/builtin.py:898`).
+3. **Post-execution** (`src/paa/pipelines/builtin.py:912`): after `_execute_steps`, if
+   `state.phase is AWAITING_HUMAN`, return (`src/paa/pipelines/builtin.py:912`).
 
 A fourth gate point sits on the skill door, outside the pipeline loop: a skill
 whose *effective* risk (declared value raised by the derived permission and
