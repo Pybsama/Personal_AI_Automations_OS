@@ -51,6 +51,7 @@ from paa.tui.chat.resilience import (
 
 if TYPE_CHECKING:
     from paa.chat.extensions import ChatExtensionSurface
+    from paa.chat.task_tools import ChatTaskTools
     from paa.chat.work_tools import ChatWorkTools
     from paa.memory.facts import Fact
     from paa.runtime import Runtime
@@ -139,6 +140,7 @@ class ChatWiring:
     #: opted in with a workspace. ``None`` is the no-workspace default —
     #: chat without a jailed tree offers no mutating tool at all.
     work_tools: ChatWorkTools | None = None
+    task_tools: ChatTaskTools | None = None
     #: The context settings the service was built with (the runtime's turn
     #: token ceiling). Carried on the wiring itself so :meth:`with_model` —
     #: a ``/model`` switch — can rebuild the service without silently
@@ -200,6 +202,7 @@ class ChatWiring:
         )
         extensions = _extension_surface(runtime)
         work_tools = _work_tools_door(runtime, workspace, work_mode)
+        task_tools = _task_tools_door(runtime, resolved)
         service = ChatService(
             ledger=runtime.ledger,
             db=runtime.db,
@@ -211,6 +214,7 @@ class ChatWiring:
             signals=signals,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
         )
         return cls(
             service=service,
@@ -225,6 +229,7 @@ class ChatWiring:
             sandbox=runtime.sandbox,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
             context_settings=runtime.settings.context,
             model_source=model_source,
         )
@@ -246,6 +251,7 @@ class ChatWiring:
         sandbox: Sandbox | None = None,
         extensions: ChatExtensionSurface | None = None,
         work_tools: ChatWorkTools | None = None,
+        task_tools: ChatTaskTools | None = None,
         context_settings: ContextSettings | None = None,
         model_source: str | None = None,
     ) -> ChatWiring:
@@ -269,6 +275,7 @@ class ChatWiring:
             signals=signals,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
         )
         return cls(
             service=service,
@@ -283,6 +290,7 @@ class ChatWiring:
             sandbox=sandbox,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
             context_settings=context_settings,
             model_source=model_source,
         )
@@ -306,6 +314,7 @@ class ChatWiring:
             signals=self.signals,
             extensions=self.extensions,
             work_tools=self.work_tools,
+            task_tools=self.task_tools,
         )
         return ChatWiring(
             service=service,
@@ -320,6 +329,7 @@ class ChatWiring:
             sandbox=self.sandbox,
             extensions=self.extensions,
             work_tools=self.work_tools,
+            task_tools=self.task_tools,
             # The switch changes the model, nothing else — the wiring's own
             # ceiling must ride along, or the *second* ``/model`` would read
             # ``None`` here and hand the new service the process-wide
@@ -493,3 +503,23 @@ def _extension_surface(runtime: Runtime) -> ChatExtensionSurface | None:
     except Exception as exc:
         log.warning("chat_tui.extension_surface_unavailable", error=str(exc))
         return None
+
+
+def _task_tools_door(runtime: Runtime, settings: ChatSettings) -> ChatTaskTools | None:
+    """Build the optional HTTP task-tools door when ``chat.task_tools_enabled`` is on (#306)."""
+    if not settings.task_tools_enabled:
+        return None
+    from paa.api.auth import ensure_api_token
+    from paa.chat.task_tools import ChatTaskTools
+
+    api_cfg = getattr(runtime.settings, "api", None)
+    host = getattr(api_cfg, "host", "127.0.0.1")
+    port = getattr(api_cfg, "port", 8420)
+    base_url = settings.api_base_url or f"http://{host}:{port}"
+    token = ensure_api_token(runtime.settings.home)
+    return ChatTaskTools(
+        runtime.ledger,
+        base_url=base_url,
+        api_token=token,
+        blob_store=getattr(runtime, "blob_store", None),
+    )

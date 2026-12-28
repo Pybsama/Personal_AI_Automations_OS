@@ -68,9 +68,9 @@ class TaskRequestBody(BaseModel):
     mandate: MandateRequestBody | None = None
     run: bool = Field(
         default=False,
-        description="Run to completion synchronously. When false, the task is "
-        "recorded and queued for the daemon to execute.",
+        description="Run synchronously; when false, queue for daemon.",
     )
+    pending_approval: bool = False
 
 
 class TaskSubmitResponse(BaseModel):
@@ -183,3 +183,33 @@ class HealthResponse(BaseModel):
     decision_tracker: Any | None = None
     autonomy_state: Any | None = None
     agent_monitor: Any | None = None
+
+
+class ThreadSwapRequest(BaseModel):
+    """Swap a thread's default harness (#306)."""
+
+    to_harness: str = Field(min_length=1)
+    reason: str | None = None
+
+
+class ThreadSwapResponse(BaseModel):
+    """Result of swapping a thread's default harness."""
+
+    thread_id: str
+    from_harness: str
+    to_harness: str
+
+
+class TaskMessageRequest(BaseModel):
+    """Send a steering message to a task's planner or executor (#306)."""
+
+    target: Literal["planner", "executor"]
+    content: str = Field(min_length=1)
+
+
+class TaskMessageResponse(BaseModel):
+    """Acknowledgement of a recorded task message."""
+
+    correlation_id: str
+    target: str
+    recorded: bool = True

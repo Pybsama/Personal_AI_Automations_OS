@@ -1346,11 +1346,11 @@ class ChatSettings(BaseModel):
     #: network (SPEC 2 §3.2 "Offline-first").
     model: str = "echo"
 
-    #: Whether ``/model save`` may persist the current model into the CWD
-    #: ``.env`` as ``PAA_CHAT__MODEL``. Default off: rewriting a config file
-    #: is the operator's word, not a side effect of a slash command — flip it
-    #: on deliberately (env or ``.env``) and the save door stops refusing.
+    #: Whether ``/model save`` may persist ``PAA_CHAT__MODEL`` into ``.env``
+    #: (default off; operator must opt in).
     save_model_choice: bool = False
+    task_tools_enabled: bool = False
+    api_base_url: str | None = None
 
     #: The persisted palette the TUI doors boot through (issue #61):
     #: ``PAA_CHAT__THEME`` names a builtin (default, high-contrast, light,

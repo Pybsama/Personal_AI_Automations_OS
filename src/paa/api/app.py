@@ -226,11 +226,11 @@ def create_app(runtime: Runtime) -> FastAPI:
             )
         except PaaError as exc:
             raise HTTPException(status_code=409, detail=redact(str(exc))) from exc
+        if body.pending_approval:
+            return await _park_pending_approval(runtime, cid, run=body.run)
         if body.run:
-            outcome = await runtime.run(cid)
-            return TaskSubmitResponse(
-                correlation_id=str(cid), phase=outcome.phase.value, queued=False
-            )
+            phase = (await runtime.run(cid)).phase.value
+            return TaskSubmitResponse(correlation_id=str(cid), phase=phase, queued=False)
         return TaskSubmitResponse(correlation_id=str(cid), phase="QUEUED", queued=True)
 
     @app.get("/tasks/{correlation_id}", response_model=TaskStatusResponse, dependencies=_auth)
@@ -468,7 +468,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         kinds = await runtime.ledger.read_correlation_event_types(cid)
         if not is_task_lineage(cid, kinds):
             raise HTTPException(status_code=404, detail="no such task")
-
+    _register_chat_task_routes(app, runtime, _auth, _require_task_lineage)
     return app
 
 
@@ -566,3 +566,108 @@ def _parse_uuid(value: str) -> uuid.UUID:
         return uuid.UUID(value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="invalid correlation id") from exc
+
+
+async def _park_pending_approval(
+    runtime: Runtime, cid: uuid.UUID, *, run: bool
+) -> TaskSubmitResponse:
+    from fastapi import HTTPException
+
+    from paa.core.types import EventType
+    from paa.ledger.events import LedgerEvent
+
+    if run:
+        raise HTTPException(
+            status_code=422,
+            detail="pending_approval cannot be combined with run=True",
+        )
+    await runtime.ledger.append(
+        LedgerEvent.create(
+            cid,
+            EventType.AWAITING_HUMAN_ATTESTATION,
+            payload={"reason": "submitted pending human approval", "source": "api"},
+        )
+    )
+    return TaskSubmitResponse(correlation_id=str(cid), phase="AWAITING_HUMAN", queued=False)
+
+
+from paa.api.schemas import (  # noqa: E402
+    TaskMessageRequest,
+    TaskMessageResponse,
+    ThreadSwapRequest,
+    ThreadSwapResponse,
+)
+
+
+def _register_chat_task_routes(
+    app: FastAPI,
+    runtime: Runtime,
+    auth_deps: list[Any],
+    require_task_lineage: Any,
+) -> None:
+    from fastapi import HTTPException
+
+    @app.post(
+        "/threads/{thread_id}/swap",
+        response_model=ThreadSwapResponse,
+        dependencies=auth_deps,
+    )
+    async def swap_thread_harness(
+        thread_id: str, body: ThreadSwapRequest
+    ) -> ThreadSwapResponse:
+        from paa.thread.errors import ThreadError
+        from paa.thread.harness import get_binding
+        from paa.thread.journal import ThreadJournal
+        from paa.thread.record import load_thread, save_thread
+
+        _parse_uuid(thread_id)
+        try:
+            thread = load_thread(runtime.settings.home, thread_id)
+            get_binding(body.to_harness, require_verified=True)
+        except ThreadError as exc:
+            raise HTTPException(status_code=404, detail=redact(str(exc))) from exc
+        from_harness = thread.default_harness or (
+            thread.segments[-1].harness if thread.segments else "none"
+        )
+        after_segment = thread.segments[-1].segment_id if thread.segments else "initial"
+        await ThreadJournal(runtime.ledger, thread.correlation_id()).harness_swapped(
+            from_harness=from_harness,
+            to_harness=body.to_harness,
+            after_segment=after_segment,
+        )
+        thread.default_harness = body.to_harness
+        save_thread(runtime.settings.home, thread)
+        return ThreadSwapResponse(
+            thread_id=thread.id,
+            from_harness=from_harness,
+            to_harness=body.to_harness,
+        )
+
+    @app.post(
+        "/tasks/{correlation_id}/message",
+        response_model=TaskMessageResponse,
+        dependencies=auth_deps,
+    )
+    async def message_task_agent(
+        correlation_id: str, body: TaskMessageRequest
+    ) -> TaskMessageResponse:
+        from paa.core.types import EventType
+        from paa.ledger.events import LedgerEvent
+
+        cid = _parse_uuid(correlation_id)
+        await require_task_lineage(cid)
+        await runtime.ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.USER_CORRECTION,
+                payload={
+                    "v": 1,
+                    "target": body.target,
+                    "content": redact(body.content),
+                    "source": "api",
+                },
+            )
+        )
+        return TaskMessageResponse(
+            correlation_id=str(cid), target=body.target, recorded=True
+        )

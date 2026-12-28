@@ -59,6 +59,7 @@ from paa.storage.relational.base import RelationalBackend
 
 if TYPE_CHECKING:
     from paa.chat.extensions import ChatExtensionSurface
+    from paa.chat.task_tools import ChatTaskTools
     from paa.chat.work_tools import ChatWorkTools
 
 __all__ = ["ChatService", "DeltaSink", "TurnResult"]
@@ -66,10 +67,10 @@ __all__ = ["ChatService", "DeltaSink", "TurnResult"]
 log = structlog.get_logger(__name__)
 
 
-def _routed_dispatcher(work: ChatWorkTools, skills: SkillDispatcher) -> SkillDispatcher:
-    """One dispatcher over two doors: work-tool names to the coder door.
-
-    The work door's names are a closed set built at wiring time, so the
+def _routed_dispatcher(
+    work: ChatWorkTools | ChatTaskTools, skills: SkillDispatcher
+) -> SkillDispatcher:
+    """Route a closed-set tool door's names before falling through to skills.
     routing is a set membership check, not a registry read: a name the
     coder catalogue holds runs the coder gate order (policy, confirm,
     coder journal), every other name falls through to the skills door
@@ -152,14 +153,13 @@ class ChatService:
         context_provider: ContextProvider | None = None,
         extensions: ChatExtensionSurface | None = None,
         work_tools: ChatWorkTools | None = None,
+        task_tools: ChatTaskTools | None = None,
     ) -> None:
         self._ledger = ledger
         self._db = db
         self._creator = creator
-        # A second FactRepository instance over the same backend: the class
-        # is a stateless door to the hot tables (the creator holds its own
-        # instance for its writes), and the recall path needs the same door
-        # without reaching through the creator's private attribute.
+        # Stateless second FactRepository over the same backend so recall
+        # reads hot tables without reaching through creator internals.
         self._facts = FactRepository(db)
         self._settings = settings
         self._permission_mode = permission_mode
@@ -174,11 +174,10 @@ class ChatService:
         # The extension surface (C8.4): ``None`` keeps the turn exactly
         # what it always was — no capability section, no skill door.
         self._extensions = extensions
-        # The work-tools door (issue #64, M3): ``None`` keeps the work half
-        # of the catalogue away from chat — no workspace, no fs/shell/git
-        # tools offered or dispatched. The door carries its own policy and
-        # confirm; this service only routes names to it.
+        # The work-tools door (#64) and optional API task-tools door (#306).
+        # Each carries its own policy/audit; this service only routes names.
         self._work_tools = work_tools
+        self._task_tools = task_tools
 
     @classmethod
     def from_runtime(
@@ -420,6 +419,14 @@ class ChatService:
                 skill_dispatcher = work.dispatch
             else:
                 skill_dispatcher = _routed_dispatcher(work, skill_dispatcher)
+        if self._task_tools is not None:
+            task_door = self._task_tools
+            capability_lines = (*capability_lines, *task_door.capability_lines())
+            skill_dispatcher = (
+                task_door.dispatch
+                if skill_dispatcher is None
+                else _routed_dispatcher(task_door, skill_dispatcher)
+            )
         facade = ChatTurnFacade(
             session_id=session_id,
             turn_id=turn_id,
@@ -470,6 +477,10 @@ class ChatService:
         property is how a surface finds the door to bind a prompt to.
         """
         return self._work_tools
+
+    @property
+    def task_tools(self) -> ChatTaskTools | None:
+        return self._task_tools
 
     async def session_record(self, session_id: uuid.UUID) -> ChatSessionRecord | None:
         return await session_record(self._ledger, session_id)
