@@ -111,6 +111,21 @@ def test_surface_usage_matches_runtime_contract() -> None:
     assert by_name["ledger"].usage_for(Surface.CHAT) == ""
 
 
+def test_naming_usage_is_the_well_formed_choice_grammar() -> None:
+    """The ``naming`` entry's usage is a balanced choice token (#320 review).
+
+    The value is inert today — ``usage_for`` only renders through
+    ``dashboard_syntax`` and ``naming`` is not a dashboard verb — so a
+    mangled token would survive until the first plain/chat help renderer
+    consumes it. Pin the exact well-formed grammar: one optional argument,
+    the literal keywords ``manual`` or ``auto``.
+    """
+    by_name = {entry.canonical: entry for entry in COMMANDS}
+    assert by_name["naming"].usage == "[manual|auto]"
+    for surface in (Surface.CHAT, Surface.PLAIN):
+        assert by_name["naming"].usage_for(surface) == "[manual|auto]"
+
+
 async def test_chat_app_dispatch_slash_resolves_aliases() -> None:
     from types import SimpleNamespace
 
