@@ -397,7 +397,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-24-10 | Roadmap gap | roadmap | Horizon 2 / decision gate G2 / belief B3 | H2.6 done-when `docs/ROADMAP.md:108` ("A written measurement: what share of the  | confirmed | not individually verified | OPEN |
 | F-24-16 | Roadmap gap | roadmap | VISION validation & kill criteria ↔ meas | Belief table `docs/VISION.md:119-127`; validation test `docs/VISION.md:317-337`; | confirmed | not individually verified | OPEN |
 | F-24-17 | Roadmap gap | roadmap | src/paa/effects ↔ VISION composability a | Implemented slice: `src/paa/effects/registry.py:1-30` ("effects as ledger rows … | confirmed | not individually verified | OPEN |
-| F-25-22 | Roadmap gap | consistency / docs | attest/verify (Scenario J) | src/paa/attest/verify.py:1556-1560 (`observed == 0` → warning only; `ok` at :627 i | confirmed | not individually verified | OPEN |
+| F-25-22 | Roadmap gap | consistency / docs | attest/verify (Scenario J) | src/paa/attest/verify.py:1569-1573 (`observed == 0` → warning only; `ok` at :627 i | confirmed | not individually verified | OPEN |
 
 ## Counts by severity
 
