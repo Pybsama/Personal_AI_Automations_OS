@@ -9,8 +9,18 @@ import pytest
 
 from paa.acp.opencode import resolve_opencode_acp_command
 from paa.core.errors import PaaError
+from paa.thread.harness import get_binding
 
 SENTINEL = "SENTINEL-vendor-banner"
+
+#: The registry row the resolver gates on — imported, not restated, so these
+#: tests can never drift from the pin the thread harness actually enforces.
+_VERIFIED_RANGE = get_binding("opencode").version_range
+
+#: The banner the fake binary answers `--version` with: the row's `==X.Y.Z`
+#: pin rendered as the `opencode X.Y.Z` line the probe parses, so a
+#: re-verification that moves the pin moves this banner with it.
+_PINNED_BANNER = f"opencode {_VERIFIED_RANGE.removeprefix('==')}"
 
 
 def _fake_opencode(bin_dir: Path, banner: str, *, name: str = "opencode") -> Path:
@@ -62,7 +72,7 @@ def test_the_returned_command_is_the_real_path_the_probe_checked(
     The banner is in the pinned range and the acp subcommand exits 0, so the
     probe completes and returns the argv it verified.
     """
-    real = _fake_opencode(tmp_path / "vendor", "opencode 1.19.6", name="opencode-real")
+    real = _fake_opencode(tmp_path / "vendor", _PINNED_BANNER, name="opencode-real")
     link_dir = tmp_path / "bin"
     link_dir.mkdir()
     (link_dir / "opencode").symlink_to(real)
