@@ -708,8 +708,8 @@ class MCPServer:
 
         Repeated probes are counted by :func:`_allow_auth_refusal_journal`.
         """
-        bounded_reason = reason[:_MAX_REASON_CHARS]
-        if not _allow_auth_refusal_journal(self, method, bounded_reason):
+        bounded_method, bounded_reason = method[:_MAX_REASON_CHARS], reason[:_MAX_REASON_CHARS]
+        if not _allow_auth_refusal_journal(self, bounded_method, bounded_reason):
             return
         refusal_id = uuid.uuid4()
         await self._ledger.append(
@@ -722,7 +722,7 @@ class MCPServer:
                 payload={
                     "v": 1,
                     "surface": "mcp",
-                    "method": method,
+                    "method": bounded_method,
                     "reason": bounded_reason,
                     "authenticated": False,
                     # T-005 (ADR-0056): whether the decision came from a
@@ -743,7 +743,7 @@ class MCPServer:
                 },
             )
         )
-        self._auth_refusals_journaled[(method, bounded_reason)] = 0
+        self._auth_refusals_journaled[(bounded_method, bounded_reason)] = 0
 
     # -- tools/call --------------------------------------------------------
 
@@ -1381,7 +1381,9 @@ def _tool_result(payload: dict[str, Any], *, ok: bool) -> dict[str, Any]:
 _MAX_AUTH_REFUSALS_PER_CONNECTION: Final = 16
 
 
-def _allow_auth_refusal_journal(server: MCPServer, method: str, bounded_reason: str) -> bool:
+def _allow_auth_refusal_journal(
+    server: MCPServer, bounded_method: str, bounded_reason: str
+) -> bool:
     """Return True iff this ``(method, reason)`` refusal should append a ledger row.
 
     ``POLICY_BLOCKED`` is a terminal verdict, so repeated failures or unknown
@@ -1389,14 +1391,14 @@ def _allow_auth_refusal_journal(server: MCPServer, method: str, bounded_reason: 
     or grow memory unboundedly (#346). Repeated suppressions are counted and
     logged at warning level on the first repeat and every 100th thereafter.
     """
-    key = (method, bounded_reason)
+    key = (bounded_method, bounded_reason)
     if key in server._auth_refusals_journaled:
         count = server._auth_refusals_journaled[key] + 1
         server._auth_refusals_journaled[key] = count
         if count == 1 or count % 100 == 0:
             log.warning(
                 "mcp_server.auth_refusal_suppressed",
-                method=redact(method[:_MAX_REASON_CHARS]),
+                method=redact(bounded_method),
                 reason=bounded_reason,
                 suppressed_count=count,
             )
@@ -1407,7 +1409,7 @@ def _allow_auth_refusal_journal(server: MCPServer, method: str, bounded_reason: 
         if count == 1 or count % 100 == 0:
             log.warning(
                 "mcp_server.auth_refusal_suppressed",
-                method=redact(method[:_MAX_REASON_CHARS]),
+                method=redact(bounded_method),
                 reason=bounded_reason,
                 suppressed_count=count,
                 overflow=True,

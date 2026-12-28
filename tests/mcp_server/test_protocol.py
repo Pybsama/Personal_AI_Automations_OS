@@ -294,6 +294,16 @@ class TestTokenAuth:
         assert len(h.server._auth_refusals_journaled) == _MAX_AUTH_REFUSALS_PER_CONNECTION
         assert h.server._auth_refusal_overflow_suppressed == 15
 
+    async def test_same_method_distinct_reasons_each_journaled(self, mcp) -> None:
+        """Dedup key is ``(method, reason)``: distinct reasons on one method both land (#346)."""
+        h = mcp()
+        await h.server._journal_auth_refusal("tools/call", "reason A")
+        await h.server._journal_auth_refusal("tools/call", "reason A")
+        await h.server._journal_auth_refusal("tools/call", "reason B")
+        refusals = await h.refusal_lineages()
+        assert len(refusals) == 2
+        assert {r.payload["reason"] for r in refusals} == {"reason A", "reason B"}
+
 
 class _Recorder:
     """An in-memory :class:`paa.mcp.protocol.FrameSink` for the framing tests."""
