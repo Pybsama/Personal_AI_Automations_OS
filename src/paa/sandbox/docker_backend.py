@@ -94,6 +94,13 @@ _IMAGE_PRESENCE_TTL_SECONDS = 60.0
 #: Short cooldown after an indeterminate image-presence probe failure so
 #: repeated ``run()`` calls do not re-spawn ``_probe()`` and ``docker image
 #: inspect`` on every call, while still recovering promptly after the blip.
+#:
+#: It is the cooldown for a probe that failed *fast*. A probe that timed out
+#: has already consumed the whole ``_HEALTHCHECK_TIMEOUT_SECONDS`` budget, so
+#: it is never re-asked sooner than that budget (see ``healthcheck``); a daemon
+#: that answers ``docker version`` but hangs on ``docker image inspect``
+#: otherwise settles into "20 s stall, 5 s of cheap ``True``, 20 s stall" for
+#: as long as it stays wedged.
 _IMAGE_PROBE_INDETERMINATE_COOLDOWN_SECONDS = 5.0
 
 #: Matches the ledger's ``allocated_worker_image`` default so the recorded
@@ -706,11 +713,16 @@ class DockerSandbox(Sandbox):
         once only when it failed fast (not on timeout, to stay inside the
         outer probe bound); if it is still indeterminate, the backend does
         not refuse a daemon that just answered, logs a distinct warning,
-        leaves ``_healthy`` unset, and applies a short cooldown so repeated
-        ``run()`` calls recover without spawning a probe storm.
+        leaves ``_healthy`` unset, and applies a cooldown so repeated
+        ``run()`` calls recover without spawning a probe storm. A probe that
+        timed out has just spent the whole ``_HEALTHCHECK_TIMEOUT_SECONDS``
+        budget, so its cooldown is never shorter than that budget; and an
+        indeterminate answer never overrides a determinate one that a
+        concurrent caller reached while this one awaited its probes.
         """
-        if self._healthy is not None:
-            return self._healthy
+        latched = self._healthy
+        if latched is not None:
+            return latched
         if self._indeterminate_until is not None:
             if time.monotonic() < self._indeterminate_until:
                 return True
@@ -740,9 +752,16 @@ class DockerSandbox(Sandbox):
                     "(indeterminate); not caching healthy"
                 ),
             )
-            self._healthy = None
-            self._indeterminate_until = (
-                time.monotonic() + _IMAGE_PROBE_INDETERMINATE_COOLDOWN_SECONDS
+            if self._healthy is not None:
+                # A concurrent caller reached a determinate answer while this
+                # one awaited its probes. Keep it: an indeterminate result must
+                # not un-refuse a backend that was just determinately refused,
+                # nor arm a cooldown that outlives the newer answer.
+                return self._healthy
+            self._indeterminate_until = time.monotonic() + (
+                max(_IMAGE_PROBE_INDETERMINATE_COOLDOWN_SECONDS, _HEALTHCHECK_TIMEOUT_SECONDS)
+                if timed_out
+                else _IMAGE_PROBE_INDETERMINATE_COOLDOWN_SECONDS
             )
             return True
         self._indeterminate_until = None

@@ -266,7 +266,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/sandbox/docker_backend.py:1605",
+        "src/paa/sandbox/docker_backend.py:1624",
         "stdin=asyncio.subprocess.DEVNULL,",    ),
 )
 
