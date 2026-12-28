@@ -71,10 +71,10 @@ The registry ships a second real row beside the fakes and `claude-code`: `openco
 
 | Declared fact | Value on the row | Where |
 |---|---|---|
-| `version_range` | `>=1.19.6,<3.0.0` — widened from the `1.19.6` baseline verified 2026-12-18 against the installed CLI (#337) | field (`src/paa/evals/harnesses.py:770`) |
+| `version_range` | `>=1.19.6,<3.0.0` — widened from the `1.19.6` baseline verified 2026-12-18 against the installed CLI (#337) | field (`src/paa/evals/harnesses.py:769`) |
 | `evidence_tier` | `T2` — stated to agree with `mediated`; T1 observations for everything that does not cross the proxy | field (`src/paa/evals/harnesses.py:749`) |
-| `env_allowlist` | the four XDG state roots (`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`) + the repo-owned `PAA_EVAL_HARNESS_BIN` — names, never values; model credentials ride opencode's own provider store and are never forwarded by name | field (`src/paa/evals/harnesses.py:773`) |
-| `known_bypasses` | the native shell; provider-API network egress; package managers through the native shell | field (`src/paa/evals/harnesses.py:780`) |
+| `env_allowlist` | the four XDG state roots (`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`) + the repo-owned `PAA_EVAL_HARNESS_BIN` — names, never values; model credentials ride opencode's own provider store and are never forwarded by name | field (`src/paa/evals/harnesses.py:772`) |
+| `known_bypasses` | the native shell; provider-API network egress; package managers through the native shell | field (`src/paa/evals/harnesses.py:779`) |
 
 **The launcher** (`evals/harnesses/opencode.py`, repository data beside the fakes) follows the claude-code launcher step for step — binary resolution, run markers, the declared-range gate (the registry's own `version_in_range` grammar, one parser, two call sites; the probe's nonzero exit is its own named refusal quoting the status, issue #264), signal forwarding with a bounded grace and SIGKILL escalation (`_run_vendor`, `evals/harnesses/opencode.py:269`) — with one #109-specific difference: the 1.19.6 help names no argv config flag, so the MCP config naming the run's policy proxy is written INTO THE RUN DIR (never the workspace — the manifest diff stays the harness's own) and handed to the vendor through the `OPENCODE_CONFIG` env name (`_write_mcp_config`, `evals/harnesses/opencode.py:248`). Every vendor-facing constant is in the launcher's VENDOR FACTS block (`evals/harnesses/opencode.py:62`): thread-row-verified where named (binary name, `--version`, `run`, `--format json`), **ASSUMED** otherwise (`OPENCODE_CONFIG` above all) — a wrong assumption fails closed as a journal-check breach, never a silent pass.
 
