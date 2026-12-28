@@ -277,7 +277,7 @@ def run(
         None, "--allow", help="The mandate's pipeline scope (repeatable)."
     ),
     mode: str | None = typer.Option(
-        None, "--mode", help="ask | plan | accept_edits | bypass (coder loop)."
+        None, "--mode", help="ask|plan|accept_edits|bypass (coder loop, default: ask)."
     ),
     yes: bool = typer.Option(
         False, "--yes", help="Auto-approve permission prompts (the coder loop)."

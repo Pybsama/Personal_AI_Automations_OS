@@ -204,6 +204,7 @@ class TestRun:
             (["--mode", "bypass"], "--mode"),
             (["--mode", "ask"], "--mode"),
             (["--yes"], "--yes"),
+            (["--mode", "bypass", "--yes"], "--mode and --yes are"),
         ],
     )
     def test_mode_and_yes_refuse_on_non_coder_pipeline(
