@@ -179,13 +179,19 @@ class CommandSubagentAdapter:
                 BindingContext(
                     workspace=workspace,
                     # The binding context rides the invocation's own
-                    # identities: the correlation in the thread slot, the
-                    # invocation id in the segment slot — attribution
-                    # markers, never a minted thread record. The delegated
-                    # task rides the binding's declared argv mechanism: the
-                    # binding decides where its brief goes (the vendor
-                    # rows' trailing prompt slot); the adapter only
-                    # refuses to spawn a contentless child.
+                    # identities. The thread slot carries the ThreadEngine
+                    # record the orchestrator linked under the parent task
+                    # (#300) when one exists — a minted thread id, whose
+                    # harness markers attribute the run to that thread —
+                    # and otherwise falls back to the correlation id, an
+                    # attribution marker with no thread record behind it;
+                    # the segment slot is always the invocation id. Either
+                    # way the adapter never mints a thread itself: the
+                    # minting, when it happens, is the orchestrator's. The
+                    # delegated task rides the binding's declared argv
+                    # mechanism: the binding decides where its brief goes
+                    # (the vendor rows' trailing prompt slot); the adapter
+                    # only refuses to spawn a contentless child.
                     thread_id=ctx.thread_id or ctx.correlation_id,
                     segment_id=ctx.invocation_id,
                     task_prompt=task_prompt,

@@ -404,10 +404,14 @@ class AcpSubagentAdapter:
 
         The argv is the binding's own ``command_for`` — the registry row the
         operator verified, never a command assembled here. The binding
-        context rides the invocation's own identities (the correlation in
-        the thread slot, the invocation id in the segment slot) so a
-        binding's argv markers attribute the run without minting a thread
-        record.
+        context rides the invocation's own identities: the thread slot
+        carries the ThreadEngine record the orchestrator linked under the
+        parent task (#300) when one exists — a minted thread id, whose
+        harness markers attribute the run to that thread — and otherwise
+        falls back to the correlation id, an attribution marker with no
+        thread record behind it; the segment slot is always the invocation
+        id. Either way the adapter never mints a thread itself: the
+        minting, when it happens, is the orchestrator's.
         """
         from paa.thread.harness import BindingContext
 

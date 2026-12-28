@@ -52,7 +52,7 @@ from paa.core.types import (
 )
 from paa.ledger.events import LedgerEvent
 from paa.ledger.mandate import Mandate
-from paa.ledger.profiles import PROFILE_VERSION, PolicyProfile, profile_digest
+from paa.ledger.profiles import PROFILE_SPECS, PROFILE_VERSION, PolicyProfile, profile_digest
 from paa.ledger.replay import TaskPhase, TaskProjection, project
 from paa.observability.tracing import Tracer
 from paa.pipelines.base import GateQuestion, PipelineTask
@@ -1849,6 +1849,94 @@ class ChiefOrchestrator:
 
         return canonical_json(payload)[:_CHILD_PROMPT_CHARS]
 
+    async def _link_child_thread(
+        self,
+        ctx: AgentContext,
+        manifest: SubagentManifest,
+        *,
+        workspace: str,
+    ) -> str | None:
+        """Open or reuse the thread a delegated external child runs under (#300).
+
+        The reuse rule: a thread whose record carries the parent task's
+        correlation id and the manifest's binding is reused — one thread per
+        (task lineage, harness) pair — and only when none exists is one
+        minted, with the task lineage named as the parent so the engine's
+        own journaling links both lineages (``THREAD_LINKED_TO_TASK``).
+        An external manifest always names a binding (ADR-0059's own
+        registration rule), so the harness filter is never skipped here.
+
+        Degrade-never-raise, by contract: the link enriches the child
+        lifecycle, it never gates it. Any refusal the engine raises — an
+        unverified or unknown binding (the same
+        ``get_binding(..., require_verified=True)`` gate the adapter is
+        about to refuse on, a declared workspace directory that does not
+        exist, a thread file the reuse scan cannot read) — is logged and
+        the child proceeds unlinked, exactly the pre-#300 shape, with the
+        adapter's own refusal still journaled as the FAILED fate it is
+        through the try below. The alternative — letting the refusal
+        escape — would break the method's own invariant (a STARTED row and
+        exactly one terminal row per child) over bookkeeping the child can
+        run without. Cancellation is not degraded:
+        :exc:`asyncio.CancelledError` is a ``BaseException`` and never
+        enters the guard, so a parent cancellation unwinds as before.
+
+        The mint runs *before* the STARTED row (not after it) so that row
+        can carry the linked ``thread_id`` — the review's own contract —
+        and the terminal rows repeat it; the thread's own rows are
+        ledger-first inside the engine, so a crash between the mint and
+        the STARTED row leaves an attributable linked lineage, not a
+        silent one.
+
+        The minted thread's mandate is stamped with the policy the
+        delegation actually runs under, never ``PolicySettings()``'s
+        defaults: the mode is the delegation's own — the grant-bounded
+        permission mode on the context, the same mode the child's gates
+        read — over the profile the run carries. A profile whose implied
+        mode no longer matches the bounded mode (a resumed lineage whose
+        recorded posture tightened below the profile's) is dropped
+        rather than constructed: the mode is the grant truth the
+        mandate's policy version hashes, and a posture bundle that
+        stopped describing the run is not something to attest.
+
+        Returns the linked thread's id, or ``None`` when no engine is
+        wired, no workspace is declared, or the link degraded.
+        """
+        engine = self._thread_engine
+        if engine is None or not workspace:
+            return None
+        try:
+            thread = engine.find_by_parent_task(
+                ctx.correlation_id,
+                default_harness=manifest.binding_id,
+            )
+            if thread is None:
+                from pathlib import Path
+
+                from paa.config import PolicySettings
+
+                mode = ctx.permission_mode
+                profile = ctx.policy_profile
+                if profile is not None and PROFILE_SPECS[profile].mode is not mode:
+                    profile = None
+                thread = await engine.create_thread(
+                    title=f"subagent:{manifest.id}",
+                    workspace=Path(workspace),
+                    policy=PolicySettings(mode=mode, profile=profile),
+                    requester_id=f"orchestrator:{ctx.task_id}",
+                    default_harness=manifest.binding_id,
+                    parent_task_correlation_id=ctx.correlation_id,
+                )
+            return str(thread.id)
+        except Exception as exc:
+            log.warning(
+                "orchestrator.child_thread_link_failed",
+                manifest=manifest.id,
+                binding=manifest.binding_id,
+                error=str(exc),
+            )
+            return None
+
     async def _invoke_external_child(
         self,
         *,
@@ -1946,27 +2034,9 @@ class ChiefOrchestrator:
             "manifest_digest": _manifest_digest(manifest),
         }
         workspace_str = self._child_workspace_of(ctx)
-        linked_thread_id: str | None = None
-        if self._thread_engine is not None:
-            existing_thread = self._thread_engine.find_by_parent_task(
-                ctx.correlation_id,
-                default_harness=manifest.binding_id,
-            )
-            if existing_thread is None and workspace_str:
-                from pathlib import Path
-
-                from paa.config import PolicySettings
-
-                existing_thread = await self._thread_engine.create_thread(
-                    title=f"subagent:{manifest.id}",
-                    workspace=Path(workspace_str),
-                    policy=PolicySettings(),
-                    requester_id=f"orchestrator:{ctx.task_id}",
-                    default_harness=manifest.binding_id,
-                    parent_task_correlation_id=ctx.correlation_id,
-                )
-            if existing_thread is not None:
-                linked_thread_id = existing_thread.id
+        linked_thread_id = await self._link_child_thread(
+            ctx, manifest, workspace=workspace_str
+        )
 
         started_payload: dict[str, Any] = {
             **identity,
@@ -2039,6 +2109,7 @@ class ChiefOrchestrator:
                 resume_policy=mandate.resume_policy,
                 parked=False,
                 detail="the parent cancelled the child; the adapter killed and reaped it",
+                thread_id=linked_thread_id,
             )
             raise
         except PaaError as exc:
@@ -2061,6 +2132,7 @@ class ChiefOrchestrator:
                 resume_policy=mandate.resume_policy,
                 parked=False,
                 detail=_abandon_child_failure(self, child_ctx, exc),
+                thread_id=linked_thread_id,
             )
             return AgentResult.failure(exc)
         except Exception as exc:
@@ -2085,6 +2157,7 @@ class ChiefOrchestrator:
                     f"{type(exc).__name__}: {exc}",
                     None,
                 ),
+                thread_id=linked_thread_id,
             )
             return AgentResult.failure(
                 PaaError(
@@ -2110,6 +2183,7 @@ class ChiefOrchestrator:
             resume_policy=mandate.resume_policy,
             parked=parked if event is EventType.SUBAGENT_CHILD_OUTCOME_UNKNOWN else False,
             detail=result.detail,
+            thread_id=linked_thread_id,
         )
         return _child_agent_result(result, parked=parked)
 
@@ -2129,6 +2203,7 @@ class ChiefOrchestrator:
         parked: bool,
         detail: str,
         budget_authority: str,
+        thread_id: str | None = None,
     ) -> None:
         """Write the one terminal row an external child's run ends with.
 
@@ -2137,7 +2212,10 @@ class ChiefOrchestrator:
         adapter's attested facts ride the payload when it returned a result,
         and the park facts ride every FAILED and OUTCOME_UNKNOWN row.
         ``budget_authority`` is the obligations' spend-enforcement place
-        (ADR-0060 §4), repeated on every terminal row.
+        (ADR-0060 §4), repeated on every terminal row. ``thread_id`` —
+        present exactly when the STARTED row carried one (#300) — repeats
+        the link on the last row a reader replays, the same
+        repeat-the-STARTED-identity rule the contract states.
         """
         payload: dict[str, Any] = {
             **identity,
@@ -2154,6 +2232,13 @@ class ChiefOrchestrator:
             # ASSIGNED row journals reconciled.
             "budget_authority": budget_authority,
         }
+        if thread_id is not None:
+            # #300, additive: the thread the delegation ran under, repeated
+            # from the STARTED row so the last row a reader replays keeps
+            # the link; honest-absent when no thread was linked (no engine
+            # wired, or the link degraded), and a row written without the
+            # key replays unchanged (payload-only, no phase change).
+            payload["thread_id"] = thread_id
         if result is not None:
             payload["evidence_tier_achieved"] = result.evidence_tier_achieved
             payload["bypass_paths"] = sorted(result.bypass_paths)
