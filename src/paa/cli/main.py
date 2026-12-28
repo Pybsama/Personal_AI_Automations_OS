@@ -2740,3 +2740,99 @@ def _rollback_plan_json(scope: str, outcomes: list[Any]) -> dict[str, Any]:
         "summary": _rollback_plan_counts(outcomes),
         "entries": [o.to_json() for o in outcomes],
     }
+
+
+@app.command()
+def hierarchy(
+    correlation_id: str = typer.Argument(..., help="Task or thread lineage UUID."),
+    role: str | None = typer.Option(
+        None,
+        "--role",
+        "-r",
+        help="Filter/target nodes matching an agent role, manifest id, or harness kind.",
+    ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help="Emit the full task-hierarchy projection as JSON.",
+    ),
+) -> None:
+    """Show the parent/child task hierarchy projected from delegation and thread events (#383)."""
+
+    async def _do() -> None:
+        from paa.ledger.hierarchy import project_task_hierarchy_from_ledger
+
+        try:
+            cid = uuid.UUID(correlation_id)
+        except ValueError:
+            console.print("[red]invalid correlation id[/red]")
+            raise typer.Exit(1) from None
+
+        rt = await _build_runtime()
+        try:
+            proj = await project_task_hierarchy_from_ledger(rt.ledger, cid)
+            if proj is None:
+                console.print("[red]no such task[/red]")
+                raise typer.Exit(1)
+
+            role_filter = role.strip() if role and role.strip() else None
+            matched = proj.nodes_by_role(role_filter) if role_filter is not None else None
+
+            if as_json:
+                payload = proj.to_dict()
+                if role_filter is not None and matched is not None:
+                    payload["role_filter"] = role_filter
+                    payload["matched_node_ids"] = [n.node_id for n in matched]
+                typer.echo(json.dumps(payload, indent=2))
+                return
+
+            console.print(proj.format_tree(), markup=False)
+            summary_parts = [
+                f"children={proj.child_count}",
+                f"segments={proj.segment_count}",
+                f"active={len(proj.active_node_ids)}",
+                f"blocked={len(proj.blocked_node_ids)}",
+                f"handoffs={len(proj.handoffs)}",
+            ]
+            console.print(f"[dim]{' | '.join(summary_parts)}[/dim]")
+
+            if role_filter is not None and matched is not None:
+                if not matched:
+                    console.print(f"[yellow]no nodes matched role={role_filter!r}[/yellow]")
+                else:
+                    matched_table = Table(title=f"Role filter: {role_filter}")
+                    matched_table.add_column("node_id")
+                    matched_table.add_column("parent_id")
+                    matched_table.add_column("role")
+                    matched_table.add_column("status")
+                    for node in matched:
+                        matched_table.add_row(
+                            node.node_id,
+                            node.parent_id or "-",
+                            node.role,
+                            node.status,
+                        )
+                    console.print(matched_table)
+
+            if proj.handoffs:
+                handoff_table = Table(title="Handoff history")
+                handoff_table.add_column("seq")
+                handoff_table.add_column("kind")
+                handoff_table.add_column("from")
+                handoff_table.add_column("to")
+                handoff_table.add_column("target")
+                handoff_table.add_column("detail")
+                for h in proj.handoffs:
+                    handoff_table.add_row(
+                        str(h.sequence_id) if h.sequence_id is not None else "-",
+                        h.kind,
+                        h.from_role or "-",
+                        h.to_role or "-",
+                        h.target_id or "-",
+                        h.detail or "-",
+                    )
+                console.print(handoff_table)
+        finally:
+            await rt.close()
+
+    _run(_do())
