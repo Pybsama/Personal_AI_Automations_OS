@@ -72,7 +72,9 @@ pipeline's `ctx.check_policy` reaches):
 ## Phase 5 — Execute steps
 
 `_execute_steps()` (`src/paa/pipelines/builtin.py:1059`). For each step not already in
-`completed_steps` (resume support):
+`completed_steps` (resume support) — an unnamed step runs on the worker below, while
+a step naming an agent dispatches through the host's delegation mediation
+(`call_step_agent`, `src/paa/pipelines/builtin.py:490`):
 
 ```
 for attempt in 0..max_step_retries:

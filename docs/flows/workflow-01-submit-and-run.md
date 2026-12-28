@@ -88,7 +88,9 @@ is durable before any work (`orchestrator.py` docstring).
 ### 6. Execute steps — per step in sandbox
 
 `_execute_steps()` (`src/paa/pipelines/builtin.py:872`). For each step not in
-`completed_steps`:
+`completed_steps` — an unnamed step runs on the worker below, while a step naming
+an agent dispatches through the host's delegation mediation (`call_step_agent`,
+`src/paa/pipelines/builtin.py:490`):
 
 ```
 for attempt in 0..max_step_retries (default 2):

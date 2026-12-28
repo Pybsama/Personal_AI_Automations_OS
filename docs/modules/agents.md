@@ -53,7 +53,9 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
   `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:760`).
 - `_execute_steps` (`src/paa/pipelines/builtin.py:1059`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
-  (default 2, `src/paa/agents/orchestrator.py:197`).
+  (default 2, `src/paa/agents/orchestrator.py:197`). The worker runs an unnamed
+  step; a step naming an agent dispatches through the host's delegation
+  mediation (`call_step_agent`, `src/paa/pipelines/builtin.py:490`).
 - `_commit` (`src/paa/pipelines/builtin.py:768`) — `MUTATION_COMMITTED` (terminal).
 
 `mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:786`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:875`) runs
