@@ -99,7 +99,7 @@ Module-specific deep dives
 - [modules/storage.md](modules/storage.md)
 - [modules/observability.md](modules/observability.md)
 - [modules/daemon.md](modules/daemon.md)
-- [modules/cli.md](modules/cli.md)
+- [modules/cli.md](modules/cli.md), [modules/chat.md](modules/chat.md) — `PAA_CHAT__TOOLS_ENABLED` read-only built-in catalogue and the separate `--workspace`/`--mode` coder work-tools door.
 - [modules/console.md](modules/console.md)
 - [modules/pipelines.md](modules/pipelines.md)
 - [modules/effects.md](modules/effects.md) — the effect registry v1 (ADR-0054): effects as ledger rows on `PIPELINE_CALL_COMPLETED`, the reader-derived index, and `paa rollback` as new authorized work — compensation as data, irreversible effects reported, never "fixed".
