@@ -841,3 +841,65 @@ class TestJournalLineageCorrelation:
         proposed = await tool_events(ledger, EventType.TOOL_CALL_PROPOSED)
         assert len(proposed) == 2
         assert proposed[0].correlation_id != proposed[1].correlation_id
+
+    def test_bind_correlation_id_rejects_conflicting_rebind(self, ledger, tmp_path) -> None:
+        first = uuid.uuid4()
+        second = uuid.uuid4()
+        client = self._client(ledger, tmp_path, correlation_id=first)
+
+        client.bind_correlation_id(first)  # idempotent
+        assert client.correlation_id == first
+
+        with pytest.raises(RuntimeError, match="already bound"):
+            client.bind_correlation_id(second)
+        assert client.correlation_id == first
+
+    async def test_exchange_facade_passes_its_correlation_id_to_acp_client(
+        self, ledger, tmp_path, monkeypatch
+    ) -> None:
+        import paa.acp.client as acp_client_mod
+        from paa.pipelines.acp_client import AcpExchangeFacade
+
+        expected = uuid.uuid4()
+        captured: dict[str, Any] = {}
+
+        class _FakeJournal:
+            run_id = expected
+
+        class _FakeAcpClient:
+            def __init__(self, command: tuple[str, ...], **kwargs: Any) -> None:
+                self.agent_capabilities: dict[str, Any] = {}
+                captured["command"] = command
+                captured.update(kwargs)
+
+            async def start(self, *args: Any, **kwargs: Any) -> None:
+                return None
+
+            async def initialize(self) -> None:
+                return None
+
+            async def new_session(self) -> str:
+                return "sess-1"
+
+            async def prompt(self, *args: Any, **kwargs: Any) -> str:
+                return "end_turn"
+
+            async def close(self) -> None:
+                return None
+
+        monkeypatch.setattr(acp_client_mod, "AcpClient", _FakeAcpClient)
+        fake_journal: Any = _FakeJournal()
+        facade = AcpExchangeFacade(
+            journal=fake_journal,
+            sandbox=SubprocessSandbox(),
+            workspace=tmp_path,
+            ledger=ledger,
+        )
+        await facade._drive(
+            ("agent-bin",),
+            prompt="hello",
+            on_update=None,
+            timeout_s=5,
+            memory_mb=64,
+        )
+        assert captured["correlation_id"] == expected

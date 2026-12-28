@@ -736,6 +736,11 @@ class AcpClient:
 
     def bind_correlation_id(self, correlation_id: uuid.UUID) -> None:
         """Attach the spawning invocation's correlation lineage before mediation."""
+        if self._correlation_id is not None and self._correlation_id != correlation_id:
+            raise RuntimeError(
+                f"AcpClient correlation_id already bound to {self._correlation_id}; "
+                f"refusing to rebind to {correlation_id}"
+            )
         self._correlation_id = correlation_id
 
     def _journal_for(self, ctx: ToolCtx) -> LedgerToolJournal | None:
