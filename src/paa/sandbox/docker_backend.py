@@ -645,8 +645,15 @@ class DockerSandbox(Sandbox):
         ):
             return self._image_present_value
         value = await self._exists("image", self._image)
-        self._image_present_at = now
-        self._image_present_value = value
+        if value is not None:
+            self._image_present_at = now
+            self._image_present_value = value
+        else:
+            # Do not cache a failed probe: callers (including healthcheck's
+            # retry and subsequent healthcheck()/run() calls) must re-probe
+            # rather than reuse an indeterminate failure for the full TTL.
+            self._image_present_at = None
+            self._image_present_value = None
         return value
 
     async def healthcheck(self) -> bool:
@@ -663,9 +670,11 @@ class DockerSandbox(Sandbox):
         that then fails every run as a workload error.
 
         The image refusal is only on a **determinate absence**: a presence
-        probe that itself failed (``None`` — "could not tell") does not
-        refuse a daemon that just answered, because refusing on a guess is
-        the same lie the doctor refuses to tell, in the other direction.
+        probe that itself failed (``None`` — "could not tell") is retried
+        once; if it is still indeterminate, the backend does not refuse a
+        daemon that just answered, logs a distinct warning, and leaves
+        ``_healthy`` unset so subsequent calls re-probe instead of caching
+        healthy forever.
         """
         if self._healthy is not None:
             return self._healthy
@@ -673,6 +682,8 @@ class DockerSandbox(Sandbox):
             self._healthy = False
             return self._healthy
         present = await self._image_present()
+        if present is None:
+            present = await self._image_present()
         if present is False:
             log.warning(
                 "sandbox.docker.unavailable",
@@ -680,8 +691,19 @@ class DockerSandbox(Sandbox):
                 reason="the daemon answered but the image is not present",
             )
             self._healthy = False
-        else:
-            self._healthy = True
+            return self._healthy
+        if present is None:
+            log.warning(
+                "sandbox.docker.image_probe_failed",
+                image=self._image,
+                reason=(
+                    "the daemon answered but the image presence probe failed "
+                    "(indeterminate); not caching healthy"
+                ),
+            )
+            self._healthy = None
+            return True
+        self._healthy = True
         return self._healthy
 
     async def _probe(self) -> bool:

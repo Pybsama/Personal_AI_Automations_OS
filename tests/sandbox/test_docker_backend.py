@@ -556,6 +556,86 @@ async def test_the_health_check_refuses_a_daemon_without_the_image(
     assert await sb.healthcheck() is True
 
 
+async def test_healthcheck_retries_transient_image_probe_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient image-inspect failure (``None``) is retried once and succeeds."""
+    sb = DockerSandbox(SandboxSettings())
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/docker")
+    inspect_calls = 0
+
+    async def transient_inspect(*args: object, **_kwargs: object) -> _FakeProc:
+        nonlocal inspect_calls
+        if "version" in args:
+            return _FakeProc(b"29.9.0")
+        if "image" in args and "inspect" in args:
+            if "--format" in args:
+                return _FakeProc(b"paa\n")
+            inspect_calls += 1
+            if inspect_calls == 1:
+                raise OSError("transient inspect failure")
+            return _FakeProc(b"{}", returncode=0)
+        return _FakeProc(b"{}")
+
+    monkeypatch.setattr(sb, "_exec", transient_inspect)
+    with structlog.testing.capture_logs() as captured:
+        assert await sb.healthcheck() is True
+
+    assert inspect_calls == 2
+    assert sb._healthy is True
+    assert not [e for e in captured if e.get("event") == "sandbox.docker.image_probe_failed"]
+    assert not [e for e in captured if e.get("event") == "sandbox.docker.unavailable"]
+
+
+async def test_healthcheck_persistent_image_probe_failure_not_cached_and_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persistent ``None`` logs indeterminate warning and does not cache healthy forever."""
+    sb = DockerSandbox(SandboxSettings())
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/docker")
+    inspect_calls = 0
+    fail_inspect = True
+
+    async def flaky_daemon(*args: object, **_kwargs: object) -> _FakeProc:
+        nonlocal inspect_calls
+        if "version" in args:
+            return _FakeProc(b"29.9.0")
+        if "image" in args and "inspect" in args:
+            if "--format" in args:
+                return _FakeProc(b"paa\n")
+            inspect_calls += 1
+            if fail_inspect:
+                raise OSError("inspect client could not be spawned")
+            return _FakeProc(b"No such image", returncode=1)
+        return _FakeProc(b"{}")
+
+    monkeypatch.setattr(sb, "_exec", flaky_daemon)
+
+    with structlog.testing.capture_logs() as captured:
+        assert await sb.healthcheck() is True
+
+    assert inspect_calls == 2
+    assert sb._healthy is None
+    assert sb._image_present_at is None
+    probe_warnings = [
+        e for e in captured if e.get("event") == "sandbox.docker.image_probe_failed"
+    ]
+    assert probe_warnings, captured
+    assert probe_warnings[0]["image"] == sb._image
+    assert "indeterminate" in probe_warnings[0]["reason"]
+    assert not [e for e in captured if e.get("event") == "sandbox.docker.unavailable"]
+
+    # Subsequent healthcheck() MUST re-probe rather than trust a cached True.
+    fail_inspect = False
+    with structlog.testing.capture_logs() as captured_next:
+        assert await sb.healthcheck() is False
+
+    assert inspect_calls == 3
+    assert sb._healthy is False
+    unavailable = [e for e in captured_next if e.get("event") == "sandbox.docker.unavailable"]
+    assert unavailable, captured_next
+
+
 async def test_the_doctor_still_says_reachable_when_the_health_check_says_no(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
