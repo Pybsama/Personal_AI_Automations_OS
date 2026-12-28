@@ -1273,3 +1273,81 @@ async def test_the_visibility_deadline_is_measured_after_the_lock(
     assert window >= timedelta(seconds=2, milliseconds=200), (
         f"the visibility window was shortened by the lock wait: {window}"
     )
+
+
+async def test_live_correlation_partial_unique_index_rejects_duplicates(
+    queue: SqliteMessageQueue,
+) -> None:
+    """``uq_queue_live_correlation`` enforces one live row per (stream, cid)."""
+    from paa.storage.relational.errors import UniqueViolation
+
+    cid = uuid.uuid4()
+    first = await queue.enqueue(WORKERS, {"attempt": 1}, correlation_id=cid)
+    with pytest.raises(UniqueViolation):
+        await queue.enqueue(WORKERS, {"attempt": 2}, correlation_id=cid)
+
+    # Still rejected when the live row moves from ready -> claimed.
+    claimed = await queue.claim(WORKERS, "worker-1", limit=1)
+    assert [m.id for m in claimed] == [first.id]
+    with pytest.raises(UniqueViolation):
+        await queue.enqueue(WORKERS, {"attempt": 3}, correlation_id=cid)
+
+
+async def test_requeue_if_absent_allows_re_enqueue_after_done_or_dead(
+    queue: SqliteMessageQueue,
+) -> None:
+    """Terminal rows (``done`` / ``dead``) do not block a fresh requeue."""
+    cid_done = uuid.uuid4()
+    first = await queue.requeue_if_absent(WORKERS, {"n": 1}, correlation_id=cid_done)
+    assert first is not None
+    assert await queue.requeue_if_absent(WORKERS, {"n": 2}, correlation_id=cid_done) is None
+    assert await queue.ack(first.id) is True
+
+    requeued_done = await queue.requeue_if_absent(WORKERS, {"n": 3}, correlation_id=cid_done)
+    assert requeued_done is not None
+    assert requeued_done.id != first.id
+
+    cid_dead = uuid.uuid4()
+    doomed = await queue.requeue_if_absent(
+        WORKERS, {"n": 1}, correlation_id=cid_dead, max_attempts=1
+    )
+    assert doomed is not None
+    assert await queue.nack(doomed.id, "fatal") is not None
+
+    requeued_dead = await queue.requeue_if_absent(WORKERS, {"n": 2}, correlation_id=cid_dead)
+    assert requeued_dead is not None
+    assert requeued_dead.id != doomed.id
+
+
+async def test_requeue_if_absent_suppresses_unique_violation_race(
+    queue: SqliteMessageQueue, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``UniqueViolation`` on insert (Postgres race) returns ``None``."""
+    from paa.storage.relational.errors import UniqueViolation
+
+    cid = uuid.uuid4()
+    orig_tx = db.transaction
+
+    class _RaceConn:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def execute(self, sql: str, params: tuple[object, ...] = ()) -> Any:
+            if "INSERT INTO queue_messages" in sql:
+                raise UniqueViolation(
+                    "duplicate key value violates uq_queue_live_correlation",
+                    substrate="postgres",
+                )
+            return self._inner.execute(sql, params)
+
+    import contextlib
+
+    @contextlib.asynccontextmanager
+    async def _racing_tx():
+        async with orig_tx() as conn:
+            yield _RaceConn(conn)
+
+    monkeypatch.setattr(db, "transaction", _racing_tx)
+    result = await queue.requeue_if_absent(WORKERS, {"n": 1}, correlation_id=cid)
+    assert result is None
+

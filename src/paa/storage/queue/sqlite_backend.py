@@ -35,6 +35,7 @@ from paa.storage.queue.base import (
 )
 from paa.storage.relational.base import RelationalBackend
 from paa.storage.relational.database import dumps, from_iso, loads, to_iso, utc_now
+from paa.storage.relational.errors import UniqueViolation
 
 __all__ = ["SqliteDistributedLock", "SqliteMessageQueue"]
 
@@ -549,19 +550,14 @@ class SqliteMessageQueue(MessageQueue):
         shape it hand-rolled in ``_lineage_has_live_message``), and so the
         same guarantee is one door for every caller.
 
-        The check and the insert share one ``BEGIN IMMEDIATE`` transaction —
-        the same guarantee :meth:`claim` rests on — so two requeues racing
-        on one lineage cannot both observe "no live row": the loser's count
-        sees the winner's insert and suppresses. Written as a count outside
-        the write transaction and an insert after it, that interleave is
-        the double-enqueue of fault class 6 — the module docstring's
-        "silently wrong under concurrency" case, arriving from concurrent
-        sweeps instead of concurrent claims. Scope: that atomicity is the
-        SQLite relational backend's write lock; the same queue wired over
-        a PostgreSQL relational backend has no unique index on
-        ``(stream, correlation_id)`` and no application-side lock, so the
-        interleave remains possible there (the documented server-topology
-        caveat; the default sqlite topology is closed).
+        The check and the insert share one transaction, and the partial unique
+        index ``uq_queue_live_correlation`` on ``(stream, correlation_id)``
+        ``WHERE correlation_id IS NOT NULL AND status IN ('ready', 'claimed')``
+        enforces uniqueness on both SQLite and PostgreSQL. The in-transaction
+        count suppresses duplicates without raising on the common path; if two
+        concurrent sweeps on PostgreSQL both pass the count, the loser hits
+        ``UniqueViolation`` (SQLSTATE 23505), the transaction rolls back
+        cleanly, and this method treats it as already present (no-op).
         """
         if correlation_id is None:
             return await self.enqueue(
@@ -592,32 +588,43 @@ class SqliteMessageQueue(MessageQueue):
             enqueued_at=now,
             visible_after=visible_after,
         )
-        async with self._db.transaction() as conn:
-            async with conn.execute(
-                _SELECT_LIVE_FOR_CORRELATION_SQL, (stream.value, str(correlation_id))
-            ) as cur:
-                row = await cur.fetchone()
-            if row is not None and int(row[0] or 0) > 0:
-                log.info(
-                    "queue.requeue_suppressed",
-                    stream=stream.value,
-                    correlation_id=str(correlation_id),
+        try:
+            async with self._db.transaction() as conn:
+                async with conn.execute(
+                    _SELECT_LIVE_FOR_CORRELATION_SQL, (stream.value, str(correlation_id))
+                ) as cur:
+                    row = await cur.fetchone()
+                if row is not None and int(row[0] or 0) > 0:
+                    log.info(
+                        "queue.requeue_suppressed",
+                        stream=stream.value,
+                        correlation_id=str(correlation_id),
+                    )
+                    return None
+                await conn.execute(
+                    _INSERT_SQL,
+                    (
+                        message.id,
+                        message.stream.value,
+                        str(correlation_id) if correlation_id else None,
+                        str(session_id) if session_id else None,
+                        message.priority,
+                        dumps(message.payload),
+                        message.max_attempts,
+                        to_iso(visible_after),
+                        to_iso(now),
+                    ),
                 )
-                return None
-            await conn.execute(
-                _INSERT_SQL,
-                (
-                    message.id,
-                    message.stream.value,
-                    str(correlation_id) if correlation_id else None,
-                    str(session_id) if session_id else None,
-                    message.priority,
-                    dumps(message.payload),
-                    message.max_attempts,
-                    to_iso(visible_after),
-                    to_iso(now),
-                ),
+        except UniqueViolation:
+            # Concurrent insert won the partial unique index race (e.g.
+            # PostgreSQL READ COMMITTED). The transaction has already rolled
+            # back cleanly; suppress as already present.
+            log.info(
+                "queue.requeue_suppressed",
+                stream=stream.value,
+                correlation_id=str(correlation_id),
             )
+            return None
         log.debug(
             "queue.enqueued",
             message_id=message.id,

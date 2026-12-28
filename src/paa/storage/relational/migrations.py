@@ -2567,6 +2567,64 @@ def _market_kind_step(table: str, column: str) -> MigrationStep:
 # ---------------------------------------------------------------------------
 # The list
 # ---------------------------------------------------------------------------
+QUEUE_LIVE_CORRELATION_INDEX: Final = "uq_queue_live_correlation"
+
+
+def _queue_live_correlation_index_step(table: str, column: str) -> MigrationStep:
+    """Create the partial unique index guarding live queue correlations (v11).
+
+    Enforces at most one live (``ready`` or ``claimed``) row per
+    ``(stream, correlation_id)`` on both SQLite and PostgreSQL so
+    ``requeue_if_absent`` cannot double-enqueue under concurrent sweeps.
+    """
+    index = QUEUE_LIVE_CORRELATION_INDEX
+    pg_guard = (
+        "SELECT 1 WHERE NOT EXISTS ("
+        "  SELECT 1 FROM pg_class c "
+        "  JOIN pg_namespace n ON c.relnamespace = n.oid "
+        "  WHERE c.relname = ? AND c.relkind = 'i' "
+        "  AND n.nspname = {schema}"
+        ")"
+    ).replace("{schema}", SCHEMA_PLACEHOLDER)
+    return MigrationStep(
+        description=f"{table} gains partial unique index {index}",
+        table=table,
+        column=column,
+        sqlite=EngineStep(
+            guarded=(
+                GuardedStatement(
+                    guard=(
+                        "SELECT 1 WHERE NOT EXISTS ("
+                        "  SELECT 1 FROM sqlite_master "
+                        "  WHERE type = 'index' AND name = ?"
+                        ")"
+                    ),
+                    guard_params=(index,),
+                    statements=(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {index} "
+                        f"ON {table}(stream, {column}) "
+                        f"WHERE {column} IS NOT NULL AND status IN ('ready', 'claimed')",
+                    ),
+                ),
+            )
+        ),
+        postgres=EngineStep(
+            guarded=(
+                GuardedStatement(
+                    guard=pg_guard,
+                    guard_params=(index,),
+                    schema_scoped=True,
+                    statements=(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {index} "
+                        f"ON {SCHEMA_PLACEHOLDER}.{table}(stream, {column}) "
+                        f"WHERE {column} IS NOT NULL AND status IN ('ready', 'claimed')",
+                    ),
+                ),
+            )
+        ),
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         version=2,
@@ -2700,6 +2758,18 @@ MIGRATIONS: tuple[Migration, ...] = (
             _signal_session_column_step("cold_lake_signals", "session_id"),
             _signal_session_index_step("cold_lake_signals", "session_id"),
             _signal_session_backfill_step("cold_lake_signals", "session_id"),
+        ),
+    ),
+    Migration(
+        version=11,
+        description=(
+            "partial unique index on live queue_messages(stream, "
+            "correlation_id) for atomic requeue_if_absent (#343)"
+        ),
+        steps=(
+            _queue_live_correlation_index_step(
+                "queue_messages", "correlation_id"
+            ),
         ),
     ),
 )
