@@ -631,7 +631,7 @@ jobs:
           tar xzf gitleaks.tar.gz gitleaks
 
       - name: scan
-        run: ./gitleaks git --redact --no-banner .
+        run: ./gitleaks git --redact --no-banner --log-opts="--full-history HEAD" .
 
   # Platform code (Win32 job objects, WSL2 backend, case-sensitive paths) only
   # means something when it runs on that platform (#80). A focused subset, not a
