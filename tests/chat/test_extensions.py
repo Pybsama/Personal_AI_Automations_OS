@@ -916,12 +916,9 @@ class TestStagedMarketplaceReverification:
         kp = generate_keypair()
         import dataclasses
 
-        sig = sign(manifest.signing_bytes(), kp.private_b64)
-        signed_manifest = dataclasses.replace(
-            manifest,
-            signature=sig,
-            publisher_key=kp.public_b64,
-        )
+        unsigned_with_key = dataclasses.replace(manifest, publisher_key=kp.public_b64)
+        sig = sign(unsigned_with_key.signing_bytes(), kp.private_b64)
+        signed_manifest = dataclasses.replace(unsigned_with_key, signature=sig)
         await db.execute(
             "UPDATE marketplace_packages SET manifest = ?, signature = ?, "
             "publisher_key = ?, signature_state = ? WHERE package_name = ?",

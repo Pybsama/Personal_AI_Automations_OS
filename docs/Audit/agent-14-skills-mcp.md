@@ -144,7 +144,7 @@ Docs read: `docs/MCP_AND_PLUGINS.md` (structure + sections on policy/secrets/iso
 - Confidence: confirmed
 - Category: correctness / security
 - Component: skills/usa + chat/extensions (render)
-- Location: src/paa/skills/usa.py:289-301 (returns `ok=True`, `output_valid=False`, output carried); src/paa/chat/extensions.py:347-366 (`render_skill_result` reads only `result.ok`), 1037–1045 (journal marks FAILED, but the invalid payload still returns to the caller)
+- Location: src/paa/skills/usa.py:289-301 (returns `ok=True`, `output_valid=False`, output carried); src/paa/chat/extensions.py:349-368 (`render_skill_result` reads only `result.ok`), 1037–1045 (journal marks FAILED, but the invalid payload still returns to the caller)
 - Root cause: ADR-0028 frames the output gate as "a payload the validator lets through is a payload the runtime acts on". The inverse is not implemented on the consumer side: the USA marks `output_valid=False` and journals the call FAILED, but `render_skill_result` — the only consumer in `src/` — renders `"ok: <body>"` for `result.ok` and ignores both `output_valid` and `error`.
 - Trigger: any skill (or MCP tool) that returns a payload violating its declared `output_schema` — e.g. a claw_hub skill printing a JSON object with unexpected fields, or an MCP server returning `structuredContent` shaped to its own default `{"type":"object"}` (which accepts anything, src/paa/skills/adapters/mcp.py:708-710).
 - Expected: the model sees "output failed schema validation" (the gate's verdict) with the payload quarantined or clearly labelled.
