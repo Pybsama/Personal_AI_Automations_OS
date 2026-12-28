@@ -191,7 +191,7 @@ into a stage is the RPC transport's row, not an example's.
   drive.
 - The scaffold never runs the code it writes — running an author's bytes
   is the install door's job, behind the gates (`install_pipeline_package`,
-  `pipelines/packages.py:1144`).
+  `pipelines/packages.py:1509`).
 
 ## Related documents
 
