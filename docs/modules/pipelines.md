@@ -241,6 +241,21 @@ this door exists to fix. A child that never declares behaves exactly as
 today; a host at 1.x serving a child that ignores the new method is the
 ADR's own tolerance rule.
 
+**Reshaped RPC surface status (spec §6.2–§6.4, #295): fail-closed / not wired
+in production.** The reshaped methods (`ctx.call_agent`, `ctx.gate`,
+`ctx.policy.check`) are implemented on `RpcPipelineHost`, which accepts
+`token_verifier: TokenVerifier | None = None` (`pipelines/rpc_host.py:1189`).
+When no verifier is configured, `_verify_bearer`
+(`pipelines/rpc_host.py:2183-2198`) fails closed with
+`TokenAuthUnavailableError` (`-32019`). Today `RpcPipelineHost` has no
+production construction site in `src/paa/` (CLI/runtime run-door wiring is
+deferred), and `TokenLedger` (`pipelines/run_tokens.py:174`) — the sole
+`TokenVerifier` implementation — is only imported by the marketplace
+specialist runtime. Readers and integrators should **not** expect the reshaped
+methods to succeed in the shipped CLI/runtime without an explicit host
+construction passing a `TokenVerifier` (e.g. a per-process `TokenLedger`,
+including run-end revocation).
+
 The child side ships as a **second package**: `paa_pipeline`
 (`src/paa_pipeline/`, ~645 lines) — an async client, a `ctx` object
 exposing the facade method names as journaled calls carrying `{seq,
