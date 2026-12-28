@@ -32,6 +32,9 @@ class _RecordingSandbox:
         self.isolation_level = level
         self.run_called = False
 
+    def python_interpreter(self) -> str:
+        return "python3"
+
     async def healthcheck(self) -> bool:
         return True
 
@@ -46,7 +49,7 @@ class _RecordingSandbox:
         )
 
 
-class _SpyAdapter(SkillAdapter):
+class _SpyAdapter(SkillAdapter):  # type: ignore[misc]
     provider = "claw_hub"
 
     def __init__(self) -> None:
@@ -155,7 +158,7 @@ async def test_usa_allows_namespace_and_explicit_weak_opt_in(db: Database) -> No
         "untrusted_probe",
         {},
         mode=PermissionMode.ASK,
-        sandbox=_RecordingSandbox(IsolationLevel.NAMESPACE),  # type: ignore[arg-type]
+        sandbox=_RecordingSandbox(IsolationLevel.NAMESPACE),
     )
     assert res.ok is True
     assert adapter.invoked is True
