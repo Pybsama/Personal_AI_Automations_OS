@@ -706,29 +706,6 @@ def _reap_drive(slot: _DriveSlot, suffix: str = "") -> CommandOutput | None:
     return CommandOutput(summary)
 
 
-
-async def _open_gate_question(rt: Any, cid_raw: str) -> Any | None:
-    """Return the latest unanswered GateQuestion for ``cid_raw``, or ``None``."""
-    orch = getattr(rt, "orchestrator", None)
-    gate_history = getattr(orch, "gate_history", None)
-    if not callable(gate_history):
-        return None
-    try:
-        questions = await gate_history(_parse_correlation_id(cid_raw))
-    except Exception:
-        return None
-    return next((q for q in reversed(questions) if not q.answered), None)
-
-
-def _format_gate_question(question: Any) -> str:
-    """Plain-text summary of a GateQuestion (safe for Rich ``Text``)."""
-    role = getattr(question, "role", None) or "unknown"
-    disc = getattr(question, "discriminator", None) or "-"
-    payload = getattr(question, "payload", None) or {}
-    reason = str(payload.get("reason") or payload.get("summary") or "-")
-    return f"role={role} discriminator={disc} question={reason}"
-
-
 async def _execute(rt: Any, result: CommandResult, drive: _DriveSlot) -> CommandOutput | None:
     """Run a side-effecting command; return what to tell the operator, or None.
 
@@ -1285,3 +1262,25 @@ async def run_tui(
 
 # Late import kept at module scope so tests that import runner without a real
 # Runtime still succeed; run_tui builds it lazily unless rt is injected.
+
+
+async def _open_gate_question(rt: Any, cid_raw: str) -> Any | None:
+    """Return the latest unanswered GateQuestion for ``cid_raw``, or ``None``."""
+    orch = getattr(rt, "orchestrator", None)
+    gate_history = getattr(orch, "gate_history", None)
+    if not callable(gate_history):
+        return None
+    try:
+        questions = await gate_history(_parse_correlation_id(cid_raw))
+    except Exception:
+        return None
+    return next((q for q in reversed(questions) if not q.answered), None)
+
+
+def _format_gate_question(question: Any) -> str:
+    """Plain-text summary of a GateQuestion (safe for Rich ``Text``)."""
+    role = getattr(question, "role", None) or "unknown"
+    disc = getattr(question, "discriminator", None) or "-"
+    payload = getattr(question, "payload", None) or {}
+    reason = str(payload.get("reason") or payload.get("summary") or "-")
+    return f"role={role} discriminator={disc} question={reason}"
