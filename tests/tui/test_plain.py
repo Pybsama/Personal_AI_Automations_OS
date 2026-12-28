@@ -161,7 +161,7 @@ def test_slash_failure_degrades_and_the_repl_survives(
     assert "ui.exit" in _events(chat)
 
 
-def test_setup_failure_degrades_and_the_repl_still_opens(
+def test_setup_failure_degrades_headerless_and_the_repl_still_opens(
     loop_thread: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     chat = _chat(loop_thread, _BrokenSetupService())
@@ -171,7 +171,7 @@ def test_setup_failure_degrades_and_the_repl_still_opens(
 
     out = chat._console.file.getvalue()  # type: ignore[attr-defined]
     assert "storage error" in out.lower()
-    assert "paa chat — plain surface" in out  # the header still rendered
+    assert "paa chat — plain surface" not in out
     assert "chat.setup_error" in _events(chat)
 
 
@@ -411,18 +411,17 @@ def _chat_with_output(loop: Any, service: Any) -> tuple[PlainChat, StringIO]:
     return PlainChat(wiring, loop, journal=Journal(None), console=console), buffer
 
 
-def test_echo_boot_note_prints_on_the_plain_surface(
+def test_echo_boot_note_stays_off_the_plain_surface(
     loop_thread: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Right after the header, the plain surface says it is on the echo."""
+    """The plain surface no longer says it is on the echo — the note is gone."""
     chat, out = _chat_with_output(loop_thread, _FoldingService())
     _feed(monkeypatch, ["/quit"])
 
     chat.run()
 
     rendered = out.getvalue()
-    assert "echo model" in rendered
-    assert "PAA_CHAT__MODEL" in rendered
+    assert "echo model" not in rendered
 
 
 def test_slow_first_delta_prints_the_thinking_prefix(loop_thread: Any) -> None:
@@ -450,9 +449,9 @@ def test_instant_first_delta_stays_clean(loop_thread: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Issue #57: the turn's live phases print as dim one-line notes, and the
-# reply label is written lazily so a pre-reply note never strands an empty
-# "assistant: " line.
+# Issue #57: the turn's live phases stay off the transcript entirely, and
+# the reply label is written lazily at the first delta so no pre-reply
+# output strands an empty "assistant: " line.
 # ---------------------------------------------------------------------------
 
 
@@ -488,7 +487,7 @@ class _PhaseFiringService:
         )
 
 
-def test_live_phases_print_as_dim_notes_and_the_reply_line_stays_whole(
+def test_live_phases_stay_out_of_the_transcript_and_the_reply_line_stays_whole(
     loop_thread: Any,
 ) -> None:
     chat, out = _chat_with_output(loop_thread, _PhaseFiringService())
@@ -497,14 +496,15 @@ def test_live_phases_print_as_dim_notes_and_the_reply_line_stays_whole(
     chat._run_turn("hello")
 
     rendered = out.getvalue()
-    # Every phase of the turn's flow printed as its own note line.
+    # Lifecycle phases stay out of the conversation transcript.
     for note in (
         "retrieving memory",
         "consulting context",
         "thinking",
         "writing memory",
     ):
-        assert note in rendered
+        assert note not in rendered
+    assert "assistant: the streamed reply" in rendered
     # The reply label is written at the first delta, so the pre-reply notes
     # never strand an empty "assistant: " line: the label and the reply text
     # share one line.
@@ -600,7 +600,7 @@ class TestModelAttribution:
         assert "model: echo" in out
         assert "(from" not in out
 
-    def test_the_header_shows_the_model_with_its_source(
+    def test_the_header_no_longer_carries_the_model_with_its_source(
         self, loop_thread: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         out = self._run(
@@ -611,7 +611,7 @@ class TestModelAttribution:
             model="ollama",
             model_source="cli-flag",
         )
-        assert "model:ollama (from --model)" in out
+        assert "model:ollama (from --model)" not in out
 
 
 class TestModelSave:
@@ -923,7 +923,7 @@ def test_prime_readline_registers_the_completer_and_binds_tab() -> None:
     readline = pytest.importorskip("readline")
     from paa.tui.chat.plain import _prime_readline, _slash_completer
 
-    assert _prime_readline(None) is True
+    _prime_readline(None)
     assert readline.get_completer() is _slash_completer
 
 
@@ -1292,7 +1292,7 @@ def test_plain_naming_shows_and_switches_the_mode(
     assert chat._wiring.settings.session_naming == "auto"
 
 
-def test_plain_auto_naming_prints_its_note_once(
+def test_plain_auto_naming_stays_silent(
     loop_thread: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = _NamingService()
@@ -1303,7 +1303,7 @@ def test_plain_auto_naming_prints_its_note_once(
     chat.run()
 
     out = _out(chat)
-    assert out.count("session named 'apollo planning' (auto)") == 1
+    assert "session named 'apollo planning' (auto)" not in out
 
 
 class _ListingService(_NamingService):

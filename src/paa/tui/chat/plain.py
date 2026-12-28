@@ -52,12 +52,11 @@ from paa.chat.session import (
     SessionNotFoundError,
     bound_session_name,
 )
-from paa.chat.status import format_phase
 from paa.core.errors import PaaError
 from paa.memory.facts import FactRepository
 from paa.models.registry import UnknownProviderError
 from paa.pipelines.base import PipelineStatus
-from paa.tui.chat.errors import ECHO_NOTICE, NO_SESSION_NOTE, ErrorKind, classify, microcopy
+from paa.tui.chat.errors import NO_SESSION_NOTE, ErrorKind, classify, microcopy
 from paa.tui.chat.journal import Journal, journal_for_home
 from paa.tui.chat.render import (
     RAIL_STATEMENT_WIDTH,
@@ -133,13 +132,12 @@ _THINKING_AFTER_SECONDS: Final[float] = 0.3
 _THINKING_PREFIX: Final = "thinking… "
 
 
-def _prime_readline(home: Path | None) -> bool:
+def _prime_readline(home: Path | None) -> None:
     """Enable readline line-editing for ``input()`` when the platform has it.
     Importing :mod:`readline` is what wires the GNU hooks into ``input()`` —
     there is nothing to call for the editing itself; the calls here bound the
     history so a long session cannot eat memory and bind Tab to the plain
-    slash set's completer. Returns whether the editing is active (Windows
-    without pyreadline: it is not).
+    slash set's completer.
 
     With a home, the previous run's history file (``_HISTORY_FILE``) is
     folded in at boot so ↑ recalls across runs, not just within one; a
@@ -149,7 +147,7 @@ def _prime_readline(home: Path | None) -> bool:
     try:
         import readline
     except ImportError:  # pragma: no cover — platform-specific
-        return False
+        return
     with contextlib.suppress(Exception):
         readline.set_history_length(_HISTORY_LINES)
         readline.set_completer(_slash_completer)
@@ -159,7 +157,6 @@ def _prime_readline(home: Path | None) -> bool:
         # whole; the cap bounds what this run writes back out.
         with contextlib.suppress(OSError):
             readline.read_history_file(str(home / _HISTORY_FILE))
-    return True
 
 
 def _write_history(home: Path | None) -> None:
@@ -247,7 +244,7 @@ class PlainChat:
             model=self._wiring.settings.model,
             policy=self._wiring.permission_mode.value,
         )
-        readline_active = _prime_readline(self._wiring.home)
+        _prime_readline(self._wiring.home)
         # The work door's ASK half (issue #64, M3): when the host bound a
         # workspace, this surface owns the confirm — a y/N read. The
         # getattr is the duck-typed fake wiring the tests build (the
@@ -270,11 +267,6 @@ class PlainChat:
                     kind=kind.value,
                     error=f"{type(exc).__name__}: {exc}",
                 )
-            self._print_header(readline_active)
-            # Issue #53: the header names the model but not what "echo"
-            # means; one note says so and gives the ways out.
-            if self._wiring.settings.model == "echo":
-                self._note(ECHO_NOTICE)
             while not self._stop:
                 try:
                     line = input(_PROMPT)
@@ -290,10 +282,6 @@ class PlainChat:
                 else:
                     self._run_turn(text)
         finally:
-            self._note(
-                f"left — session {self._short_id()} stays on the ledger; resume "
-                "with paa chat --session <id>"
-            )
             self._journal.log("ui.exit", surface="plain")
             _write_history(self._wiring.home)
 
@@ -661,11 +649,10 @@ class PlainChat:
             self._write_raw(sanitizer.feed(delta))
 
         async def on_status(phase: str, detail: Mapping[str, Any]) -> None:
-            # One dim note per phase transition, in the house shape; the
-            # note helper closes an open reply line first, so a phase that
-            # lands mid-stream (a skill round) starts on its own line
-            # instead of over the reply.
-            self._note(format_phase(phase, detail))
+            # Lifecycle phases stay in the journal and /details. They are
+            # implementation chatter, not part of the conversation shown to
+            # the operator.
+            del phase, detail
 
         try:
             result = await self._wiring.service.send(
@@ -708,13 +695,10 @@ class PlainChat:
             # Auto naming's one-way note (#62): the service named the session
             # on this turn's completion; the cache adopts it and one dim line
             # says so — the ledger row is the truth this mirrors.
-            if result.session_name is not None:
-                self._session_name = result.session_name
+            session_name = getattr(result, "session_name", None)
+            if session_name is not None:
+                self._session_name = session_name
                 self._session_name_source = NAME_SOURCE_MODEL
-                self._note(
-                    f"session named '{result.session_name}' (auto) — a CHAT_"
-                    "SESSION_NAMED row; /rename to change it"
-                )
         else:
             self._journal.log(
                 "chat.turn_failed",
@@ -1047,38 +1031,6 @@ class PlainChat:
             self._print_dim(f"  {name}  —  {help_text}")
 
     # -- output --------------------------------------------------------------------
-
-    def _print_header(self, readline_active: bool) -> None:
-        fence = (
-            "isolated"
-            if not self._wiring.settings.cross_session_episodic
-            else "cross-session episodic ON"
-        )
-        from paa.config import chat_model_source_label
-
-        label = chat_model_source_label(getattr(self._wiring, "model_source", None))
-        model_bit = f"model:{self._wiring.settings.model}"
-        if label:
-            model_bit += f" ({label})"
-        # The session's name rides the boot header when it has one (#62) —
-        # the header is printed once, so the name shown is the name the boot
-        # landed on; /rename's note and /sessions are the live views.
-        name_bit = f" · {self._session_name}" if self._session_name else ""
-        self._console.print(
-            f"paa chat — plain surface · session {self._short_id()}{name_bit} · "
-            f"{fence} · {model_bit} · "
-            f"policy:{self._wiring.permission_mode.value}",
-            markup=False,
-        )
-        hints = (
-            "type a message; /help for commands; /details for diagnostics; "
-            "Ctrl+C stops a streaming reply; Ctrl+D leaves"
-        )
-        if readline_active:
-            hints += "; Tab completes the slash set"
-        else:
-            hints += " (no readline on this terminal)"
-        self._print_dim(hints)
 
     def _write_raw(self, text: str) -> None:
         """Stream text without a newline (reply deltas). Never raises."""

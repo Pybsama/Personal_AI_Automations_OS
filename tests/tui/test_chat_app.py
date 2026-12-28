@@ -1124,16 +1124,16 @@ class _FirstDeltaThenParkModel:
         return ChatReply(text=head, tokens_used=7)
 
 
-async def test_echo_boot_announces_itself(
+async def test_echo_boot_stays_silent(
     paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
 ) -> None:
-    """A fresh boot on the declared default says it is running the echo."""
+    """A fresh boot on the declared default stays silent — the echo notice is gone."""
     app = ChatApp(_wiring(ledger, db, paa_home, tmp_path))
     async with app.run_test():
         await _wait_for_setup(app)
         chat = app.chat_screen
         assert chat is not None
-        assert ("system", ECHO_NOTICE) in chat.stream.messages()
+        assert all(ECHO_NOTICE not in text for _, text in chat.stream.messages())
 
 
 async def test_no_echo_announcement_on_a_non_echo_model(
@@ -2242,21 +2242,20 @@ async def test_export_fences_markdown_in_transcript_entries(
 
 
 # ---------------------------------------------------------------------------
-# Issue #64, M1: the post-turn system line names the tools a turn ran, with
-# per-call status for the calls that returned, and the journal carries one
-# row per dispatched call — the surfaces the extension door's outcomes were
-# never rendered on.
+# Issue #64, M1: a tool-using turn keeps the post-turn system line clean —
+# the journal carries one row per dispatched call with its outcome, which is
+# the record of the extension door's outcomes.
 # ---------------------------------------------------------------------------
 
 
-async def test_system_line_names_the_turns_tool_calls(
+async def test_tool_calls_land_in_the_journal_not_the_system_line(
     paa_home: Path,
     db: Database,
     ledger: LedgerStore,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tool-using turn says so in the system line, failed calls flagged."""
+    """A tool-using turn keeps the system line clean; the journal is the record."""
     from paa.chat.service import TurnResult
     from paa.pipelines.base import PipelineStatus
 
@@ -2297,9 +2296,7 @@ async def test_system_line_names_the_turns_tool_calls(
         chat = app.chat_screen
         assert chat is not None
         notes = _system_messages(chat)
-        assert any(
-            "tools 2 (greeter, echo: failed)" in note for note in notes
-        ), notes
+        assert not any("tools 2 (greeter, echo: failed)" in note for note in notes)
         # One journal row per dispatched call, with its outcome.
         tool_rows = [row for row in app.journal.ring if row.get("event") == "chat.tool_call"]
         assert [(row.get("skill"), row.get("outcome")) for row in tool_rows] == [
@@ -2343,7 +2340,7 @@ async def test_typed_text_is_visible_in_the_prompt_row(
 
         assert chat.prompt.region.y < app.screen.query_one(Footer).region.y
         strips = app.screen._compositor.render_strips()
-        assert "hello" in strips[chat.prompt.region.y].text
+        assert "hello" in strips[chat.prompt.region.y + 1].text
 
 
 async def test_the_caret_paints_the_accent_not_the_row(
@@ -2371,12 +2368,13 @@ async def test_the_caret_paints_the_accent_not_the_row(
         await pilot.press(*"hello")
         await pilot.pause()
 
-        row = chat.prompt.region.y
-        caret_x = 1 + len("hello")  # the left padding, then the typed text
-        text_x = 1  # a cell the typed text occupies, not the caret
+        row = chat.prompt.region.y + 1  # the text row: borders own y and y + 2
+        caret_x = 2 + len("hello")  # border + padding, then the typed text
+        text_x = 2  # a cell the typed text occupies, not the caret
         caret = app.screen._compositor.get_style_at(caret_x, row)
         typed = app.screen._compositor.get_style_at(text_x, row)
         assert caret.bgcolor is not None
+        assert typed.bgcolor is not None
         assert caret.bgcolor != typed.bgcolor
         # The literal accent is the value in a colour terminal; NO_COLOR
         # runs monochrome (Textual's own luma conversion), whose grey is
@@ -2401,7 +2399,7 @@ async def test_the_placeholder_is_visible_in_the_prompt_row(
         chat.prompt.focus()
         await pilot.pause()
         strips = app.screen._compositor.render_strips()
-        assert "message — or / for commands" in strips[chat.prompt.region.y].text
+        assert "message — or / for commands" in strips[chat.prompt.region.y + 1].text
 
 
 # ---------------------------------------------------------------------------
@@ -2439,9 +2437,9 @@ async def test_theme_command_switches_the_live_palette(
         await pilot.pause()
         await pilot.press(*"hello")
         await pilot.pause()
-        caret_x = 1 + len("hello")
+        caret_x = 2 + len("hello")
         before = app.screen._compositor.get_style_at(
-            caret_x, chat.prompt.region.y
+            caret_x, chat.prompt.region.y + 1
         ).bgcolor
         assert before is not None
 
@@ -2460,11 +2458,11 @@ async def test_theme_command_switches_the_live_palette(
         # as its luma grey under NO_COLOR (Textual's monochrome
         # conversion) — either spelling is the expected value.
         after = app.screen._compositor.get_style_at(
-            caret_x, chat.prompt.region.y
+            caret_x, chat.prompt.region.y + 1
         ).bgcolor
-        accent = TextualColor.parse("#8be9fd")
         assert after is not None
         assert after != before
+        accent = TextualColor.parse("#8be9fd")
         assert after in (accent.rich_color, accent.monochrome.rich_color)
         assert any(
             row.get("event") == "ui.theme_set" and row.get("theme") == "dracula"
@@ -2925,11 +2923,11 @@ async def test_the_header_carries_the_name_when_set(
         await _wait_for_setup(app)
 
 
-async def test_auto_naming_names_and_announces_once(
+async def test_auto_naming_names_without_announcing(
     paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
 ) -> None:
-    """Auto mode: the first completed turn names the session, the header and
-    one system line say so, and the second turn does not rename."""
+    """Auto mode: the first completed turn names the session and the header
+    adopts it without a note, and the second turn does not rename."""
     wiring = ChatWiring.from_parts(
         ledger=ledger,
         db=db,
@@ -2958,7 +2956,7 @@ async def test_auto_naming_names_and_announces_once(
             ):
                 break
         notes = _system_messages(chat)
-        assert any("(auto)" in note for note in notes)
+        assert not any("(auto)" in note for note in notes)
         assert "apollo is blocked" in _static_text(chat.header)
 
         record = await app.wiring.service.resume_session(app.session_id)
