@@ -132,3 +132,29 @@ class TestTheScopeGuards:
             "the deferred pip install site changed; that is P-003/T-202 scope "
             "and needs its own fail-first evidence"
         )
+
+
+class TestThePipInstallRetries:
+    """Issue #358: eval-integration.yml follows the repo's pip retry convention."""
+
+    def test_pip_retry_env_vars_are_set(self):
+        text = _workflow_text()
+        assert re.search(r'PIP_DISABLE_PIP_VERSION_CHECK:\s*"1"', text), (
+            "eval-integration.yml must set PIP_DISABLE_PIP_VERSION_CHECK: \"1\""
+        )
+        assert re.search(r'PIP_RETRIES:\s*"10"', text), (
+            "eval-integration.yml must set PIP_RETRIES: \"10\""
+        )
+        assert re.search(r'PIP_TIMEOUT:\s*"120"', text), (
+            "eval-integration.yml must set PIP_TIMEOUT: \"120\""
+        )
+
+    def test_pip_install_uses_retry_loop(self):
+        text = _workflow_text()
+        assert "retry()" in text, (
+            "eval-integration.yml must define a retry() shell helper for pip install"
+        )
+        assert 'retry python -m pip install -e ".[dev]"' in text, (
+            "eval-integration.yml must wrap `python -m pip install -e \".[dev]\"` "
+            "in `retry`"
+        )
