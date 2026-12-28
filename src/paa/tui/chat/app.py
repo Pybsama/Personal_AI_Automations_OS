@@ -1535,7 +1535,7 @@ class ChatApp(App[None]):
                 model=coder_model,
             )
         except PaaError as exc:
-            self.system_line(microcopy(ErrorKind.MODEL_PERMANENT, exc))
+            self.system_line(microcopy(classify(exc), exc))
             return
         except Exception as exc:
             self.system_line(microcopy(classify(exc), exc))

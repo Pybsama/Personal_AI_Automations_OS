@@ -92,7 +92,13 @@ def build_chat_session_context(
         if kept and total + added > max_chars:
             break
         if len(line) > max_chars:
-            kept.append(line[-max_chars:])
+            sep = ": "
+            prefix, has_sep, body = line.partition(sep)
+            header = f"{prefix}{sep}" if has_sep else ""
+            if header and max_chars > len(header):
+                kept.append(header + body[-(max_chars - len(header)) :])
+            else:
+                kept.append(line[-max_chars:])
             total = max_chars
             break
         kept.append(line)

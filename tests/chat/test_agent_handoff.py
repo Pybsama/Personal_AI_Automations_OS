@@ -233,3 +233,158 @@ class TestRunCoderHandoff:
 
         assert result.steps == 3
         assert result.stopped_reason == "max_steps_reached"
+
+
+class TestOversizedPrefixPreservation:
+    def test_oversized_newest_turn_preserves_role_prefix(self) -> None:
+        turns = [{"role": "assistant", "text": "a" * 30 + "TAIL"}]
+        ctx = build_chat_session_context(turns, max_chars=20)
+        assert ctx.startswith("assistant: ")
+        assert ctx.endswith("TAIL")
+        assert len(ctx) == 20
+
+
+class _RecordingJournal:
+    def __init__(self) -> None:
+        self.entries: list[tuple[str, dict[str, Any]]] = []
+
+    def log(self, event: str, **fields: Any) -> None:
+        self.entries.append((event, fields))
+
+
+class _FakeWiring:
+    def __init__(
+        self,
+        *,
+        work_tools: ChatWorkTools | None,
+        coder_model: _ScriptedModel | None,
+        last_k_turns: int = 8,
+    ) -> None:
+        from types import SimpleNamespace
+
+        self.service = SimpleNamespace(work_tools=work_tools)
+        self.coder_model = coder_model
+        self.settings = SimpleNamespace(last_k_turns=last_k_turns)
+
+
+class _StubChatHost:
+    def __init__(
+        self,
+        *,
+        work_tools: ChatWorkTools | None,
+        coder_model: _ScriptedModel | None,
+        session_id: uuid.UUID | None,
+        turns: list[dict[str, str]] | None = None,
+    ) -> None:
+        self._wiring = _FakeWiring(work_tools=work_tools, coder_model=coder_model)
+        self._session_id = session_id
+        self._turns = turns or []
+        self.lines: list[str] = []
+        self.journal = _RecordingJournal()
+
+    def system_line(self, text: str) -> None:
+        self.lines.append(text)
+
+    async def _recent_turns(self, limit: int) -> list[dict[str, str]]:
+        return self._turns[-limit:]
+
+
+class TestAgentCommand:
+    async def test_usage_without_prompt(self, ledger, tmp_path) -> None:
+        from paa.tui.chat.app import ChatApp
+
+        host: Any = _StubChatHost(work_tools=None, coder_model=None, session_id=uuid.uuid4())
+        await ChatApp.agent_command(host, "   ")
+        assert len(host.lines) == 1
+        assert "usage: /agent <task>" in host.lines[0]
+        assert "no workspace bound" in host.lines[0]
+
+    async def test_refuses_without_workspace(self) -> None:
+        from paa.tui.chat.app import ChatApp
+
+        host: Any = _StubChatHost(
+            work_tools=None,
+            coder_model=_ScriptedModel([]),
+            session_id=uuid.uuid4(),
+        )
+        await ChatApp.agent_command(host, "fix bug")
+        assert len(host.lines) == 1
+        assert "requires a workspace" in host.lines[0]
+
+    async def test_refuses_without_coder_model(self, ledger, tmp_path) -> None:
+        from paa.tui.chat.app import ChatApp
+
+        door = ChatWorkTools(
+            ledger,
+            Workspace(root=tmp_path),
+            policy=ToolPermissionPolicy(mode=PermissionMode.ASK),
+        )
+        host: Any = _StubChatHost(work_tools=door, coder_model=None, session_id=uuid.uuid4())
+        await ChatApp.agent_command(host, "fix bug")
+        assert len(host.lines) == 1
+        assert "no tool-calling model" in host.lines[0]
+
+    async def test_refuses_without_session_id(self, ledger, tmp_path) -> None:
+        from paa.tui.chat.app import ChatApp
+        from paa.tui.chat.errors import SESSION_STARTING_NOTE
+
+        door = ChatWorkTools(
+            ledger,
+            Workspace(root=tmp_path),
+            policy=ToolPermissionPolicy(mode=PermissionMode.ASK),
+        )
+        host: Any = _StubChatHost(
+            work_tools=door,
+            coder_model=_ScriptedModel([]),
+            session_id=None,
+        )
+        await ChatApp.agent_command(host, "fix bug")
+        assert host.lines == [SESSION_STARTING_NOTE]
+
+    async def test_happy_path_renders_result_and_logs_journal(
+        self, ledger, tmp_path
+    ) -> None:
+        from paa.tui.chat.app import ChatApp
+
+        door = ChatWorkTools(
+            ledger,
+            Workspace(root=tmp_path),
+            policy=ToolPermissionPolicy(mode=PermissionMode.ASK),
+        )
+        model = _ScriptedModel([ModelTurn(text="fixed foo.py", tool_calls=[])])
+        host: Any = _StubChatHost(
+            work_tools=door,
+            coder_model=model,
+            session_id=uuid.uuid4(),
+            turns=[{"role": "user", "text": "foo.py is broken"}],
+        )
+        await ChatApp.agent_command(host, "fix foo.py")
+
+        assert len(host.lines) == 1
+        assert "fixed foo.py" in host.lines[0]
+        assert len(host.journal.entries) == 1
+        event_name, fields = host.journal.entries[0]
+        assert event_name == "ui.agent_handoff"
+        assert fields["steps"] == 1
+        assert fields["tool_calls"] == 0
+        assert fields["denied_calls"] == 0
+        assert "foo.py is broken" in str(model.windows[0][0]["content"])
+
+
+class TestWiringCoderModelPreservation:
+    def test_with_model_and_with_naming_preserve_coder_model(self, ledger, db) -> None:
+        from paa.config import ChatSettings
+        from paa.memory.creator import MemoryCreator
+        from paa.tui.chat.wiring import ChatWiring
+
+        model = _ScriptedModel([])
+        wiring = ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(model="echo"),
+            coder_model=model,
+        )
+        assert wiring.coder_model is model
+        assert wiring.with_model("echo").coder_model is model
+        assert wiring.with_naming("auto").coder_model is model
