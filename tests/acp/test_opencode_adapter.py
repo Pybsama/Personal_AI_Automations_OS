@@ -255,4 +255,18 @@ def test_resolver_accepts_opencode_2_4_4(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
     cmd = opencode_module.resolve_opencode_acp_command()
-    assert cmd[0] == "/opt/opencode"
+    assert cmd == ("/opt/opencode", "acp")
+
+
+def test_resolver_refuses_opencode_below_lower_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #337: 1.19.5 is below >=1.19.6,<3.0.0 and must be refused."""
+    monkeypatch.setattr(opencode_module.shutil, "which", lambda name: "/opt/opencode")
+
+    def fake_run(command, **kwargs):
+        if "--version" in command:
+            return subprocess.CompletedProcess(command, 0, "opencode v1.19.5\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode acp\n", "")
+
+    monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
+    with pytest.raises(Exception, match=r"1\.19\.5"):
+        opencode_module.resolve_opencode_acp_command()
