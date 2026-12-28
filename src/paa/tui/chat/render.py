@@ -175,13 +175,19 @@ def sanitize_tool_args(text: str) -> str:
     ``… [truncated; N chars total]`` (N = the full rendering's length),
     so the operator can see what was elided before answering. The marker
     is sized into the cut, so the emitted line never exceeds
-    ``MAX_TEXT_CHARS`` and the marker itself always survives the
-    sanitizer.
+    ``MAX_TEXT_CHARS`` — and it is appended *after* the prefix's own
+    sanitization, never fed to the sanitizer with it. The sanitizer is a
+    state machine: a cut that lands inside a control sequence leaves it
+    mid-sequence, and fed the marker next it would consume the marker
+    itself (a CSI tail eats its ``… [``, an unterminated OSC string
+    swallows it whole — the silent cut again, which an argument that
+    places its escape at the cut can arrange deliberately). The marker
+    is this module's own constant, so there is nothing in it to sanitize.
     """
-    if len(text) > MAX_TEXT_CHARS:
-        marker = f"… [truncated; {len(text)} chars total]"
-        text = text[: MAX_TEXT_CHARS - len(marker)] + marker
-    return sanitize(text)
+    if len(text) <= MAX_TEXT_CHARS:
+        return sanitize(text)
+    marker = f"… [truncated; {len(text)} chars total]"
+    return sanitize(text[: MAX_TEXT_CHARS - len(marker)]) + marker
 
 
 def fmt_tokens(value: int) -> str:

@@ -2526,6 +2526,24 @@ async def test_the_tool_confirm_modal_answers_an_ask(
         await pilot.press("n")
         assert await asyncio.wait_for(_wait, 10) is False
 
+        # The same surface cuts an over-budget rendering with a visible
+        # marker rather than the sanitizer's silent 100k stop: the args
+        # line ends in the marker, so the operator sees that the display
+        # was cut and how long the whole rendering was.
+        giant = "echo " + "a" * 150_000
+        _wait = asyncio.create_task(
+            app._confirm_tool_call("bash", {"command": giant}, "ask mode")
+        )
+        await pilot.pause()
+        assert isinstance(app.screen, ToolConfirmModal)
+        args_line = str(app.screen.query_one("#tool-confirm-args", Static).render())
+        rendered = f"bash(command={giant})"
+        assert args_line.startswith("bash(command=echo ")
+        assert args_line.endswith(f"… [truncated; {len(rendered)} chars total]")
+        assert len(args_line) < len(rendered)
+        await pilot.press("n")
+        assert await asyncio.wait_for(_wait, 10) is False
+
 
 async def test_theme_save_with_opt_in_persists_the_choice(
     paa_home: Path,

@@ -612,7 +612,7 @@ class PlainChat:
             f"? {tool} wants to run — {reason or 'policy asks for confirmation'}"
         )
         shown = sanitize_tool_args(args_for_display(tool, args))
-        self._print_dim(f"  args (shown locally only — not stored): {shown}")
+        self._print_dim(f"  args (shown locally only — not stored): {shown}", highlight=False)
         self._write_raw("  allow? [y/N] ")
         try:
             answer = await asyncio.to_thread(input)
@@ -1019,10 +1019,18 @@ class PlainChat:
             self._write_raw("\n")
         self._reply_open = False
 
-    def _print_dim(self, text: str) -> None:
-        """One indented, dim line — the rail's and hints' house shape."""
+    def _print_dim(self, text: str, *, highlight: bool = True) -> None:
+        """One indented, dim line — the rail's and hints' house shape.
+
+        ``highlight=False`` is for the one line that can run to the
+        sanitizer's whole budget — the consent's args line. The default
+        highlighter is a regex pass whose cost grows with the square of
+        the run it scans, so a 100k-char ``write_file`` body would hold
+        the prompt for the better part of a minute before the operator
+        saw the very line they are being asked to approve.
+        """
         with contextlib.suppress(OSError, ValueError):
-            self._console.print(text, style="dim", markup=False)
+            self._console.print(text, style="dim", markup=False, highlight=highlight)
 
     def _note(self, text: str) -> None:
         """One system note line — sanitized, like the TUI's system lines."""

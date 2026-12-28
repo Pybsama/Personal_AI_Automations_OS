@@ -134,6 +134,40 @@ def test_tool_args_over_budget_end_with_an_explicit_truncation_marker() -> None:
     assert shown.endswith("… [truncated; 150019 chars total]")
 
 
+def test_tool_args_cut_inside_a_control_sequence_keeps_the_marker() -> None:
+    """A cut landing mid-escape must not hand the marker to the sanitizer.
+
+    ``TerminalSanitizer`` is a state machine. A cut inside a CSI sequence
+    leaves it waiting for a final byte, and an unterminated OSC string
+    keeps consuming until BEL or ST. Fed the marker in that state, the
+    CSI tail eats the marker's ``… [`` and the OSC tail swallows the whole
+    marker — the silent truncation again, behind a line that looks
+    complete. An argument that places its escape sequence at the cut can
+    arrange that deliberately, so the marker is appended after the
+    prefix's own sanitization rather than sanitized with it; the prefix's
+    dangling sequence is dropped at the stream end, as every incomplete
+    sequence is.
+    """
+    marker_len = len(f"… [truncated; {MAX_TEXT_CHARS + 1} chars total]")
+    cut = MAX_TEXT_CHARS - marker_len
+    head = "bash(command=echo "
+    tail = "a" * (marker_len + 1) + ")"
+
+    # CSI: the cut lands after ``ESC [ 2`` — one byte short of the final.
+    csi = head + "a" * (cut - len(head) - 3) + "\x1b[2" + "J" + tail
+    shown = sanitize_tool_args(csi)
+    assert shown.endswith(f"… [truncated; {len(csi)} chars total]")
+    assert "\x1b" not in shown
+    assert len(shown) <= MAX_TEXT_CHARS
+
+    # OSC: the cut lands inside an unterminated title string.
+    osc = head + "a" * (cut - len(head) - 7) + "\x1b]0;tit" + "le" + tail
+    shown = sanitize_tool_args(osc)
+    assert shown.endswith(f"… [truncated; {len(osc)} chars total]")
+    assert "\x1b" not in shown
+    assert len(shown) <= MAX_TEXT_CHARS
+
+
 def test_tool_args_within_budget_pass_through_untouched() -> None:
     """A rendering under the budget is sanitized whole — no marker, no cut."""
     assert sanitize_tool_args("bash(command=ls)") == "bash(command=ls)"
