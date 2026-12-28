@@ -1283,10 +1283,15 @@ class AmbientTriggerRuleSettings(BaseModel):
 
     @model_validator(mode="after")
     def _check_rule_fields(self) -> AmbientTriggerRuleSettings:
-        if not self.rule_id or not self.mandate_template_ref:
+        if not self.rule_id.strip() or not self.mandate_template_ref.strip():
             raise ValueError(
                 "a trigger rule names itself and its mandate template: an "
                 "unnamed rule cannot be refused by name or audited"
+            )
+        if self.sender is not None and not self.sender.strip():
+            raise ValueError(
+                "a trigger rule sender filter must be non-empty or None "
+                "(wildcard); whitespace-only senders cannot match safely"
             )
         if self.channel not in AMBIENT_CHANNELS:
             raise ValueError(
@@ -1363,6 +1368,19 @@ class AmbientSettings(BaseModel):
             self.quiet_hours_end,
         ):
             _parse_hhmm(field)
+        return self
+
+    @model_validator(mode="after")
+    def _check_unique_rule_ids(self) -> AmbientSettings:
+        """Reject duplicate ``rule_id`` values so audit attribution stays unambiguous."""
+        seen: set[str] = set()
+        for rule in self.rules:
+            if rule.rule_id in seen:
+                raise ValueError(
+                    f"duplicate ambient trigger rule_id {rule.rule_id!r}; "
+                    "every rule must have a unique identity for auditing"
+                )
+            seen.add(rule.rule_id)
         return self
 
 

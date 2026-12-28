@@ -932,11 +932,76 @@ class TestRuleMatcherFromConfig:
         )
         assert refused.decision == DECISION_REFUSED_NO_MATCHING_RULE
 
+    def test_sender_none_rule_acts_as_wildcard(self) -> None:
+        from paa.ambient.intake import build_rule_matcher
+        from paa.config import AmbientTriggerRuleSettings
+
+        settings = _settings(
+            telegram=TelegramChannelSettings(allowed_sender_ids=("111", "222")),
+            rules=(
+                AmbientTriggerRuleSettings(
+                    rule_id="tg-any-allowlisted",
+                    channel="telegram",
+                    sender=None,
+                    mandate_template_ref="ambient.telegram-ops",
+                ),
+            ),
+        )
+        matcher = build_rule_matcher(settings)
+        payload = TriggerPayload.from_bytes(
+            trigger_id="tg-wildcard",
+            channel="telegram",
+            sender="222",
+            sender_known=True,
+            raw=b"ping",
+            received_at=NOW,
+        )
+        decision = evaluate(payload, settings, matcher, IntakePolicy(), now=NOW)
+        assert decision.decision == DECISION_TASK_CREATED
+        assert decision.rule_id == "tg-any-allowlisted"
+
+    def test_duplicate_rule_ids_fail_closed_at_load(self) -> None:
+        from pydantic import ValidationError
+
+        from paa.config import AmbientTriggerRuleSettings
+
+        with pytest.raises(ValidationError, match="duplicate"):
+            _settings(
+                rules=(
+                    AmbientTriggerRuleSettings(
+                        rule_id="tg-dup",
+                        channel="telegram",
+                        sender="111",
+                        mandate_template_ref="m1",
+                    ),
+                    AmbientTriggerRuleSettings(
+                        rule_id="tg-dup",
+                        channel="telegram",
+                        sender="222",
+                        mandate_template_ref="m2",
+                    ),
+                )
+            )
+
     @pytest.mark.parametrize(
         "kwargs",
         [
             {"rule_id": "", "channel": "telegram", "mandate_template_ref": "m"},
+            {"rule_id": "   ", "channel": "telegram", "mandate_template_ref": "m"},
             {"rule_id": "r", "channel": "telegram", "mandate_template_ref": ""},
+            {"rule_id": "r", "channel": "telegram", "mandate_template_ref": " \t "},
+            {
+                "rule_id": "r",
+                "channel": "telegram",
+                "mandate_template_ref": "m",
+                "sender": "",
+            },
+            {
+                "rule_id": "r",
+                "channel": "telegram",
+                "mandate_template_ref": "m",
+                "sender": "   ",
+            },
             {"rule_id": "r", "channel": "slack", "mandate_template_ref": "m"},
         ],
     )
