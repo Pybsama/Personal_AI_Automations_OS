@@ -24,10 +24,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import structlog
 
+from paa.api.listing import list_open_gates, list_open_tasks
 from paa.chat.loop import build_chat_model
 from paa.chat.service import ChatService
 from paa.config import (
@@ -50,6 +51,7 @@ from paa.tui.chat.resilience import (
 )
 
 if TYPE_CHECKING:
+    from paa.api.schemas import OpenGateView, TaskSummaryView
     from paa.chat.extensions import ChatExtensionSurface
     from paa.chat.work_tools import ChatWorkTools
     from paa.memory.facts import Fact
@@ -60,6 +62,12 @@ if TYPE_CHECKING:
 __all__ = ["ChatWiring"]
 
 log = structlog.get_logger(__name__)
+
+#: How many rows a chat-side listing shows (#307). One bound for both chat
+#: surfaces and both listings — the wiring is one object, and the operator
+#: reading ``/tasks`` on the Textual app and on ``--plain`` must see the same
+#: window, not different truncations of the same ledger.
+_CHAT_LISTING_LIMIT: Final[int] = 20
 
 
 def _work_tools_door(
@@ -375,6 +383,27 @@ class ChatWiring:
         )
 
     # -- read-only substrate views --------------------------------------------
+
+    async def open_tasks(self) -> list[TaskSummaryView]:
+        """The substrate's open tasks — the read model ``GET /tasks`` serves.
+
+        A read-only view over the same ledger the service writes its turns
+        to (``memory_snapshot``'s shape): nothing is stored and no session is
+        touched, so a chat user can see what the runtime is holding open
+        without knowing a correlation id (#307).
+        """
+        return await list_open_tasks(self.ledger, limit=_CHAT_LISTING_LIMIT)
+
+    async def open_gates(self) -> list[OpenGateView]:
+        """The human gates waiting on an answer — ``GET /gates``'s read model.
+
+        Same contract as :meth:`open_tasks`: derived per call, nothing
+        stored, the question read from the attestation event itself so the
+        package-path gates (whose payloads carry ``question``, not
+        ``reason``) surface their text here exactly as they do on the HTTP
+        listing (#307).
+        """
+        return await list_open_gates(self.ledger, limit=_CHAT_LISTING_LIMIT)
 
     async def memory_snapshot(self) -> tuple[str, str, str, list[Fact]]:
         """KPI strip, funnel, curator line, and the fact list — real numbers only.

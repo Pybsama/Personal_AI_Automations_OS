@@ -22,7 +22,8 @@ from structlog.testing import capture_logs
 
 from paa.chat.loop import EchoChatModel
 from paa.config import ChatSettings, ContextSettings
-from paa.core.types import PermissionMode
+from paa.core.types import EventType, PermissionMode
+from paa.ledger.events import LedgerEvent
 from paa.ledger.store import LedgerStore
 from paa.memory.creator import MemoryCreator
 from paa.storage.relational.database import Database, to_iso, utc_now
@@ -157,6 +158,66 @@ class TestExtensionSurfaceWiring:
         )
         assert wiring.extensions is None
         assert wiring.service._extensions is None
+
+
+class TestOpenWorkViews:
+    """The chat commands' read models (#307) — the wiring's substrate views.
+
+    ``open_tasks``/``open_gates`` must serve the same folds ``GET /tasks``
+    and ``GET /gates`` serve, over the wiring's own ledger — including the
+    package-shaped gate payload (``question`` key, no ``reason``), exactly
+    the shape the HTTP listing's regression test pins.
+    """
+
+    @staticmethod
+    def _wiring(db: Database, ledger: LedgerStore) -> ChatWiring:
+        return ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(),
+            model=EchoChatModel(),
+        )
+
+    async def test_open_tasks_and_gates_read_the_ledgers_open_set(
+        self, db: Database, ledger: LedgerStore
+    ) -> None:
+        cid = uuid.uuid4()
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.TASK_REQUESTED,
+                payload={"request": {"goal": "ship the release"}},
+            )
+        )
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.AWAITING_HUMAN_ATTESTATION,
+                agent_role="worker",
+                payload={"question": "which region should the deploy target?"},
+            )
+        )
+        wiring = self._wiring(db, ledger)
+
+        tasks = await wiring.open_tasks()
+        gates = await wiring.open_gates()
+
+        assert [task.correlation_id for task in tasks] == [str(cid)]
+        assert tasks[0].phase == "AWAITING_HUMAN"
+        assert tasks[0].goal == "ship the release"
+        assert [gate.correlation_id for gate in gates] == [str(cid)]
+        assert gates[0].role == "worker"
+        assert gates[0].question == "which region should the deploy target?"
+        assert gates[0].age_seconds >= 0
+
+    async def test_an_empty_open_set_lists_nothing(
+        self, db: Database, ledger: LedgerStore
+    ) -> None:
+        wiring = self._wiring(db, ledger)
+
+        assert await wiring.open_tasks() == []
+        assert await wiring.open_gates() == []
 
 
 class TestQuarantineKpi:

@@ -32,7 +32,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-16-02 (merged alias — see canonical) | High | security / policy | coder pipeline door (cli/pipeline.py) +  | src/paa/cli/pipeline.py:587 (`ToolPermissionPolicy(mode=resolved_mode)`); src/pa | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-17-01 (merged alias — see canonical) | High | correctness / docs | cli (doctor) + models wiring (cross-ref  | src/paa/cli/main.py:670-688 (doctor key check `os.environ.get(name) or dotenv_va | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-17-02 | High | correctness / reliability | cli/acp.py + acp/client.py | src/paa/cli/acp.py:198-219 (`acp.close()` only on the success path, outside any  | confirmed | CONFIRMED (agent-27) | OPEN |
-| F-18-01 | High | correctness / security | paa.tui (dashboard runner + dispatcher) | src/paa/tui/runner.py:454 (`approved: bool | None = args.get("approved") == "y"` | confirmed | CONFIRMED (agent-27) | OPEN |
+| F-18-01 | High | correctness / security | paa.tui (dashboard runner + dispatcher) | src/paa/tui/runner.py:812 (`approved: bool | None = decision == "y"` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-18-02 | High | consistency / broken core workflow | paa.tui.chat.wiring / paa.chat.service | src/paa/tui/chat/wiring.py:131-175 (`ChatWiring.from_runtime` has no `extensions` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-19-01 | High | consistency / dead-code-in-production | src/paa/observability/metrics.py; runtim | src/paa/observability/metrics.py:98-212 (declarations); src/paa/runtime.py:703 ( | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-19-02 | High | consistency / correctness (of the observ | src/paa/observability/runs.py; src/paa/r | src/paa/runtime.py:629-634 (start_run with no tokens/model) and src/paa/runtime.py:555-557 | confirmed | CONFIRMED (agent-27) | OPEN |
@@ -136,7 +136,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-19-04 | Medium | security / consistency | src/paa/cli/record.py vs src/paa/cli/obs | src/paa/cli/record.py:182-188 (no reserved-key filter) and src/paa/recorder/core.py:292 (`e | confirmed | not individually verified | OPEN |
 | F-19-05 | Medium | robustness | src/paa/recorder/record.py; src/paa/reco | src/paa/recorder/record.py:292-327 (`window = min(size, 1 << 20)`; the `rsplit`  | confirmed | not individually verified | OPEN |
 | F-19-06 | Medium | security (tamper-evidence claim) | src/paa/recorder/record.py; src/paa/reco | src/paa/recorder/proxy.py:36-41 ("a hostile local writer breaks only visibly");  | confirmed | not individually verified | OPEN |
-| F-19-07 | Medium | correctness (health/diagnostics) | src/paa/api/app.py; src/paa/daemon.py; s | src/paa/api/app.py:82 (`status="ok"` hardcoded) and src/paa/api/app.py:85-97 (backends repor | confirmed | not individually verified | OPEN |
+| F-19-07 | Medium | correctness (health/diagnostics) | src/paa/api/app.py; src/paa/daemon.py; s | src/paa/api/app.py:86 (`status="ok"` hardcoded) and src/paa/api/app.py:89-101 (backends repor | confirmed | not individually verified | OPEN |
 | F-19-08 | Medium | security (sensitive leakage into logs/ev | src/paa/recorder/proxy.py; src/paa/recor | src/paa/recorder/proxy.py:284-287 (`tool_call` journals arguments, each value ca | confirmed | not individually verified | OPEN |
 | F-20-04 | Medium | performance | chat.loop / memory.facts | `src/paa/chat/loop.py:810-816` (loop over `_recall_probes(query)`, each probe a  | confirmed | not individually verified | OPEN |
 | F-20-05 (merged alias — see canonical) | Medium | performance / consistency | memory.curator / memory.decay / storage. | `src/paa/memory/curator.py:454-527` (`_phase_reconcile_vectors` fetches the live | confirmed | not individually verified | OPEN |
@@ -211,14 +211,14 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-05-10 | Low | security | agents/policy.py + core/types.py | src/paa/core/types.py:570-571 (SAFE excludes FILE_DELETE/SCHEMA_MIGRATE/EXTERNAL | confirmed | not individually verified | OPEN |
 | F-05-11 (merged alias — see canonical) | Low | correctness/robustness | agents/policy.py | src/paa/agents/policy.py:208 (`_rule_cache`), 267-278 (`_load_rules` returns the | confirmed | not individually verified | OPEN |
 | F-05-12 | Low | consistency | core/types.py | src/paa/core/types.py:547-550 (property: "every mutating call needs explicit hum | confirmed | not individually verified | OPEN |
-| F-05-13 | Low | security | api/app.py + ledger/mandate.py | src/paa/api/app.py:342-345 (`basis=MandateBasis(body.basis)` — client-chosen); s | confirmed | not individually verified | OPEN |
+| F-05-13 | Low | security | api/app.py + ledger/mandate.py | src/paa/api/app.py:364-367 (`basis=MandateBasis(body.basis)` — client-chosen); s | confirmed | not individually verified | OPEN |
 | F-06-05 | Low | security / consistency | paa.sandbox.base | src/paa/sandbox/base.py:355-362 (`if len(self.env) > 40 and "SYSTEMROOT" in uppe | confirmed | not individually verified | OPEN |
 | F-06-06 | Low | security (path containment / TOCTOU) | paa.sandbox.base, paa.sandbox.docker_bac | src/paa/sandbox/base.py:615-635 (`resolve_workspace` follows symlinks and return | likely | not individually verified | OPEN |
 | F-06-07 | Low | consistency / docs | paa.config.SandboxSettings | src/paa/config.py:618-619 (declaration, docstring "Deny network egress unless th | confirmed | not individually verified | OPEN |
 | F-06-08 | Low | correctness (process cleanup) | paa.sandbox.subprocess_backend | src/paa/sandbox/subprocess_backend.py:1329 (early return when `returncode` is se | confirmed | not individually verified | OPEN |
 | F-06-09 | Low | correctness (process cleanup) | paa.sandbox.wsl_backend | src/paa/sandbox/wsl_backend.py:367-377 (`proc.kill()` on the wsl.exe client; no  | suspected | not individually verified | OPEN |
 | F-07-09 (merged alias — see canonical) | Low | docs / consistency | memory/decay.py + daemon.py | src/paa/memory/decay.py:131-137 ("Evicted facts are compressed to a one-line sum | confirmed | not individually verified | OPEN |
-| F-07-10 | Low | ux / correctness | api/app.py | src/paa/api/app.py:234-252 (`query_facts(entity_id=entity)`, no resolution); con | confirmed | not individually verified | OPEN |
+| F-07-10 | Low | ux / correctness | api/app.py | src/paa/api/app.py:238-274 (`query_facts(entity_id=entity)`, no resolution); con | confirmed | not individually verified | OPEN |
 | F-07-11 | Low | correctness (dedup) | memory/creator.py + memory/curator.py | divergence=0 when values differ only by case: creator.py:1424-1432 with facts.py | confirmed | not individually verified | OPEN |
 | F-07-12 | Low | roadmap gap | memory/facts.py | src/paa/memory/facts.py:1172-1254 (`supersede`, `supersession_chain`, `latest_vers | confirmed | not individually verified | OPEN |
 | F-07-13 | Low | consistency | memory/curator.py | src/paa/memory/curator.py:156-161 (injected `MemorySettings` forwarded to DecayS | confirmed | not individually verified | OPEN |
@@ -268,7 +268,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-16-08 | Low | reliability / ux | coder/loop.py, coder/pipeline.py, cli/co | src/paa/coder/loop.py:262-263 (`await self._journal.before(journal_ctx)` sits be | likely | not individually verified | OPEN |
 | F-16-09 | Low | consistency | coder/pipeline.py facade | src/paa/coder/pipeline.py:164, 178, 184–190 (`workspace` stored only as `self._w | confirmed | not individually verified | OPEN |
 | F-16-10 | Low | security | coder/git_integrity.py, coder/git_tools. | src/paa/coder/git_integrity.py:244-311 (gate runs once per call, before the verb | suspected | not individually verified | OPEN |
-| F-17-06 (merged alias — see canonical) | Low | correctness / ux | api/app.py | src/paa/api/app.py:70-104 (`status="ok"` hardcoded at :83); src/paa/daemon.py:13 | confirmed | not individually verified | OPEN |
+| F-17-06 (merged alias — see canonical) | Low | correctness / ux | api/app.py | src/paa/api/app.py:74-108 (`status="ok"` hardcoded at :83); src/paa/daemon.py:13 | confirmed | not individually verified | OPEN |
 | F-17-07 | Low | consistency / security (defense-in-depth | cli/observe.py vs cli/record.py | src/paa/cli/observe.py:41-60 + 174–186 (`_RESERVED_CHILD_ENV` refuses PATH/LD_PR | confirmed | not individually verified | OPEN |
 | F-17-08 | Low | consistency | cli (cross-command) | refusal→2: thread.py:245-247,318–320,361–363,386–388; eval.py:73-75,132–159,192– | confirmed | not individually verified | OPEN |
 | F-17-09 | Low | ux | cli/main.py | src/paa/cli/main.py:264 (`mod = ComplexityModality(modality.upper()) if modality else None`) | confirmed | not individually verified | OPEN |
@@ -360,7 +360,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-16-11 | Nit | dead code / docs | coder/fs_write_tools.py | src/paa/coder/fs_write_tools.py:121-160 (`FsWriteSession`, `record`, `rollback_a | confirmed | not individually verified | OPEN |
 | F-16-12 | Nit | correctness | coder/git_tools.py | src/paa/coder/git_tools.py:743-764 | confirmed | not individually verified | OPEN |
 | F-17-10 | Nit | docs | cli/pipeline.py | src/paa/cli/pipeline.py:48 (`help="List, inspect, run and trace pipelines."`) vs | confirmed | not individually verified | OPEN |
-| F-17-14 | Nit | consistency | api/app.py | src/paa/api/app.py:107-112 (`submit_task` passes `essential=False`), :354–372 (` | confirmed | not individually verified | OPEN |
+| F-17-14 | Nit | consistency | api/app.py | src/paa/api/app.py:111-116 (`submit_task` passes `essential=False`), :354–372 (` | confirmed | not individually verified | OPEN |
 | F-17-16 | Nit | ux | docssite/__main__.py | `src/paa/docssite/__main__.py:58-65` (`write_site` runs, then defects are reported | confirmed | not individually verified | OPEN |
 | F-18-22 | Nit | ux | paa.tui.chat.errors | src/paa/tui/chat/errors.py:123-129 (MODEL_RETRYABLE text: "model error, retrying  | confirmed | not individually verified | OPEN |
 | F-18-23 | Nit | correctness | paa.tui.dashboard | src/paa/tui/dashboard.py:57 (`strftime("%H:%:%M:%S")` — stray colon), dashboard. | confirmed | not individually verified | OPEN |
@@ -372,7 +372,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-25-19 | Nit | docs / consistency | validation/engine | src/paa/validation/engine.py:28-31 ("Ordinary failures accumulate …") vs | confirmed | not individually verified | OPEN |
 | F-25-20 | Nit | robustness | validation/patch | src/paa/validation/patch.py:827-852 (`os.fsync(stream.fileno())` at :844; | confirmed | not individually verified | OPEN |
 | F-25-21 | Nit | correctness (cosmetic) | validation/patch | src/paa/validation/patch.py:567-568, 610 (`newline = "\r\n" if "\r\n" in text el | confirmed | not individually verified | OPEN |
-| F-01-07 | Improvement | architecture | src/paa/api, src/paa/tui | src/paa/api/app.py:74-81 (function-local `from paa.tui.runner import build_panel | confirmed | not individually verified | OPEN |
+| F-01-07 | Improvement | architecture | src/paa/api, src/paa/tui | src/paa/api/app.py:78-85 (function-local `from paa.tui.runner import build_panel | confirmed | not individually verified | OPEN |
 | F-01-09 | Improvement | robustness | src/paa/runtime.py | src/paa/runtime.py:1020-1052 (`except Exception` at :1028, :1038, :1048; intent state | confirmed | not individually verified | OPEN |
 | F-03-09 | Improvement | security / docs | storage schema, paa.ledger.store | src/paa/storage/relational/schema_sqlite.sql:36-74 and src/paa/storage/relationa | confirmed | not individually verified | OPEN |
 | F-04-14 | Improvement | correctness (defense-in-depth) | coder.agent vs pipelines.replay | `src/paa/coder/agent.py:378-384` (guidance strings "do not re-run" injected as a | likely | not individually verified | OPEN |

@@ -36,7 +36,8 @@ from paa.chat.loop import ChatReply, EchoChatModel
 from paa.chat.session import CHAT_CHANNEL, CHAT_EVENT_TYPES
 from paa.config import CHAT_MODEL_ENV_KEY, CHAT_THEME_ENV_KEY, ChatSettings
 from paa.core.errors import PolicyViolation
-from paa.core.types import PermissionMode
+from paa.core.types import EventType, PermissionMode
+from paa.ledger.events import LedgerEvent
 from paa.ledger.store import LedgerStore
 from paa.memory.creator import MemoryCreator
 from paa.storage.coldlake.cas import ContentAddressedStore
@@ -1468,6 +1469,80 @@ async def test_slash_help_lists_the_whole_slash_set(
         assert notes.count("commands:") == 1
         for name in SLASH_COMMANDS:
             assert name in notes
+
+
+async def test_slash_tasks_and_gates_list_the_open_set(
+    paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
+) -> None:
+    """/tasks and /gates surface the open set without a correlation id (#307).
+
+    The issue's operator problem — a user had to know a correlation id
+    before they could act on anything — is closed for the chat surface
+    here: both commands render the read models ``GET /tasks`` and
+    ``GET /gates`` serve, gates with the question text read from the
+    attestation event itself (the package-shaped ``question`` key, no
+    ``reason``).
+    """
+    cid = uuid.uuid4()
+    await ledger.append(
+        LedgerEvent.create(
+            cid,
+            EventType.TASK_REQUESTED,
+            payload={"request": {"goal": "ship the release"}},
+        )
+    )
+    await ledger.append(
+        LedgerEvent.create(
+            cid,
+            EventType.AWAITING_HUMAN_ATTESTATION,
+            agent_role="worker",
+            payload={"question": "which region should the deploy target?"},
+        )
+    )
+
+    app = ChatApp(_wiring(ledger, db, paa_home, tmp_path))
+    async with app.run_test() as pilot:
+        await _wait_for_setup(app)
+        chat = app.chat_screen
+        assert chat is not None
+
+        await app._dispatch_slash("/tasks")
+        await pilot.pause()
+        tasks_note = "\n".join(_system_messages(chat))
+        assert "open tasks — newest first" in tasks_note
+        assert str(cid)[:12] in tasks_note
+        assert "AWAITING_HUMAN" in tasks_note
+        assert "ship the release" in tasks_note
+
+        await app._dispatch_slash("/gates")
+        await pilot.pause()
+        gates_note = "\n".join(_system_messages(chat))
+        assert "open gates — longest-waiting first" in gates_note
+        assert str(cid)[:12] in gates_note
+        assert "worker: which region should the deploy target?" in gates_note
+
+
+async def test_slash_tasks_and_gates_state_the_empty_case(
+    paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
+) -> None:
+    """Both commands answer an empty ledger with the honest note, not silence."""
+    app = ChatApp(_wiring(ledger, db, paa_home, tmp_path))
+    async with app.run_test() as pilot:
+        await _wait_for_setup(app)
+        chat = app.chat_screen
+        assert chat is not None
+
+        await app._dispatch_slash("/tasks")
+        await pilot.pause()
+        assert any(
+            "no open tasks" in note for note in _system_messages(chat)
+        )
+
+        await app._dispatch_slash("/gates")
+        await pilot.pause()
+        assert any(
+            "no gates waiting" in note for note in _system_messages(chat)
+        )
 
 
 # ---------------------------------------------------------------------------

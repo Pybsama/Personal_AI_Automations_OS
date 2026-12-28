@@ -236,7 +236,7 @@ access layer, not business logic).
 ## What is NOT in the architecture (honest gaps)
 
 - Beyond CLI there is a TUI (`src/paa/tui/`) with five panels
-  (`src/paa/tui/snapshot.py:57`, mirrored at `src/paa/api/app.py:99`); no web dashboard (`README.md:266`).
+  (`src/paa/tui/snapshot.py:57`, mirrored at `src/paa/api/app.py:103`); no web dashboard (`README.md:266`).
 - Built-in file/shell/git tools exist and are journaled through the coder loop
   (`paa agent`); the orchestrator's default worker is model-only (`README.md:256`).
 - Observability is tested — golden, behavioural, and the OTLP wire proof (`README.md:312`).

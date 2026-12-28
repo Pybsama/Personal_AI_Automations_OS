@@ -7,6 +7,7 @@ plain and testable on a minimal install.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -99,6 +100,21 @@ class ApproverAsserted(BaseModel):
 
     kind: str = Field(min_length=1, max_length=64, pattern=r"\S")
     id: str = Field(min_length=1, max_length=256, pattern=r"\S")
+
+
+class TaskSummaryView(BaseModel):
+    correlation_id: str
+    phase: str
+    goal: str
+    requester: str | None = None
+
+
+class OpenGateView(BaseModel):
+    correlation_id: str
+    role: str
+    question: str
+    asked_at: datetime
+    age_seconds: float
 
 
 class GateRequest(BaseModel):

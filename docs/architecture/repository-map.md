@@ -128,7 +128,7 @@ responsibility and the files it contains. All paths are repository-relative.
 | `paa chat` | `src/paa/cli/chat.py:334` | the chat surface — TUI, or `--plain` (SPEC 2 W4) |
 | `paa mcp serve` | `src/paa/cli/mcp.py:163` | stdio MCP server (SPEC 2 W4) |
 | Programmatic runtime | `src/paa/runtime.py:1395` | `Runtime.build()` |
-| API factory | `src/paa/api/app.py:54` | `create_app(runtime)` |
+| API factory | `src/paa/api/app.py:58` | `create_app(runtime)` |
 | Daemon | `src/paa/daemon.py:67` | `Daemon(runtime)` |
 
 ## tests/

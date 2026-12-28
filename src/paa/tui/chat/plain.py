@@ -68,6 +68,7 @@ from paa.tui.chat.render import (
     truncate_cells,
 )
 from paa.tui.chat.wiring import ChatWiring
+from paa.tui.dashboard import fmt_age
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Mapping
@@ -95,6 +96,8 @@ PLAIN_SLASH_COMMANDS: Final[dict[str, str]] = {
     "/sessions": "list sessions (resume with --session next time)",
     "/memory": "memory snapshot — the substrate's own numbers",
     "/details": "diagnostics for the last turn (/details full: memory rail)",
+    "/tasks": "open tasks on the ledger, newest first (#307)",
+    "/gates": "human gates waiting on an answer (#307)",
     "/model": "show or set the model; save persists it (opt-in)",
     "/help": "list the plain-mode slash commands",
     "/quit": "leave paa chat",
@@ -790,6 +793,10 @@ class PlainChat:
             self._model_command(argument)
         elif command == "/details":
             self._submit_degrading(self._show_details(full=argument == "full"))
+        elif command == "/tasks":
+            self._submit_degrading(self._show_open_tasks())
+        elif command == "/gates":
+            self._submit_degrading(self._show_open_gates())
         elif command == "/help":
             self._print_help()
         elif command == "/quit":
@@ -885,6 +892,48 @@ class PlainChat:
             )
         if len(facts) > _RAIL_FACT_LIMIT:
             self._print_dim(f"  … and {len(facts) - _RAIL_FACT_LIMIT} more (hot tables)")
+
+    async def _show_open_tasks(self) -> None:
+        """``/tasks`` — the open tasks on the substrate's ledger, as lines.
+
+        The plain twin of the Textual ``/tasks``: the same wiring read model
+        (``GET /tasks``'s fold) rendered as lines, so an operator without
+        screens still sees the open set — id, phase, goal — without knowing
+        a correlation id (#307).
+        """
+        tasks = await self._wiring.open_tasks()
+        if not tasks:
+            self._note("no open tasks — the ledger's open set is empty.")
+            return
+        self._console.print("OPEN TASKS — newest first", markup=False)
+        for task in tasks:
+            requester = (
+                f"  · requester {task.requester}" if task.requester else ""
+            )
+            self._print_dim(
+                f"  ▸ {task.correlation_id[:12]}…  {task.phase}  "
+                f"{truncate_cells(task.goal, 60)}{requester}"
+            )
+
+    async def _show_open_gates(self) -> None:
+        """``/gates`` — the questions waiting for a human, as lines.
+
+        The plain twin of the Textual ``/gates``: the same wiring read model
+        (``GET /gates``'s fold, question read from the attestation event)
+        rendered as lines — id, role, question, how long it has waited
+        (#307).
+        """
+        gates = await self._wiring.open_gates()
+        if not gates:
+            self._note("no gates waiting — nothing is parked on a human question.")
+            return
+        self._console.print("OPEN GATES — longest-waiting first", markup=False)
+        for gate in gates:
+            self._print_dim(
+                f"  ▸ {gate.correlation_id[:12]}…  {gate.role}: "
+                f"{truncate_cells(gate.question, 60)}"
+                f"  · waiting {fmt_age(gate.age_seconds)}"
+            )
 
     def _model_command(self, argument: str) -> None:
         """/model — show the model, or set it for subsequent turns."""

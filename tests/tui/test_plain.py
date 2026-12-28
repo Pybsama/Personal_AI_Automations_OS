@@ -896,10 +896,12 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
     assert _slash_completer("/m", 2) is None
     # The full set for the bare slash, /details first (sorted, deterministic;
     # the /details command itself arrived from main with the 8b092839 merge,
-    # and /naming + /rename joined it with issue #62).
-    offers = [_slash_completer("/", state) for state in range(10)]
+    # and /naming + /rename joined it with issue #62; /tasks + /gates with
+    # issue #307).
+    offers = [_slash_completer("/", state) for state in range(12)]
     assert offers == [
         "/details",
+        "/gates",
         "/help",
         "/memory",
         "/model",
@@ -908,6 +910,7 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
         "/quit",
         "/rename",
         "/sessions",
+        "/tasks",
         None,
     ]
     assert _slash_completer("hello there", 0) is None
@@ -1351,3 +1354,113 @@ def test_plain_sessions_listing_leads_with_the_name(
     out = _out(chat)
     assert "▸ apollo planning · auto · session 00000000-000…" in out
     assert "▸ session 00000000-000…" in out  # the unnamed one is unchanged
+
+
+# ---------------------------------------------------------------------------
+# Issue #307: the plain surface's /tasks and /gates — the open set as lines.
+# ---------------------------------------------------------------------------
+
+
+class _OpenWorkWiring(_FakeWiring):
+    """Fake wiring whose ``open_tasks``/``open_gates`` serve the listing rows."""
+
+    def __init__(self, tasks: list[Any], gates: list[Any]) -> None:
+        super().__init__(service=None)
+        self._tasks = tasks
+        self._gates = gates
+
+    async def open_tasks(self) -> list[Any]:
+        return self._tasks
+
+    async def open_gates(self) -> list[Any]:
+        return self._gates
+
+
+def _open_work_chat(
+    loop: Any, tasks: list[Any], gates: list[Any]
+) -> PlainChat:
+    wiring = _OpenWorkWiring(tasks, gates)
+    console = Console(file=StringIO(), width=120, markup=False, force_terminal=False)
+    return PlainChat(wiring, loop, journal=Journal(None), console=console)
+
+
+def test_slash_tasks_lists_the_open_set(loop_thread: Any) -> None:
+    """``/tasks`` — id, phase and goal, so no correlation id is needed (#307)."""
+    chat = _open_work_chat(
+        loop_thread,
+        tasks=[
+            SimpleNamespace(
+                correlation_id=str(uuid.uuid4()),
+                phase="AWAITING_HUMAN",
+                goal="ship the release",
+                requester=None,
+            )
+        ],
+        gates=[],
+    )
+
+    _drive(loop_thread, chat._show_open_tasks())
+
+    out = _out(chat)
+    assert "OPEN TASKS — newest first" in out
+    assert "AWAITING_HUMAN" in out
+    assert "ship the release" in out
+
+
+def test_slash_gates_lists_the_question_and_waiting_age(loop_thread: Any) -> None:
+    """``/gates`` — the question itself, plus role and waiting age (#307)."""
+    chat = _open_work_chat(
+        loop_thread,
+        tasks=[],
+        gates=[
+            SimpleNamespace(
+                correlation_id=str(uuid.uuid4()),
+                role="worker",
+                question="which region should the deploy target?",
+                age_seconds=125.0,
+            )
+        ],
+    )
+
+    _drive(loop_thread, chat._show_open_gates())
+
+    out = _out(chat)
+    assert "OPEN GATES — longest-waiting first" in out
+    assert "worker: which region should the deploy target?" in out
+    assert "waiting 2m" in out
+
+
+def test_slash_tasks_and_gates_state_the_empty_case(loop_thread: Any) -> None:
+    """An empty open set answers with the honest note, not silence."""
+    chat = _open_work_chat(loop_thread, tasks=[], gates=[])
+
+    _drive(loop_thread, chat._show_open_tasks())
+    _drive(loop_thread, chat._show_open_gates())
+
+    out = _out(chat)
+    assert "no open tasks" in out
+    assert "no gates waiting" in out
+
+
+def test_slash_tasks_and_gates_are_in_the_dispatched_set(
+    loop_thread: Any,
+) -> None:
+    """The dispatch table routes both commands (not just the help listing)."""
+    chat = _open_work_chat(
+        loop_thread,
+        tasks=[
+            SimpleNamespace(
+                correlation_id=str(uuid.uuid4()),
+                phase="QUEUED",
+                goal="queued goal",
+                requester="devansh",
+            )
+        ],
+        gates=[],
+    )
+
+    chat._dispatch_slash("/tasks")
+
+    out = _out(chat)
+    assert "queued goal" in out
+    assert "requester devansh" in out
