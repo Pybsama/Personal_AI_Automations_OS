@@ -51,7 +51,7 @@ Emitter sites read (with 40–90 lines of context each):
 - src/paa/runtime.py:360-410 (`_refuse_mandate`)
 - src/paa/agents/orchestrator.py:250-546, 564–886 (central `emit`, submit,
   run/failure, delegation block, gates, gate discriminator, boot)
-- src/paa/pipelines/builtin.py:537-737, 893–1154 (policy, commit, hydrate,
+- src/paa/pipelines/builtin.py:593-793, 949–1210 (policy, commit, hydrate,
   `_execute_steps`, critique)
 - src/paa/context/allocator.py:270-360 (ATTENTION_ALLOCATED → notify)
 - src/paa/models/router.py:778-889 (MODEL_ESCALATED)

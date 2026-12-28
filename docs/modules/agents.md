@@ -47,7 +47,7 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
   `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:842`).
 - `_plan` (`src/paa/pipelines/builtin.py:959`) — planner; SIMPLE bypasses model
   (`src/paa/pipelines/builtin.py:965`); validates `max_plan_nodes()`
-  (`src/paa/pipelines/builtin.py:513`).
+  (`src/paa/pipelines/builtin.py:569`).
 - `_check_policy` (`src/paa/pipelines/builtin.py:527`) — policy agent; blocked → `POLICY_BLOCKED`/
   `SECURITY_VIOLATION`; human gate → `AWAITING_HUMAN_ATTESTATION`; else
   `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:694`).
@@ -108,7 +108,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:937`, `:1069`, `:1029`, `:1132` |
+| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:683`, `:937`, `:1069`, `:1029`, `:1132` |
 | `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |
 | `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
 | `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
@@ -132,7 +132,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 - Critic deterministic failure → short-circuits, no model call
   (`reasoning.py:226`).
 - Policy block → `POLICY_BLOCKED`/`SECURITY_VIOLATION` event; terminal phase
-  (`src/paa/pipelines/builtin.py:630-637`).
+  (`src/paa/pipelines/builtin.py:686-693`).
 - Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:826`).
 
 ## Modification impact
