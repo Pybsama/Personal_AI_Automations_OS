@@ -1216,6 +1216,58 @@ def test_theme_names_never_lists_a_name_resolve_theme_refuses(tmp_path: Any) -> 
         resolve_theme("my theme", home=tmp_path)
 
 
+_GATE_CID = "12345678-1234-1234-1234-123456789012"
+
+
+class _ClearedProjection:
+    """The one attribute the runner's post-clear echo reads."""
+
+    phase = TaskPhase.EXECUTING
+
+
+class _GateOrchestrator:
+    """A fake orchestrator carrying the gate surface the confirm flow reads.
+
+    Every other TUI fake lacks ``gate_history``, and the runner's
+    duck-typing guard reads that absence as "no question" — which is
+    exactly why the #315 confirmation paths were a no-op under the whole
+    suite. This one answers with a fixed question list and records every
+    ``clear_human_gate`` call, so a pin can tell a decision that was
+    *recorded* from one that was not.
+    """
+
+    def __init__(self, questions: list[Any]) -> None:
+        self._questions = questions
+        self.calls: list[dict[str, Any]] = []
+
+    async def gate_history(self, correlation_id: Any) -> list[Any]:
+        return list(self._questions)
+
+    async def clear_human_gate(
+        self,
+        cid: Any,
+        *,
+        approved: bool,
+        note: str | None,
+        approver: Any = None,
+    ) -> Any:
+        self.calls.append({"cid": cid, "approved": approved, "note": note})
+        return _ClearedProjection()
+
+
+def _scripted(lines: list[str]) -> Any:
+    """A stdin reader replaying fixed lines, then EOF."""
+    it = iter(lines)
+
+    def reader() -> str | None:
+        try:
+            return next(it)
+        except StopIteration:
+            return None
+
+    return reader
+
+
 class TestGateQuestionVisibility:
     """Issue #315: gates show full IDs, required flags, and question text."""
 
@@ -1253,3 +1305,204 @@ class TestGateQuestionVisibility:
         console = Console(width=120, record=True)
         console.print(panel)
         assert cid in console.export_text()
+
+    # ------------------------------------------------------------------
+    # The decision flow itself — the coverage gap the PR review flagged:
+    # every other TUI fake lacks ``gate_history``, so the runner's
+    # duck-typing guard read them all as "no question" and the
+    # confirmation paths were no-ops under the whole suite. These pins
+    # drive run_tui against an orchestrator that carries a real one.
+
+    async def test_reject_shows_the_question_before_the_decision_is_recorded(
+        self, monkeypatch: Any, paa_home: Any
+    ) -> None:
+        """#315 — a rejection is as wrong-gate-prone as an approval.
+
+        The confirmation used to fire only on ``--approve``: ``--reject``
+        dispatched straight into clear_human_gate, and the operator learned
+        the question from the post-decision echo — after the terminal
+        rejection was already journalled. The reject arm must show the
+        question, and confirm, before anything is recorded.
+        """
+        from paa.pipelines.base import GateQuestion
+        from paa.tui.runner import run_tui
+
+        console = _captured_console(monkeypatch)
+        rt = _LoopRuntime()
+        rt.orchestrator = _GateOrchestrator(
+            [
+                GateQuestion(
+                    role="worker",
+                    discriminator="worker-1",
+                    answered=False,
+                    payload={"reason": "insufficient context density"},
+                )
+            ]
+        )
+        await run_tui(
+            stdin=_scripted([f"gate {_GATE_CID} --reject", "yes", "q"]), rt=rt
+        )
+        out = console.file.getvalue()
+        # The question — role, discriminator, text — was on screen before
+        # the operator confirmed, and the prompt named the pending decision.
+        assert "pending gate (role=worker discriminator=worker-1" in out
+        assert "question=insufficient context density" in out
+        assert "type 'yes' to reject" in out
+        # The rejection was recorded exactly once, only after that prompt.
+        assert rt.orchestrator.calls == [
+            {"cid": uuid.UUID(_GATE_CID), "approved": False, "note": None}
+        ]
+        # And the prompt really did precede the recording in the transcript.
+        assert out.index("pending gate (") < out.index("gate cleared:")
+        assert rt.closed is True
+
+    async def test_a_re_sent_gate_command_cancels_and_is_not_re_dispatched(
+        self, monkeypatch: Any, paa_home: Any
+    ) -> None:
+        """The prompt's own contract: anything but 'yes' cancels — and ends the turn.
+
+        At the confirmation prompt, re-sending the original
+        ``gate <id> --approve`` (the up-arrow + Enter reflex) used to print
+        "approval cancelled" and *also* fall through into dispatch, where
+        the re-dispatched command found the gate already in ``seen_gates``
+        and skipped the confirmation — so the operator was told the
+        approval was cancelled while the gate cleared in the same turn.
+        """
+        from paa.pipelines.base import GateQuestion
+        from paa.tui.runner import run_tui
+
+        console = _captured_console(monkeypatch)
+        rt = _LoopRuntime()
+        rt.orchestrator = _GateOrchestrator(
+            [
+                GateQuestion(
+                    role="worker",
+                    discriminator="worker-1",
+                    answered=False,
+                    payload={"reason": "insufficient context density"},
+                )
+            ]
+        )
+        await run_tui(
+            stdin=_scripted(
+                [f"gate {_GATE_CID} --approve", f"gate {_GATE_CID} --approve", "q"]
+            ),
+            rt=rt,
+        )
+        out = console.file.getvalue()
+        assert "approval cancelled" in out
+        # The re-sent line was the *answer*, never a fresh command: no
+        # decision was recorded from it.
+        assert rt.orchestrator.calls == []
+        assert rt.closed is True
+
+    def test_format_gate_question_reads_the_question_payload_key(self) -> None:
+        """The package-gate sink's payloads carry a literal ``question`` key.
+
+        ``OrchestratorGateSink.open_gate`` emits
+        ``{"question": …, "evidence": …, "origin": …}`` with no
+        ``reason``/``summary`` — and the helper exists to surface exactly
+        that text, so rendering ``question=-`` for it was the gap.
+        """
+        from paa.pipelines.base import GateQuestion
+        from paa.tui.runner import _format_gate_question
+
+        package_gate = GateQuestion(
+            role="worker",
+            discriminator="worker-1",
+            answered=False,
+            payload={
+                "question": "proceed with the package's deploy step?",
+                "evidence": {"refs": ["event-7"]},
+                "origin": {"kind": "package", "run_id": "run-9"},
+            },
+        )
+        assert _format_gate_question(package_gate) == (
+            "role=worker discriminator=worker-1 "
+            "question=proceed with the package's deploy step?"
+        )
+        # The builtin gate points' ``reason`` still renders too.
+        builtin = GateQuestion(
+            role="policy_risk",
+            discriminator="policy-1",
+            answered=False,
+            payload={"reason": "human attestation required"},
+        )
+        assert "question=human attestation required" in _format_gate_question(builtin)
+
+    async def test_pending_prompt_renders_the_question_payload_key(
+        self, monkeypatch: Any, paa_home: Any
+    ) -> None:
+        """End-to-end: a package-gate question reaches the confirm prompt.
+
+        ``q`` at the prompt is an *answer* (anything else cancels), not a
+        quit command — the session ends at the EOF after it, so this pin
+        also holds that a pending confirmation consumes the line instead
+        of executing it as the next command.
+        """
+        from paa.pipelines.base import GateQuestion
+        from paa.tui.runner import run_tui
+
+        console = _captured_console(monkeypatch)
+        rt = _LoopRuntime()
+        rt.orchestrator = _GateOrchestrator(
+            [
+                GateQuestion(
+                    role="worker",
+                    discriminator="worker-1",
+                    answered=False,
+                    payload={"question": "deploy to production?", "evidence": {}},
+                )
+            ]
+        )
+        await run_tui(stdin=_scripted([f"gate {_GATE_CID} --approve", "q"]), rt=rt)
+        out = console.file.getvalue()
+        assert "question=deploy to production?" in out
+        assert "question=-" not in out
+        assert "approval cancelled" in out
+        assert rt.orchestrator.calls == []
+        assert rt.closed is True
+
+    async def test_a_failing_gate_history_surfaces_instead_of_blind_clearing(
+        self, monkeypatch: Any, paa_home: Any
+    ) -> None:
+        """A broken ledger read must not read as "no question".
+
+        ``_open_gate_question`` used to swallow every ``gate_history``
+        failure, which skipped the confirmation and dispatched the decision
+        blind — the exact blind approve the flow exists to prevent, with
+        nothing telling the operator the safety check did not run. The
+        failure now surfaces, and no decision is recorded from it.
+        """
+        from paa.tui.runner import run_tui
+
+        class _BrokenGateHistory:
+            def __init__(self) -> None:
+                self.calls: list[dict[str, Any]] = []
+
+            async def gate_history(self, correlation_id: Any) -> list[Any]:
+                raise RuntimeError("the ledger read timed out")
+
+            async def clear_human_gate(
+                self,
+                cid: Any,
+                *,
+                approved: bool,
+                note: str | None,
+                approver: Any = None,
+            ) -> Any:
+                self.calls.append({"cid": cid, "approved": approved})
+                return _ClearedProjection()
+
+        orch = _BrokenGateHistory()
+        console = _captured_console(monkeypatch)
+        rt = _LoopRuntime()
+        rt.orchestrator = orch
+        await run_tui(stdin=_scripted([f"gate {_GATE_CID} --approve", "q"]), rt=rt)
+        out = console.file.getvalue()
+        assert "the ledger read timed out" in out
+        # Fail closed: the safety check did not run, so the prompt never
+        # appeared and no decision was recorded from it.
+        assert "pending gate" not in out
+        assert orch.calls == []
+        assert rt.closed is True

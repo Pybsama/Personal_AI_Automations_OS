@@ -1151,6 +1151,14 @@ async def run_tui(
                 saved_result, _gate_key = pending_gate_confirm
                 pending_gate_confirm = None
                 answer = raw.strip().lower()
+                # The pending decision names its own noun: an approval and a
+                # rejection are both decisions (#315), and the cancel echo
+                # must say which one was abandoned.
+                noun = (
+                    "approval"
+                    if saved_result.args.get("approved") == "y"
+                    else "rejection"
+                )
                 if answer in {"y", "yes"}:
                     try:
                         output = await _execute(rt, saved_result, drive)
@@ -1161,11 +1169,20 @@ async def run_tui(
                         emit_output(Text(str(exc), style=error))
                     await asyncio.sleep(INLINE_PAUSE_SECONDS)
                     continue
-                if answer in {"", "n", "no"}:
-                    emit_output(Text("approval cancelled", style=active.colour("dashboard.border")))
-                    await asyncio.sleep(INLINE_PAUSE_SECONDS)
-                    continue
-                emit_output(Text("approval cancelled", style=active.colour("dashboard.border")))
+                # Everything else — an explicit "n"/"no", a blank line, or
+                # a stray re-send of the very gate command being confirmed
+                # (the up-arrow + Enter reflex) — cancels the pending
+                # decision *and ends the turn*. The answer must never fall
+                # through to dispatch() and execute as a fresh command: a
+                # re-sent `gate <id> --approve` here used to print
+                # "cancelled" and record the approval in the same turn,
+                # because the re-dispatch found the gate already in
+                # seen_gates and skipped the confirmation entirely.
+                emit_output(
+                    Text(f"{noun} cancelled", style=active.colour("dashboard.border"))
+                )
+                await asyncio.sleep(INLINE_PAUSE_SECONDS)
+                continue
 
             try:
                 result = dispatch(raw, snapshot)
@@ -1179,20 +1196,39 @@ async def run_tui(
                 await asyncio.sleep(INLINE_PAUSE_SECONDS)
                 continue
 
-            if result.kind is CommandKind.GATE and result.args.get("approved") == "y":
+            gate_decision = result.args.get("approved", "")
+            if result.kind is CommandKind.GATE and gate_decision in {"y", "n"}:
                 gate_cid = result.args.get("correlation_id")
                 if gate_cid is not None:
-                    question = await _open_gate_question(rt, gate_cid)
+                    try:
+                        question = await _open_gate_question(rt, gate_cid)
+                    except Exception as exc:
+                        # The gate-question read is the safety check this
+                        # confirmation exists for: a real ledger failure must
+                        # not read as "no question" and let the decision
+                        # dispatch blind — that is the exact blind approve
+                        # this flow was built to prevent. Surface the failure
+                        # and record nothing (#315); the operator retries
+                        # once the ledger read is healthy again.
+                        error = active.colour("dashboard.error")
+                        emit_output(Text(str(exc), style=error))
+                        await asyncio.sleep(INLINE_PAUSE_SECONDS)
+                        continue
                     if question is not None:
                         gate_key = (gate_cid, getattr(question, "discriminator", None))
                         if gate_key not in seen_gates:
                             seen_gates.add(gate_key)
                             pending_gate_confirm = (result, gate_key)
+                            # A rejection is as wrong-gate-prone as an approval
+                            # (#315: "a decision can be recorded on the wrong
+                            # gate"), so both arms of the decision vocabulary
+                            # confirm — the prompt names which one is pending.
+                            verb = "approve" if gate_decision == "y" else "reject"
                             emit_output(
                                 Text(
                                     f"pending gate ({_format_gate_question(question)})\n"
                                     "question was not shown in this session — "
-                                    "type 'yes' to approve, anything else to cancel",
+                                    f"type 'yes' to {verb}, anything else to cancel",
                                     style=active.colour("dashboard.outcome.pending"),
                                 )
                             )
@@ -1259,15 +1295,22 @@ async def run_tui(
 
 
 async def _open_gate_question(rt: Any, cid_raw: str) -> Any | None:
-    """Return the latest unanswered GateQuestion for ``cid_raw``, or ``None``."""
+    """Return the latest unanswered GateQuestion for ``cid_raw``, or ``None``.
+
+    ``None`` means one of two honest states: the runtime exposes no
+    ``gate_history`` at all (the duck-typing guard for injected test
+    runtimes), or the lineage holds no unanswered question. A
+    ``gate_history`` that *raises* is neither: the failure propagates to the
+    caller, which surfaces it — swallowing it here would read a real ledger
+    failure as "no question" and silently disable the pre-decision
+    confirmation, the exact blind decision the confirmation exists to
+    prevent (#315).
+    """
     orch = getattr(rt, "orchestrator", None)
     gate_history = getattr(orch, "gate_history", None)
     if not callable(gate_history):
         return None
-    try:
-        questions = await gate_history(_parse_correlation_id(cid_raw))
-    except Exception:
-        return None
+    questions = await gate_history(_parse_correlation_id(cid_raw))
     return next((q for q in reversed(questions) if not q.answered), None)
 
 
@@ -1276,7 +1319,18 @@ def _format_gate_question(question: Any) -> str:
     role = getattr(question, "role", None) or "unknown"
     disc = getattr(question, "discriminator", None) or "-"
     payload = getattr(question, "payload", None) or {}
-    reason = str(payload.get("reason") or payload.get("summary") or "-")
+    # The question text rides three payload keys in the tree: the builtin
+    # gate points' ``reason``, the package-gate sink's literal ``question``
+    # (OrchestratorGateSink emits {"question": …, "evidence": …, "origin": …}),
+    # and ``summary`` as the generic fallback. A key named for exactly this
+    # purpose outranks the generic fallback; missing all three is the
+    # honest "-".
+    reason = str(
+        payload.get("reason")
+        or payload.get("question")
+        or payload.get("summary")
+        or "-"
+    )
     return f"role={role} discriminator={disc} question={reason}"
 
 
