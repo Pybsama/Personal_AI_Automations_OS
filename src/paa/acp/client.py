@@ -85,9 +85,11 @@ from paa.coder.permissions import (
     ToolPermissionPolicy,
 )
 from paa.core.errors import SandboxError
-from paa.ledger.events import canonical_json
+from paa.core.types import EventType
+from paa.ledger.events import LedgerEvent, canonical_json
 from paa.ledger.store import LedgerStore
 from paa.mcp.protocol import MAX_CONTENT_LENGTH
+from paa.models.base import redact
 from paa.sandbox.base import (
     IsolationLevel,
     Sandbox,
@@ -119,7 +121,7 @@ _MAX_REASON_CHARS: Final = 200
 _TOOL_UPDATE_KINDS: Final = frozenset({"tool_call", "tool_call_update"})
 _MAX_UPDATE_FIELD_CHARS: Final = 128
 _MAX_UPDATE_TITLE_CHARS: Final = 160
-_MAX_UPDATE_PREVIEW_CHARS: Final = 240
+_OBSERVED_PAYLOAD_VERSION: Final = 1
 
 #: The permission-option kinds that carry an approval, and the reject kinds
 #: an allow verdict fails closed onto when the agent offered no allow door.
@@ -165,6 +167,9 @@ class AcpClient:
     by handler tasks that answer under the write lock, so a streamed update
     and a permission reply can never interleave bytes.
     """
+
+    _ledger: LedgerStore | None = None
+    _tool_update_frames: int = 0
 
     def __init__(
         self,
@@ -517,12 +522,11 @@ class AcpClient:
             params = message.get("params")
             if not isinstance(params, dict):
                 return
-            ledger = getattr(self, "_ledger", None)
             summary: dict[str, Any] | None = None
-            if ledger is not None:
+            if self._ledger is not None:
                 summary = _summarize_tool_update(
                     params,
-                    frame_count=getattr(self, "_tool_update_frames", 0) + 1,
+                    frame_count=self._tool_update_frames + 1,
                 )
             sink = self._update_sinks.get(str(params.get("sessionId") or ""))
             if sink is None and summary is None:
@@ -540,7 +544,7 @@ class AcpClient:
                 )
                 return
             if summary is not None:
-                self._tool_update_frames = getattr(self, "_tool_update_frames", 0) + 1
+                self._tool_update_frames += 1
             task = asyncio.create_task(self._handle_update(sink, params, summary))
             self._request_tasks.add(task)
             task.add_done_callback(self._request_tasks.discard)
@@ -551,7 +555,7 @@ class AcpClient:
         params: dict[str, Any],
         summary: dict[str, Any] | None,
     ) -> None:
-        """Journal a bounded tool-call summary (if any) and forward to ``sink``."""
+        """Journal a bounded tool-call observation (if any) and forward to ``sink``."""
         if summary is not None:
             await self._journal_tool_update(params, summary)
         if sink is not None:
@@ -560,36 +564,33 @@ class AcpClient:
     async def _journal_tool_update(
         self, params: dict[str, Any], summary: dict[str, Any]
     ) -> None:
-        """Write one bounded ``tool_call`` / ``tool_call_update`` summary via
-        the existing :class:`LedgerToolJournal` seam. Errors are logged, never
-        propagated — a journal failure on a streamed notification must not
-        abort the mediation."""
+        """Append one bounded, redacted ``ACP_TOOL_CALL_OBSERVED`` event.
+
+        Streamed notifications are agent-emitted observations, never
+        PAA-mediated tool executions — they carry no ``TOOL_CALL_PROPOSED``
+        and never claim ``TOOL_CALL_COMPLETED(ok=True)``. Errors are logged,
+        never propagated, so a journal failure cannot kill the update stream.
+        """
+        if self._ledger is None:
+            return
         try:
-            encoded = canonical_json(summary)
-            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-            preview = (
-                encoded
-                if len(encoded) <= _MAX_UPDATE_PREVIEW_CHARS
-                else encoded[: _MAX_UPDATE_PREVIEW_CHARS - 1] + "…"
+            session_id = _journal_session_id(params)
+            digest = hashlib.sha256(canonical_json(summary).encode("utf-8")).hexdigest()
+            payload: dict[str, Any] = {
+                "v": _OBSERVED_PAYLOAD_VERSION,
+                "session_id": session_id,
+                **summary,
+                "summary_sha256": digest,
+            }
+            await self._ledger.append(
+                LedgerEvent.create(
+                    uuid.uuid4(),
+                    EventType.ACP_TOOL_CALL_OBSERVED,
+                    attempt=0,
+                    discriminator=f"{session_id}:{summary['frame_count']}",
+                    payload=payload,
+                )
             )
-            tool_label = str(
-                summary.get("tool")
-                or summary.get("tool_call_id")
-                or summary["session_update"]
-            )
-            ctx = ToolCtx(
-                session_id=_journal_session_id(params),
-                call_id=uuid.uuid4().hex,
-                tool=tool_label,
-                args_sha256=digest,
-                args_preview_redacted=preview,
-                isolation_level=IsolationLevel.NONE,
-            )
-            journal = self._journal_for(ctx)
-            if journal is None:
-                return
-            await journal.before(ctx)
-            await journal.after(ctx, ok=True, result_sha=digest)
         except Exception as exc:
             log.warning("acp.client.tool_update_journal_error", error=str(exc))
 
@@ -823,13 +824,14 @@ def _journal_session_id(params: dict[str, Any]) -> str:
 
 
 def _truncate_field(value: Any, max_chars: int) -> str | None:
-    """Return a bounded string representation, or ``None`` for absent/empty values."""
+    """Return a redacted, bounded string representation, or ``None`` if absent."""
     if value is None:
         return None
     text = str(value)
     if not text:
         return None
-    return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+    scrubbed = redact(text)
+    return scrubbed if len(scrubbed) <= max_chars else scrubbed[: max_chars - 1] + "…"
 
 
 def _summarize_tool_update(

@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from paa.acp.client import (
     _MAX_AGENT_REQUESTS,
-    _MAX_UPDATE_PREVIEW_CHARS,
+    _MAX_UPDATE_FIELD_CHARS,
     _MAX_UPDATE_TITLE_CHARS,
     AcpClient,
     _summarize_tool_update,
@@ -21,10 +21,13 @@ from paa.ledger.events import LedgerEvent
 class _RecordingLedger:
     """Minimal async ledger sink capturing appended LedgerEvent rows."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, error: Exception | None = None) -> None:
         self.events: list[LedgerEvent] = []
+        self._error = error
 
     async def append(self, event: LedgerEvent) -> LedgerEvent:
+        if self._error is not None:
+            raise self._error
         self.events.append(event)
         return event
 
@@ -53,7 +56,7 @@ async def _drain_tasks(client: AcpClient) -> None:
     await asyncio.sleep(0)
 
 
-async def test_tool_call_and_tool_call_update_journalled_in_bounded_form() -> None:
+async def test_tool_call_and_tool_call_update_journalled_as_observed_events() -> None:
     ledger = _RecordingLedger()
     client = _make_client(ledger)
     long_title = "Reading file " + ("A" * 300)
@@ -84,30 +87,34 @@ async def test_tool_call_and_tool_call_update_journalled_in_bounded_form() -> No
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": "tc-1",
                 "name": "read_file",
-                "title": "Reading done",
-                "status": "completed",
+                "title": "Failed reading file",
+                "status": "failed",
                 "rawOutput": {"secret": secret_output},
             },
         )
     )
     await _drain_tasks(client)
 
-    assert len(ledger.events) == 4
-    proposed = [e for e in ledger.events if e.event_type is EventType.TOOL_CALL_PROPOSED]
-    completed = [e for e in ledger.events if e.event_type is EventType.TOOL_CALL_COMPLETED]
-    assert len(proposed) == 2
-    assert len(completed) == 2
+    assert len(ledger.events) == 2
+    assert all(e.event_type is EventType.ACP_TOOL_CALL_OBSERVED for e in ledger.events)
 
-    first_preview = str(proposed[0].payload["args_preview_redacted"])
-    second_preview = str(proposed[1].payload["args_preview_redacted"])
-    assert len(first_preview) <= _MAX_UPDATE_PREVIEW_CHARS
-    assert len(second_preview) <= _MAX_UPDATE_PREVIEW_CHARS
-    assert '"frame_count":1' in first_preview
-    assert '"frame_count":2' in second_preview
-    assert '"session_update":"tool_call"' in first_preview
-    assert '"session_update":"tool_call_update"' in second_preview
-    assert proposed[0].payload["tool"] == "read_file"
-    assert proposed[1].payload["tool"] == "read_file"
+    first = ledger.events[0].payload
+    second = ledger.events[1].payload
+    assert first["v"] == 1
+    assert first["session_id"] == "sess-1"
+    assert first["session_update"] == "tool_call"
+    assert first["tool_call_id"] == "tc-1"
+    assert first["tool"] == "read_file"
+    assert first["status"] == "in_progress"
+    assert first["frame_count"] == 1
+    assert len(str(first["title"])) == _MAX_UPDATE_TITLE_CHARS
+    assert str(first["title"]).endswith("…")
+    assert isinstance(first["summary_sha256"], str) and len(first["summary_sha256"]) == 64
+
+    assert second["session_update"] == "tool_call_update"
+    assert second["status"] == "failed"
+    assert second["frame_count"] == 2
+    assert second["title"] == "Failed reading file"
 
     # Raw payloads / transcripts must never reach the ledger.
     serialized = json.dumps([e.payload for e in ledger.events])
@@ -115,6 +122,57 @@ async def test_tool_call_and_tool_call_update_journalled_in_bounded_form() -> No
     assert secret_output not in serialized
     assert secret_content not in serialized
     assert "A" * 200 not in serialized
+
+
+async def test_secret_tokens_in_title_and_tool_are_redacted() -> None:
+    ledger = _RecordingLedger()
+    client = _make_client(ledger)
+    leaked_token = "sk-proj-" + "1234567890abcdef" * 2
+    client._dispatch(
+        _update_frame(
+            "sess-sec",
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc-sec",
+                "name": f"curl {leaked_token}",
+                "title": f"Calling API with {leaked_token}",
+                "status": "pending",
+            },
+        )
+    )
+    await _drain_tasks(client)
+
+    assert len(ledger.events) == 1
+    serialized = json.dumps(ledger.events[0].payload)
+    assert leaked_token not in serialized
+
+
+async def test_raising_ledger_append_is_swallowed_and_sink_still_runs() -> None:
+    ledger = _RecordingLedger(error=RuntimeError("ledger unavailable"))
+    client = _make_client(ledger)
+    received: list[dict[str, Any]] = []
+
+    async def sink(params: dict[str, Any]) -> None:
+        received.append(params)
+
+    client._update_sinks["sess-err"] = sink
+    client._dispatch(
+        _update_frame(
+            "sess-err",
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc-err",
+                "name": "bash",
+                "title": "Running test",
+                "status": "in_progress",
+            },
+        )
+    )
+    await _drain_tasks(client)
+
+    assert len(received) == 1
+    assert received[0]["sessionId"] == "sess-err"
+    assert ledger.events == []
 
 
 async def test_non_tool_updates_are_not_journalled() -> None:
@@ -166,7 +224,7 @@ def test_summarize_tool_update_truncates_title_and_excludes_raw_fields() -> None
     assert summary["frame_count"] == 7
     assert len(summary["title"]) == _MAX_UPDATE_TITLE_CHARS
     assert summary["title"].endswith("…")
-    assert len(summary["tool_call_id"]) == 128
+    assert len(summary["tool_call_id"]) == _MAX_UPDATE_FIELD_CHARS
 
 
 async def test_tool_update_past_backpressure_bound_is_dropped() -> None:
