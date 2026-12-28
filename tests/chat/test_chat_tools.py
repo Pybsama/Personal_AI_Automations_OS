@@ -254,6 +254,54 @@ class TestTheDefaultOffPosture:
         finally:
             await runtime.close()
 
+    async def test_flag_on_restart_direct_dispatch_binds_persisted_native_row(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #435: on a fresh ``tools_enabled=True`` surface over a home
+        where an earlier session already persisted native rows in the
+        registry, calling ``dispatch_skill("list_tasks", ...)`` directly
+        (with no prior ``capability_catalogue()`` call) lazily binds the
+        built-ins and succeeds instead of refusing the row as unbound.
+        """
+        from paa.skills.registry import SkillRegistry
+
+        home = tmp_path / "home"
+        runtime = await _build_runtime(home)
+        try:
+            surface_one = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            assert any(
+                c.skill_name == "list_tasks"
+                for c in await surface_one.capability_catalogue()
+            )
+        finally:
+            await runtime.close()
+
+        runtime = await _build_runtime(home)
+        try:
+            assert await SkillRegistry(runtime.db).get("list_tasks") is not None
+            surface_two = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            result = await surface_two.dispatch_skill(
+                "list_tasks", {}, session_id=uuid.uuid4()
+            )
+            assert result.ok
+            assert result.adapter == "native"
+        finally:
+            await runtime.close()
+
 
 class TestTheBuiltinCatalogue:
     """With the flag on, the read-only built-ins are chat capabilities."""
