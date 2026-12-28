@@ -160,6 +160,39 @@ class TestFacts:
         # the regression this test's name promises to catch.
         assert "facts for Other Corp" not in result.stdout
 
+    def test_prints_table_for_unquoted_multi_word_entity(self, paa_home: Path) -> None:
+        asyncio.run(_seed_entity_fact(paa_home, "Project Alpha", "is", "active"))
+        result = _invoke(["facts", "Project", "Alpha"])
+        assert result.exit_code == 0, result.output
+        assert "Project Alpha" in result.stdout
+        assert "is" in result.stdout
+        assert "active" in result.stdout
+        assert "facts for Project Alpha" in result.stdout
+
+    def test_normalizes_whitespace_across_entity_tokens(self, paa_home: Path) -> None:
+        asyncio.run(_seed_entity_fact(paa_home, "Project Alpha", "status", "active"))
+        result = _invoke(["facts", "  Project", "  ", "Alpha  "])
+        assert result.exit_code == 0, result.output
+        assert "facts for Project Alpha" in result.stdout
+
+    @pytest.mark.parametrize("raw", ["", "   "])
+    def test_empty_and_whitespace_entity_prints_no_facts(self, raw: str) -> None:
+        result = _invoke(["facts", raw])
+        assert result.exit_code == 0, result.output
+        assert "no facts" in result.stdout
+
+    def test_missing_entity_argument_exits_2(self) -> None:
+        result = _invoke(["facts"])
+        assert result.exit_code == 2
+
+    def test_help_renders_clean_usage_and_accepts_options_after_entity(self) -> None:
+        for args in (["facts", "--help"], ["facts", "Project", "Alpha", "--help"]):
+            result = _invoke(args)
+            assert result.exit_code == 0, result.output
+            assert "{entity}..." in result.stdout
+            assert "{entity...}..." not in result.stdout
+            assert "Entity name to list live facts for." in result.stdout
+
 
 class TestSearch:
     def test_prints_matching_facts(self, paa_home: Path) -> None:
