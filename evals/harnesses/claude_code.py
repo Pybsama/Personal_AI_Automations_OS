@@ -195,14 +195,18 @@ def _mcp_config_json(run_dir: str) -> str:
     the proxy command is this checkout's CLI under THIS interpreter, because
     the child PATH is the sandbox's minimal three-dir PATH and the runner's
     child env forwards what the grandchild needs to import the same tree the
-    scorer did. The config carries NO secrets — only a command and argv — and
-    rides the vendor's config flag as an argv element, so nothing is written.
+    scorer did. The argv carries ``-u`` (issue #370): the proxy grandchild's
+    stdout is the NDJSON protocol stream the vendor reads frame by frame, so
+    the interpreter must not block-buffer a reply on it. The config carries
+    NO secrets — only a command and argv — and rides the vendor's config
+    flag as an argv element, so nothing is written.
     """
     config = {
         "mcpServers": {
             "paa-record": {
                 "command": sys.executable,
                 "args": [
+                    "-u",
                     "-c",
                     "from paa.cli.main import app; app()",
                     "record",
