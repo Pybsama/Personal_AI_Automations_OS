@@ -50,6 +50,7 @@ def test_chat_task_tools_never_exposes_gate_approval() -> None:
 async def test_chat_task_tools_end_to_end_over_asgi(
     settings: Settings, tmp_path: Path
 ) -> None:
+    pytest.importorskip("fastapi", reason="needs the api extra")
     token = "test-bearer-token-306"
     settings = settings.model_copy(update={"api_token": token})
     runtime = await Runtime.build(settings, run_recovery=False)
@@ -137,6 +138,7 @@ async def _run_end_to_end(runtime: Runtime, tmp_path: Path, token: str) -> None:
 
 @pytest.mark.asyncio
 async def test_api_refuses_pending_approval_with_run_true(settings: Settings) -> None:
+    pytest.importorskip("fastapi", reason="needs the api extra")
     token = "test-bearer-token-306"
     settings = settings.model_copy(update={"api_token": token})
     runtime = await Runtime.build(settings, run_recovery=False)
