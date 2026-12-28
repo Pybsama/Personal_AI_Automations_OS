@@ -36,7 +36,6 @@ kill it).
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -47,6 +46,7 @@ import time
 from pathlib import Path
 
 from paa.evals.harnesses import version_in_range
+from paa.recorder.core import mcp_servers_config_json
 
 # ==== VENDOR FACTS — ASSUMED, not verified against the vendor (design record D1-VF) ====
 # Every constant below is an external Claude Code CLI fact this repo does not own.
@@ -191,33 +191,13 @@ def _version_gate(bin_path: str, range_str: str) -> str | None:
 def _mcp_config_json(run_dir: str) -> str:
     """The MCP config pointing every tool call at the run's policy proxy.
 
-    The recorded_fake precedent verbatim (``evals/harnesses/recorded_fake.py``):
-    the proxy command is this checkout's CLI under THIS interpreter, because
-    the child PATH is the sandbox's minimal three-dir PATH and the runner's
-    child env forwards what the grandchild needs to import the same tree the
-    scorer did. The argv carries ``-u`` (issue #370): the proxy grandchild's
-    stdout is the NDJSON protocol stream the vendor reads frame by frame, so
-    the interpreter must not block-buffer a reply on it. The config carries
-    NO secrets — only a command and argv — and rides the vendor's config
-    flag as an argv element, so nothing is written.
+    Delegates to :func:`paa.recorder.core.mcp_servers_config_json` so the
+    evals launcher and ``paa thread run --record`` emit the exact same
+    proxy stanza (with ``-u`` for unbuffered NDJSON, issue #370). The config
+    carries NO secrets — only a command and argv — and rides the vendor's
+    config flag as an argv element, so nothing is written.
     """
-    config = {
-        "mcpServers": {
-            "paa-record": {
-                "command": sys.executable,
-                "args": [
-                    "-u",
-                    "-c",
-                    "from paa.cli.main import app; app()",
-                    "record",
-                    "proxy",
-                    "--run-dir",
-                    run_dir,
-                ],
-            }
-        }
-    }
-    return json.dumps(config)
+    return mcp_servers_config_json(run_dir)
 
 
 def _run_vendor(argv: list[str]) -> int:

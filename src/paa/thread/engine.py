@@ -885,11 +885,21 @@ class ThreadEngine:
 
         segment_id = uuid.uuid4().hex
         workspace = Path(thread.workspace)
+        recorder_core = None
+        record_run_id: str | None = None
+        record_run_dir: Path | None = None
+        if record:
+            from paa.recorder.core import RecorderCore
+
+            recorder_core = RecorderCore(self._sandbox, home=self._home)
+            record_run_id = uuid.uuid4().hex
+            record_run_dir = recorder_core.run_dir_for(record_run_id)
         context = BindingContext(
             workspace=workspace,
             thread_id=thread.id,
             segment_id=segment_id,
             approve_for_me=approve_for_me,
+            record_run_dir=record_run_dir,
         )
         argv = binding.command_for(context)
         env = binding.env_for(context)
@@ -966,15 +976,33 @@ class ThreadEngine:
                 # a live SandboxSession, the flight record, the observe bundle,
                 # the proxy door for tool calls — with the run directory as
                 # the segment's evidence pointer.
-                from paa.recorder.core import RecorderCore
+                from paa.recorder.core import (
+                    MCP_SERVERS_CONFIG_NAME,
+                    OPENCODE_MCP_CONFIG_NAME,
+                    mcp_servers_config_json,
+                    opencode_mcp_config_json,
+                )
 
-                core = RecorderCore(self._sandbox, home=self._home)
-                outcome = await core.record(
+                assert recorder_core is not None
+                assert record_run_id is not None
+                assert record_run_dir is not None
+                record_run_dir.mkdir(parents=True, exist_ok=True)
+                (record_run_dir / MCP_SERVERS_CONFIG_NAME).write_text(
+                    mcp_servers_config_json(record_run_dir),
+                    encoding="utf-8",
+                )
+                if harness_name == "opencode":
+                    (record_run_dir / OPENCODE_MCP_CONFIG_NAME).write_text(
+                        opencode_mcp_config_json(record_run_dir),
+                        encoding="utf-8",
+                    )
+                outcome = await recorder_core.record(
                     argv,
                     workspace=workspace,
                     timeout_s=timeout_s,
                     memory_mb=memory_mb,
                     child_env=env,
+                    run_id=record_run_id,
                     goal=thread.title,
                     attest=False,
                     quiet=quiet,

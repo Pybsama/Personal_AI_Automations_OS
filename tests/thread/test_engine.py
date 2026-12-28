@@ -297,6 +297,20 @@ class TestTheRecordedStory:
         assert ended.event_type is EventType.THREAD_SEGMENT_ENDED
         assert ended.payload["record_run_dir"] == str(outcome.record_run_dir)
 
+        # Issue #415: mcp-servers.json lands inside the run dir (never the
+        # workspace) and names this exact run's record proxy command.
+        cfg_path = outcome.record_run_dir / "mcp-servers.json"
+        assert cfg_path.is_file()
+        assert not (workspace / "mcp-servers.json").exists()
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        server = cfg["mcpServers"]["paa-record"]
+        assert server["args"][-4:] == [
+            "record",
+            "proxy",
+            "--run-dir",
+            str(outcome.record_run_dir),
+        ]
+
     async def test_a_plain_segment_names_its_lesser_evidence_honestly(
         self, engine: ThreadEngine, ledger: LedgerStore, workspace: Path,
         policy: PolicySettings,
@@ -309,6 +323,7 @@ class TestTheRecordedStory:
         )
         outcome = await engine.run_segment(record.id)
         assert outcome.record_run_dir is None
+        assert not (workspace / "mcp-servers.json").exists()
         events = await ledger.read_correlation(record.correlation_id())
         assert events[-1].payload["record_run_dir"] is None
 
