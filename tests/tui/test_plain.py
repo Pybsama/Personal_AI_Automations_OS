@@ -1351,3 +1351,27 @@ def test_plain_sessions_listing_leads_with_the_name(
     out = _out(chat)
     assert "▸ apollo planning · auto · session 00000000-000…" in out
     assert "▸ session 00000000-000…" in out  # the unnamed one is unchanged
+
+
+def test_the_open_breaker_refusal_is_plain_terms(
+    loop_thread: Any,
+) -> None:
+    """The paused-models refusal speaks plain terms, not the breaker's name (#318).
+
+    The shared MODEL_RETRYABLE microcopy already says the app "pauses model
+    calls; /doctor resumes them" — the gate a paused surface renders for the
+    next turn must describe the same mechanism with the same words. This
+    surface has no /doctor, so the recovery doors it names are the ones it
+    owns: /model echo, or restarting the chat.
+    """
+    chat, out = _chat_with_output(loop_thread, _FoldingService())
+    chat._wiring.resilient.breaker_open = True  # type: ignore[attr-defined]
+    chat._session_id = uuid.uuid4()
+
+    chat._run_turn("hello")
+
+    rendered = out.getvalue()
+    assert "model calls are paused — 3 turns in a row failed" in rendered
+    assert "/model echo for the offline path, or restart paa chat" in rendered
+    assert "circuit" not in rendered
+    assert chat._turn_fut is None  # refused at the gate: no turn was submitted

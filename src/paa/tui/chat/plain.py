@@ -503,7 +503,7 @@ class PlainChat:
             return
         if self._wiring.resilient.breaker_open:
             self._note(
-                "model circuit open — 3 consecutive failures reached. Next: "
+                "model calls are paused — 3 turns in a row failed. Next: "
                 "/model echo for the offline path, or restart paa chat."
             )
             return
