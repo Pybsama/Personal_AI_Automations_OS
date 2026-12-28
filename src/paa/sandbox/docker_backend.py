@@ -655,7 +655,8 @@ class DockerSandbox(Sandbox):
         ):
             return self._image_present_value
         value = await self._exists("image", self._image)
-        self._image_present_at = now
+        # Stamped when the probe answers, for the same reason as ``healthcheck``.
+        self._image_present_at = time.monotonic()
         self._image_present_value = value
         return value
 
@@ -676,6 +677,11 @@ class DockerSandbox(Sandbox):
         probe that itself failed (``None`` — "could not tell") does not
         refuse a daemon that just answered, because refusing on a guess is
         the same lie the doctor refuses to tell, in the other direction.
+
+        The TTL is stamped when the probes *answer*, not when they start: a
+        probe that ran its whole timeout is the slow kind of "down", and a
+        stamp already older than the negative TTL would have the very next
+        call re-probe (and stall again) instead of reusing the refusal.
         """
         now = time.monotonic()
         if self._healthy is not None and self._healthy_checked_at is not None:
@@ -688,7 +694,7 @@ class DockerSandbox(Sandbox):
                 return self._healthy
         if not await self._probe():
             self._healthy = False
-            self._healthy_checked_at = now
+            self._healthy_checked_at = time.monotonic()
             return self._healthy
         present = await self._image_present()
         if present is False:
@@ -700,7 +706,7 @@ class DockerSandbox(Sandbox):
             self._healthy = False
         else:
             self._healthy = True
-        self._healthy_checked_at = now
+        self._healthy_checked_at = time.monotonic()
         return self._healthy
 
     async def _probe(self) -> bool:

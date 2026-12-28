@@ -2362,3 +2362,63 @@ async def test_healthcheck_caches_positive_within_ttl_then_reprobes(
     assert await sb.healthcheck() is False
     assert probe_calls == 2
 
+
+async def test_healthcheck_ttl_is_stamped_when_the_probe_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The TTL clock starts when the probes answer, not when they start.
+
+    A probe that runs its whole timeout is the slow kind of "down" (a wedged
+    daemon, not a refused socket). Stamping the refusal from the *start* would
+    store a timestamp already older than ``_HEALTHCHECK_NEGATIVE_TTL_SECONDS``,
+    so the very next ``run()`` gate would stall the full timeout again instead
+    of reusing the refusal — the window the negative TTL exists to provide.
+    """
+    sb = DockerSandbox(SandboxSettings())
+    clock = [300.0]
+    probe_calls = 0
+
+    async def slow_failed_probe() -> bool:
+        nonlocal probe_calls
+        probe_calls += 1
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return False
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_probe", slow_failed_probe)
+
+    started_at = clock[0]
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+    # Stamped at the answer, a full probe budget after the call began.
+    assert sb._healthy_checked_at == started_at + docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+    assert sb._healthy_checked_at == clock[0]
+
+    # The refusal is reused for the whole negative TTL, counted from the answer.
+    clock[0] += docker_backend._HEALTHCHECK_NEGATIVE_TTL_SECONDS - 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+
+    # ...and the daemon is re-probed once that window has passed.
+    clock[0] += 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 2
+
+    # The positive answer is stamped the same way, after both probes answer.
+    async def slow_ok_probe() -> bool:
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return True
+
+    async def slow_image_present() -> bool:
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return True
+
+    monkeypatch.setattr(sb, "_probe", slow_ok_probe)
+    monkeypatch.setattr(sb, "_image_present", slow_image_present)
+    sb._healthy = None
+    sb._healthy_checked_at = None
+    started_at = clock[0]
+    assert await sb.healthcheck() is True
+    assert sb._healthy_checked_at == started_at + 2 * docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+    assert sb._healthy_checked_at == clock[0]
+

@@ -231,7 +231,7 @@ Tests inspected (see §Tests inspected): tests/sandbox/ (9 files + conftest, 4,4
 - Confidence: confirmed
 - Category: correctness
 - Component: paa.sandbox.docker_backend
-- Location: src/paa/sandbox/docker_backend.py:1162 (`stem = f"paa-{spec.parent_task_id or 'task'}"`, truncated but never charset-checked; Docker requires `[a-zA-Z0-9][a-zA-Z0-9_.-]*`)
+- Location: src/paa/sandbox/docker_backend.py:1187 (`stem = f"paa-{spec.parent_task_id or 'task'}"`, truncated but never charset-checked; Docker requires `[a-zA-Z0-9][a-zA-Z0-9_.-]*`)
 - Trigger: a task id containing `/`, `:`, or whitespace (ids elsewhere are free-form strings).
 - Expected: sanitize or hash the id into the name.
 - Actual: `docker create` fails with the daemon's error passed through verbatim (legible but misattributed to the workload).
