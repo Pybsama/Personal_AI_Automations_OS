@@ -54,7 +54,7 @@ def test_resolver_refuses_an_unverified_version(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(opencode_module.shutil, "which", lambda name: "/opt/opencode")
 
     def fake_run(command, **kwargs):
-        return subprocess.CompletedProcess(command, 0, "opencode v1.20.0\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode v3.0.0\n", "")
 
     monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
 
@@ -95,8 +95,8 @@ def test_mismatch_refusal_quotes_the_observed_version_and_the_verified_range(
 ) -> None:
     """The refusal's message names both versions, not only the details' key=value."""
 
-    exc = _resolved(monkeypatch, _banner_run("opencode v2.4.4\n"))
-    assert "2.4.4" in exc.message
+    exc = _resolved(monkeypatch, _banner_run("opencode v3.0.0\n"))
+    assert "3.0.0" in exc.message
     assert _VERIFIED_RANGE in exc.message
 
 
@@ -105,7 +105,7 @@ def test_mismatch_refusal_carries_the_install_the_verified_build_remedy(
 ) -> None:
     """The refusal says what to do about it, not only that it failed."""
 
-    exc = _resolved(monkeypatch, _banner_run("opencode v2.4.4\n"))
+    exc = _resolved(monkeypatch, _banner_run("opencode v3.0.0\n"))
     assert "install the verified OpenCode build and retry" in exc.message
     assert exc.details["hint"] == f"required version range: {_VERIFIED_RANGE}"
 
@@ -115,9 +115,9 @@ def test_mismatch_refusal_strips_the_probe_output_in_actual(
 ) -> None:
     """The stdout/stderr join is a real newline, so `.strip()` actually strips."""
 
-    for stdout in ("opencode v2.4.4\n", "opencode v2.4.4\n\n"):
+    for stdout in ("opencode v3.0.0\n", "opencode v3.0.0\n\n"):
         exc = _resolved(monkeypatch, _banner_run(stdout))
-        assert exc.details["actual"] == "opencode v2.4.4", stdout
+        assert exc.details["actual"] == "opencode v3.0.0", stdout
 
 
 def test_unparseable_version_banner_gets_its_own_named_refusal(
@@ -154,9 +154,9 @@ def test_version_reported_only_on_stderr_is_still_parsed_and_quoted(
 ) -> None:
     """The stdout/stderr join exists precisely for this case: the banner on stderr."""
 
-    exc = _resolved(monkeypatch, _banner_run("", "opencode v2.4.4\n"))
-    assert "2.4.4" in exc.message
-    assert exc.details["actual"] == "opencode v2.4.4"
+    exc = _resolved(monkeypatch, _banner_run("", "opencode v3.0.0\n"))
+    assert "3.0.0" in exc.message
+    assert exc.details["actual"] == "opencode v3.0.0"
 
 
 def test_markup_banner_cannot_ride_into_the_refusal_message(
@@ -164,8 +164,8 @@ def test_markup_banner_cannot_ride_into_the_refusal_message(
 ) -> None:
     """The quoted token is the parser's digits-and-dots match, never the raw line."""
 
-    exc = _resolved(monkeypatch, _banner_run("[bold]2.4.4[/bold]\n"))
-    assert "2.4.4" in exc.message
+    exc = _resolved(monkeypatch, _banner_run("[bold]3.0.0[/bold]\n"))
+    assert "3.0.0" in exc.message
     assert "[" not in exc.message
     assert "]" not in exc.message
 
@@ -242,3 +242,17 @@ def test_missing_explicit_provider_credential_is_refused(
 
     with pytest.raises(ValueError, match="not set"):
         _provider_environment(["ANTHROPIC_API_KEY"])
+
+
+def test_resolver_accepts_opencode_2_4_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #337: widened range >=1.19.6,<3.0.0 accepts OpenCode 2.4.4."""
+    monkeypatch.setattr(opencode_module.shutil, "which", lambda name: "/opt/opencode")
+
+    def fake_run(command, **kwargs):
+        if "--version" in command:
+            return subprocess.CompletedProcess(command, 0, "opencode v2.4.4\n", "")
+        return subprocess.CompletedProcess(command, 0, "opencode acp\n", "")
+
+    monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
+    cmd = opencode_module.resolve_opencode_acp_command()
+    assert cmd[0] == "/opt/opencode"

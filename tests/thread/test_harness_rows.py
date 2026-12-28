@@ -389,5 +389,6 @@ class TestTheVersionGrammarDoesNotDrift:
             ("==", 0, 179, 0),
         )
         assert parse_version_range(_binding("opencode").version_range) == (
-            ("==", 1, 19, 6),
+            (">=", 1, 19, 6),
+            ("<", 3, 0, 0),
         )

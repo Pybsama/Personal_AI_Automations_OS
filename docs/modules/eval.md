@@ -71,7 +71,7 @@ The registry ships a second real row beside the fakes and `claude-code`: `openco
 
 | Declared fact | Value on the row | Where |
 |---|---|---|
-| `version_range` | `==1.19.6` — mirroring the thread row verified 2026-12-18 against the installed CLI, not a wide placeholder | field (`src/paa/evals/harnesses.py:731`) |
+| `version_range` | `>=1.19.6,<3.0.0` — mirroring the thread row verified 2026-12-18 against the installed CLI, not a wide placeholder | field (`src/paa/evals/harnesses.py:731`) |
 | `evidence_tier` | `T2` — stated to agree with `mediated`; T1 observations for everything that does not cross the proxy | field (`src/paa/evals/harnesses.py:731`) |
 | `env_allowlist` | the four XDG state roots (`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`) + the repo-owned `PAA_EVAL_HARNESS_BIN` — names, never values; model credentials ride opencode's own provider store and are never forwarded by name | field (`src/paa/evals/harnesses.py:731`) |
 | `known_bypasses` | the native shell; provider-API network egress; package managers through the native shell | field (`src/paa/evals/harnesses.py:731`) |

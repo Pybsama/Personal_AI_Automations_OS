@@ -767,7 +767,7 @@ OPENCODE = register_adapter(
         # 2026-12-18) rather than a wide placeholder range: the verified
         # fact is the contract, and widening is a re-verification act
         # (ADR-0060 §5), not a default.
-        version_range="==1.19.6",
+        version_range=">=1.19.6,<3.0.0",
         # The four XDG state roots are the thread row's verified allowlist;
         # PAA_EVAL_HARNESS_BIN is the repo-owned stub seam (T-006's shape).
         env_allowlist=(

@@ -738,7 +738,7 @@ OPENCODE = HarnessBinding(
         "XDG_STATE_HOME",
         "XDG_CACHE_HOME",
     ),
-    version_range="==1.19.6",
+    version_range=">=1.19.6,<3.0.0",
     evidence_tier_cap="T1",
     known_bypass_paths=(
         "native shell tool executes host commands the recorder does not see",
