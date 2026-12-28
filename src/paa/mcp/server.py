@@ -496,11 +496,11 @@ class MCPServer:
         # "tighten-only, absent means unconstrained" semantics
         # :func:`compute_grants` states.
         self._mandate_capabilities = mandate_capabilities
-        # The bundle facade needs a chat model only to satisfy its constructor
-        # (a bundle consult never thinks); the deterministic seam keeps the
-        # offline demo offline.
+        # Deterministic seam for context-bundle facade (never calls the model).
         self._bundle_model: ChatModel = build_chat_model(chat_settings)
         self._initialized = False
+        self._auth_refusals_journaled: dict[tuple[str, str], int] = {}
+        self._auth_refusal_overflow_suppressed: int = 0
 
     # -- construction ------------------------------------------------------
 
@@ -704,14 +704,13 @@ class MCPServer:
         return bool(self._expected_token)
 
     async def _journal_auth_refusal(self, method: str, reason: str) -> None:
-        """One refusal, one lineage — the mandate-refusal pattern.
+        """One refusal per ``(method, reason)`` per connection, bounded (#346).
 
-        ``POLICY_BLOCKED`` is a terminal verdict, so a refusal lineage is
-        terminal by construction (the sweep marks it ``ALREADY_TERMINAL`` and
-        never re-queues it). The payload names the method and a bounded
-        reason; it never names a token — there is no token value anywhere in
-        this server's payloads, only the env-var *name* in config.
+        Repeated probes are counted by :func:`_allow_auth_refusal_journal`.
         """
+        bounded_reason = reason[:_MAX_REASON_CHARS]
+        if not _allow_auth_refusal_journal(self, method, bounded_reason):
+            return
         refusal_id = uuid.uuid4()
         await self._ledger.append(
             LedgerEvent.create(
@@ -724,7 +723,7 @@ class MCPServer:
                     "v": 1,
                     "surface": "mcp",
                     "method": method,
-                    "reason": reason[:_MAX_REASON_CHARS],
+                    "reason": bounded_reason,
                     "authenticated": False,
                     # T-005 (ADR-0056): whether the decision came from a
                     # deterministic rule — here, always. The three profile
@@ -744,6 +743,7 @@ class MCPServer:
                 },
             )
         )
+        self._auth_refusals_journaled[(method, bounded_reason)] = 0
 
     # -- tools/call --------------------------------------------------------
 
@@ -1372,3 +1372,45 @@ def _tool_result(payload: dict[str, Any], *, ok: bool) -> dict[str, Any]:
         "structuredContent": payload,
         "isError": not ok,
     }
+
+
+#: Per-connection ceiling on distinct ``(method, reason)`` auth-refusal rows
+#: appended to ``system_state_ledger``. Prevents both repeat probing of the
+#: same method/reason and arbitrary unknown-method spray before ``initialize``
+#: from flooding the ledger or growing the in-process dedup table (#346).
+_MAX_AUTH_REFUSALS_PER_CONNECTION: Final = 16
+
+
+def _allow_auth_refusal_journal(server: MCPServer, method: str, bounded_reason: str) -> bool:
+    """Return True iff this ``(method, reason)`` refusal should append a ledger row.
+
+    ``POLICY_BLOCKED`` is a terminal verdict, so repeated failures or unknown
+    method spray before ``initialize`` must not flood ``system_state_ledger``
+    or grow memory unboundedly (#346). Repeated suppressions are counted and
+    logged at warning level on the first repeat and every 100th thereafter.
+    """
+    key = (method, bounded_reason)
+    if key in server._auth_refusals_journaled:
+        count = server._auth_refusals_journaled[key] + 1
+        server._auth_refusals_journaled[key] = count
+        if count == 1 or count % 100 == 0:
+            log.warning(
+                "mcp_server.auth_refusal_suppressed",
+                method=redact(method[:_MAX_REASON_CHARS]),
+                reason=bounded_reason,
+                suppressed_count=count,
+            )
+        return False
+    if len(server._auth_refusals_journaled) >= _MAX_AUTH_REFUSALS_PER_CONNECTION:
+        server._auth_refusal_overflow_suppressed += 1
+        count = server._auth_refusal_overflow_suppressed
+        if count == 1 or count % 100 == 0:
+            log.warning(
+                "mcp_server.auth_refusal_suppressed",
+                method=redact(method[:_MAX_REASON_CHARS]),
+                reason=bounded_reason,
+                suppressed_count=count,
+                overflow=True,
+            )
+        return False
+    return True
