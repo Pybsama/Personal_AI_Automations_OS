@@ -601,17 +601,17 @@ class PlainChat:
         Runs on the loop thread — printing here is the same thread every
         turn line already prints from — but the read must not block the
         loop the turns run on, so it happens on a worker thread. The args
-        are shown through the ledger's own redaction vocabulary (never
-        the raw values), the same rule the TOOL_CALL rows follow. EOF or
-        any read error is a refusal: a prompt that cannot be answered
-        must not silently approve.
+        line is the full non-secret rendering — shown locally only, secret
+        keys masked, the ledger's TOOL_CALL rows still redacted. An
+        unreadable prompt is a refusal — never a silent approval.
         """
         from paa.coder.journal import args_for_display
+        from paa.tui.chat.render import sanitize_tool_args
 
         self._print_dim(
             f"? {tool} wants to run — {reason or 'policy asks for confirmation'}"
         )
-        shown = sanitize(args_for_display(tool, args))
+        shown = sanitize_tool_args(args_for_display(tool, args))
         self._print_dim(f"  args (shown locally only — not stored): {shown}")
         self._write_raw("  allow? [y/N] ")
         try:

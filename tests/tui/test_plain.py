@@ -1270,6 +1270,10 @@ def test_the_plain_consent_reads_y_and_n(
     out = chat._console.file.getvalue()
     assert "bash wants to run" in out
     assert "allow? [y/N]" in out
+    # Issue #314's acceptance criterion on the plain surface: the args line
+    # renders the command text itself (full non-secret values, the "shown
+    # locally only — not stored" label), not the ledger's redacted preview.
+    assert "args (shown locally only — not stored): bash(command=ls)" in out
 
 
 def test_plain_naming_shows_and_switches_the_mode(

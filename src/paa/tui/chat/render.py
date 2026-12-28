@@ -159,6 +159,31 @@ def sanitize(text: str) -> str:
     return TerminalSanitizer().feed(text)
 
 
+def sanitize_tool_args(text: str) -> str:
+    """Sanitize rendered tool args for an approval prompt, marking the cut.
+
+    The two approval surfaces — the TUI's :class:`~paa.tui.chat.screens.
+    ToolConfirmModal` and the plain consent's args line — render
+    :func:`paa.coder.journal.args_for_display` output through this one
+    seam. :func:`sanitize` alone is not enough for that display: its
+    :class:`TerminalSanitizer` stops emitting at ``MAX_TEXT_CHARS`` with
+    no marker, so a giant ``write_file`` ``content`` (realistic in a
+    coding loop) would show a silently-truncated prefix the operator
+    takes for the whole argument — exactly the "you approved what you
+    couldn't fully see" harm issue #314 exists to remove. Over-budget
+    renderings are cut here instead, and closed with an explicit
+    ``… [truncated; N chars total]`` (N = the full rendering's length),
+    so the operator can see what was elided before answering. The marker
+    is sized into the cut, so the emitted line never exceeds
+    ``MAX_TEXT_CHARS`` and the marker itself always survives the
+    sanitizer.
+    """
+    if len(text) > MAX_TEXT_CHARS:
+        marker = f"… [truncated; {len(text)} chars total]"
+        text = text[: MAX_TEXT_CHARS - len(marker)] + marker
+    return sanitize(text)
+
+
 def fmt_tokens(value: int) -> str:
     """`2300` → `2.3k`, `870` → `870`. The gauge's number format."""
     if value >= 1000:
@@ -229,3 +254,10 @@ def truncate_cells(value: str, width: int) -> str:
     if cell_len(value) <= width:
         return value
     return set_cell_size(value, width - 1).rstrip() + "…"
+
+
+# Appended at EOF, the journal.py idiom: an in-place ``__all__`` insert
+# would shift every ``path:line`` doc anchor below it (``render.py:48-150``
+# cites the sanitizer class by line), and the docs-reference lock holds
+# those anchors to what they cite.
+__all__.append("sanitize_tool_args")

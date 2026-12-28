@@ -716,10 +716,10 @@ class ChatApp(App[None]):
         ``push_screen`` with a dismissal callback resolves an ordinary
         future the dispatch coroutine awaits — ``push_screen_wait``
         itself would refuse to run outside a worker. The args reach the
-        modal through the ledger's own redaction vocabulary (never the
-        raw values), the same rule the TOOL_CALL rows follow. A
-        shutdown-cancelled turn unwinds through this await into the
-        door's shielded FAILED row.
+        modal as the full non-secret rendering — shown locally only,
+        secret-named keys masked, nothing persisted (issue #314); the
+        ledger's TOOL_CALL rows stay redacted. A shutdown-cancelled turn
+        unwinds through this await into the door's shielded FAILED row.
         """
         from paa.coder.journal import args_for_display
         from paa.tui.chat.screens import ToolConfirmModal

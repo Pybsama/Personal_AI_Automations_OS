@@ -2469,9 +2469,11 @@ async def test_the_tool_confirm_modal_answers_an_ask(
     """The work door's ASK is answered by the modal: one bool out.
 
     The TUI binds its modal as the door's confirm at mount; the modal
-    shows the tool and the policy's reason (never raw args — the ledger's
-    redacted preview rides in), ``y`` dismisses True, ``n`` dismisses
-    False, and the awaiting dispatch coroutine gets exactly that answer.
+    shows the tool, the policy's reason, and the full non-secret args —
+    secret-named keys masked at every nesting level, shown locally only
+    while the ledger's own rows stay redacted (issue #314's split) —
+    ``y`` dismisses True, ``n`` dismisses False, and the awaiting
+    dispatch coroutine gets exactly that answer.
     """
     from paa.chat.work_tools import ChatWorkTools
     from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
@@ -2506,6 +2508,14 @@ async def test_the_tool_confirm_modal_answers_an_ask(
         assert isinstance(app.screen, ToolConfirmModal)
         assert (
             str(app.screen.query_one("#tool-confirm-tool", Static).render()) == "bash"
+        )
+        # Issue #314's acceptance criterion: the operator sees the command
+        # text itself on the approval surface — the modal's args line is
+        # the full non-secret rendering, so reverting it to the ledger's
+        # redacted preview fails here.
+        assert (
+            str(app.screen.query_one("#tool-confirm-args", Static).render())
+            == "bash(command=ls)"
         )
         await pilot.press("y")
         assert await asyncio.wait_for(_wait, 10) is True

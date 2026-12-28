@@ -21,9 +21,11 @@ from __future__ import annotations
 from rich.cells import cell_len
 
 from paa.tui.chat.render import (
+    MAX_TEXT_CHARS,
     RAIL_STATEMENT_WIDTH,
     AnsiSanitizer,
     sanitize,
+    sanitize_tool_args,
     truncate_cells,
 )
 
@@ -107,3 +109,36 @@ def test_truncate_cells_leaves_newlines_to_the_callers() -> None:
 def test_rail_statement_width_is_the_bound_both_surfaces_share() -> None:
     """The rail's bound lives in render once — 34 cells, the TUI rail's own."""
     assert RAIL_STATEMENT_WIDTH == 34
+
+
+def test_tool_args_over_budget_end_with_an_explicit_truncation_marker() -> None:
+    """The approval display's 100k cut must be visible, not silent.
+
+    ``sanitize`` alone stops emitting at ``MAX_TEXT_CHARS`` with no
+    marker, so an operator approving a giant ``write_file`` ``content``
+    would see a silently-truncated prefix and take it for the whole
+    argument — the nominal-consent harm issue #314 exists to remove.
+    ``sanitize_tool_args`` is the seam both approval surfaces render
+    through, so the cut it makes is explicit: the operator sees how many
+    characters the full rendering had, and the marked line stays within
+    the sanitizer's own budget.
+    """
+    giant = "bash(command=echo " + "a" * 150_000 + ")"
+    shown = sanitize_tool_args(giant)
+    marker = f"… [truncated; {len(giant)} chars total]"
+    assert shown.startswith("bash(command=echo ")
+    assert shown.endswith(marker)
+    # The marker is sized into the cut, so the marked line never exceeds
+    # the sanitizer's own budget — and the marker itself survives it.
+    assert len(shown) <= MAX_TEXT_CHARS
+    assert shown.endswith("… [truncated; 150019 chars total]")
+
+
+def test_tool_args_within_budget_pass_through_untouched() -> None:
+    """A rendering under the budget is sanitized whole — no marker, no cut."""
+    assert sanitize_tool_args("bash(command=ls)") == "bash(command=ls)"
+    assert sanitize_tool_args("write_file(path=/tmp/x, content=" + "b" * 99_000 + ")") == (
+        "write_file(path=/tmp/x, content=" + "b" * 99_000 + ")"
+    )
+    # Hostile control bytes are still stripped on the approval line.
+    assert sanitize_tool_args("bash(command=rm\x1b[2J-rf)") == "bash(command=rm-rf)"

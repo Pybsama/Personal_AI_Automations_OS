@@ -1612,11 +1612,13 @@ class ToolConfirmModal(ModalScreen[bool]):
     its ASK outcome; the chat door holds no UI of its own, so the surface
     binds this modal as the door's confirm callback
     (``ChatWorkTools.bind_confirm``). The modal shows the tool, the
-    policy's reason, and the ledger's own redacted args preview — never
-    the raw values, the same rule the ``TOOL_CALL_*`` rows follow — and
-    answers with the keyboard: ``y`` allows, ``n``/Escape refuses.
-    Dismissal is the typed answer, so ``push_screen_wait`` resolves to
-    exactly one bool.
+    policy's reason, and the full non-secret args — rendered for local
+    display only, secret-named keys masked at every nesting level and
+    nothing persisted (issue #314's split: the ledger's own
+    ``TOOL_CALL_*`` rows keep their shape-only redaction) — and answers
+    with the keyboard: ``y`` allows, ``n``/Escape refuses. Dismissal is
+    the typed answer, so ``push_screen_wait`` resolves to exactly one
+    bool.
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -1632,7 +1634,7 @@ class ToolConfirmModal(ModalScreen[bool]):
         self._args_preview = args_preview
 
     def compose(self) -> ComposeResult:
-        from paa.tui.chat.render import sanitize
+        from paa.tui.chat.render import sanitize_tool_args
 
         yield VerticalScroll(
             Static(Text("TOOL CONFIRMATION", style="bold"), id="tool-confirm-title"),
@@ -1645,7 +1647,9 @@ class ToolConfirmModal(ModalScreen[bool]):
                 Text("shown locally only — not stored in the ledger", style="dim"),
                 id="tool-confirm-note",
             ),
-            Static(Text(sanitize(self._args_preview)), id="tool-confirm-args"),
+            Static(
+                Text(sanitize_tool_args(self._args_preview)), id="tool-confirm-args"
+            ),
             Static(
                 Text("y — allow   n / Esc — deny", style="dim"),
                 id="tool-confirm-keys",
