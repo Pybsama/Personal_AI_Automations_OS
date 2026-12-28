@@ -980,6 +980,7 @@ def build_bundle(
     # digest is stamped here, from the stored bytes, because the blob's
     # name is the checksum: a caller cannot cite a digest this bundle
     # does not actually carry.
+    extra_blobs_by_digest: dict[str, tuple[str, bytes]] = {}
     for role, path, row_fields in extra_evidence:
         raw = path.read_bytes()
         if redactor is not None:
@@ -1017,6 +1018,7 @@ def build_bundle(
         # without guessing: both sides are inside the signed manifest, so
         # a relabel needs a re-sign.
         row["index_role"] = index_role
+        extra_blobs_by_digest[ref.sha256] = (kind, raw)
         evidence_rows.append(row)
 
     # The recorder's command rows (C7.3): commands a flight record
@@ -1057,16 +1059,39 @@ def build_bundle(
             )
         _refuse_secrets("an observed command row", *command)
         exit_code = row.get("exit_code")
-        command_rows.append(
-            {
-                "command": command,
-                "source": "observed",
-                "evidence_sha256": cited,
-                "exit_code": exit_code,
-                "state": row.get("state"),
-                "command_green": exit_code == 0 if isinstance(exit_code, int) else None,
-            }
+        candidate_row: dict[str, Any] = {
+            "command": command,
+            "source": "observed",
+            "evidence_sha256": cited,
+            "exit_code": exit_code,
+            "state": row.get("state"),
+            "command_green": (
+                exit_code == 0
+                if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+                else None
+            ),
+        }
+        # Issue #298: enforce the same evidence-semantics invariant at build
+        # time that verify_bundle() enforces offline.
+        from paa.attest.verify import validate_observed_row_against_evidence
+
+        ev_entry = extra_blobs_by_digest.get(cited)
+        if ev_entry is None:
+            # May cite an embedded observe bundle stored earlier.
+            ev_meta = next((r for r in evidence_rows if r.get("sha256") == cited), None)
+            ev_kind = str((ev_meta or {}).get("kind") or "paa-observe-bundle/1")
+            ev_bytes = store.get(cited)
+        else:
+            ev_kind, ev_bytes = ev_entry
+        defect = validate_observed_row_against_evidence(
+            ev_kind,
+            ev_bytes,
+            candidate_row,
+            allow_redacted_chain=cited in digest_remap.values(),
         )
+        if defect is not None:
+            raise PaaError(f"observed command row failed evidence verification: {defect}")
+        command_rows.append(candidate_row)
 
     # -- phase 2b: the six section payloads ---------------------------------
     mandate = explicit_mandate(
