@@ -32,6 +32,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Fixed
 
+- When two or more messages in a claimed batch fail to settle (the queue substrate refusing an
+  `ack`/`nack` under disk pressure), the daemon's dispatch pass now logs a
+  `daemon.batch_settlement_failed` line for *every* failing outcome before surfacing the first to
+  the supervisor — previously only the first refusal was logged and the rest of the multi-failure
+  pass stayed silent (#406).
+
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).

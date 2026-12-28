@@ -218,22 +218,31 @@ class Daemon:
         # model calls across the lineages (RFC §6.2's memory bound).
         runs = [asyncio.create_task(self._run_claimed(msg)) for msg in messages]
         outcomes = await asyncio.gather(*runs, return_exceptions=True)
+        # Log every failing outcome before raising the first: a substrate
+        # that refuses one settlement (SQLite under disk pressure) usually
+        # refuses several in the same batch, and raising on the first would
+        # leave the rest unlogged and undiagnosable. Raising still surfaces
+        # only the first failure to the supervisor — exactly as the
+        # sequential loop did, after the batch has drained so the restart
+        # orphans no half-run task; each failed message's claim lapses and
+        # the next pass's reap redelivers it (F01/F02).
+        failure: BaseException | None = None
         for msg, outcome in zip(messages, outcomes, strict=True):
-            if isinstance(outcome, BaseException):
-                # Only settlement itself can reach here: the per-message
-                # handler catches every run failure and nacks its own
-                # message, so what lands in ``outcomes`` is an ack/nack
-                # refusal from the queue substrate. Surface it to the
-                # supervisor exactly as the sequential loop did — after
-                # the batch has drained, so the restart orphans no
-                # half-run task. The failed message's claim lapses and the
-                # next pass's reap redelivers it (F01/F02).
-                log.error(
-                    "daemon.batch_settlement_failed",
-                    message_id=msg.id,
-                    error=redact(str(outcome)),
-                )
-                raise outcome
+            if not isinstance(outcome, BaseException):
+                continue
+            # Only settlement itself can reach here: the per-message
+            # handler catches every run failure and nacks its own
+            # message, so what lands in ``outcomes`` is an ack/nack
+            # refusal from the queue substrate.
+            log.error(
+                "daemon.batch_settlement_failed",
+                message_id=msg.id,
+                error=redact(str(outcome)),
+            )
+            if failure is None:
+                failure = outcome
+        if failure is not None:
+            raise failure
         return len(messages)
 
     async def _ingestion_loop(self) -> None:

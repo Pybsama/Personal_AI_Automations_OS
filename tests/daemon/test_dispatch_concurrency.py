@@ -21,7 +21,9 @@ that concurrency must not cost:
 3. **Substrate failure still surfaces** — an ack/nack refusal from the
    queue itself propagates to the supervisor exactly as the sequential
    loop let it, only after the whole batch has drained (no orphaned
-   half-run task is left behind by the restart).
+   half-run task is left behind by the restart) — and when *several*
+   settlements refuse in one batch, every refusal is logged before the
+   first is raised, so a multi-failure pass is fully diagnosable.
 
 The queue is the real SQLite one over an isolated tmp_path home, so the
 ack/nack bookkeeping asserted here is the production substrate's.
@@ -36,6 +38,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import structlog.testing
 
 from paa.config import Settings, reset_settings_cache
 from paa.core.types import PermissionMode
@@ -281,3 +284,58 @@ class TestClaimedBatchRunsConcurrently:
         # nacked — the exact state a crashed consumer leaves behind.
         status, _, _ = await _status(runtime, fail_id)
         assert status == "claimed", (fail_id, status)
+
+    async def test_every_failing_settlement_is_logged_before_the_first_is_raised(
+        self, runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A multi-failure pass logs every settlement failure, not just the
+        first (PR #461 review): a substrate that refuses one ack/nack (SQLite
+        under disk pressure) usually refuses several in the same batch, and
+        a loop that raises on the first outcome leaves the rest unlogged —
+        the exact failure class ``daemon.batch_settlement_failed`` was
+        added to surface. Reversal: `raise outcome` inside the loop logs
+        only the first failing message and this test fails on the second.
+        """
+        fail_a_cid = str(uuid4())
+        fail_b_cid = str(uuid4())
+        ids = await _queue_up(
+            runtime,
+            [{"correlation_id": fail_a_cid}, {"correlation_id": fail_b_cid}],
+        )
+        fail_a_id, fail_b_id = ids
+        queue = runtime.queue
+        assert queue is not None
+
+        async def always_failing(cid: Any) -> None:
+            raise RuntimeError("this task always fails")
+
+        async def refusing_nack(
+            message_id: str, error: Any, *, retry_delay_seconds: float = 0.0
+        ) -> Any:
+            raise RuntimeError(f"the queue refused the nack of {message_id}")
+
+        monkeypatch.setattr(runtime, "run", always_failing)
+        monkeypatch.setattr(queue, "nack", refusing_nack)
+
+        daemon = Daemon(runtime)
+        # Raise-first: the outcome the supervisor sees is the *first*
+        # failing settlement in message order, not the last.
+        with (
+            structlog.testing.capture_logs() as logs,
+            pytest.raises(RuntimeError, match=f"the queue refused the nack of {fail_a_id}"),
+        ):
+            await daemon._claim_and_run()
+
+        # And every failing settlement got its own log line — both
+        # messages, in message order, before the raise.
+        settled = [e for e in logs if e["event"] == "daemon.batch_settlement_failed"]
+        assert [e["message_id"] for e in settled] == [fail_a_id, fail_b_id], (
+            f"the multi-failure pass logged only {len(settled)} of its "
+            "failing settlements"
+        )
+        # Both refused messages were left claimed — never acked, never
+        # nacked — the exact state a crashed consumer leaves behind, to
+        # be reaped and redelivered on the next pass (F01/F02).
+        for message_id in (fail_a_id, fail_b_id):
+            status, _, _ = await _status(runtime, message_id)
+            assert status == "claimed", (message_id, status)

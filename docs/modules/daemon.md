@@ -19,22 +19,22 @@ cooperative via an `asyncio.Event`.
 
 ## Internal implementation
 
-### Loops (`src/paa/daemon.py:174`–`:286`)
+### Loops (`src/paa/daemon.py:174`–`:295`)
 - **Dispatch** (0.5s interval): `claim_batch=4` messages from
   `StreamName.ORCHESTRATOR_CORE`; runs the batch's lineages concurrently via
   `runtime.run(cid)` — one task per message, gathered (#406); `ack` on
   success, `nack` on failure (`src/paa/daemon.py:203`). If `runtime.queue is None`, sleeps
   (`src/paa/daemon.py:182`).
 - **Ingestion** (1.0s): `MemoryCreator.run_batch(limit=25)` drains unprocessed
-  signals into hot serving (`src/paa/daemon.py:239`); also drains the
-  pending-embedding backlog (`src/paa/daemon.py:254`).
+  signals into hot serving (`src/paa/daemon.py:248`); also drains the
+  pending-embedding backlog (`src/paa/daemon.py:263`).
 - **Maintenance** (6h): `MemoryCurator.run_maintenance` — decay, prune-edges,
   consolidate, orphans, reconcile-vectors, analyze — after one initial
-  interval (`src/paa/daemon.py:259`). The first tick is a dry-run preview;
+  interval (`src/paa/daemon.py:268`). The first tick is a dry-run preview;
   only a clean complete preview consumes the flag so the next tick deletes
-  (`src/paa/daemon.py:622`, `src/paa/daemon.py:636`). Curator construction
+  (`src/paa/daemon.py:631`, `src/paa/daemon.py:645`). Curator construction
   failure falls back to a bare `DecaySweeper.sweep()` honouring the same
-  preview discipline (`src/paa/daemon.py:598`). The operator runbook —
+  preview discipline (`src/paa/daemon.py:607`). The operator runbook —
   first-tick preview, snapshot-before-delete, cold-lake replay restore —
   lives in `docs/operations/deployment-and-runtime.md` (*Memory curation*).
 
@@ -65,8 +65,8 @@ to `None` (ingestion skipped).
 | Component | Relationship | Why | Source |
 |---|---|---|---|
 | `Daemon` → `Runtime` | `boot_recovery()`, `run()`, `queue`, `agents` | Drive the runtime | `src/paa/daemon.py:64` |
-| `Daemon` → `MemoryCreator` | `run_batch()` | Ingest signals | `src/paa/daemon.py:245` |
-| `Daemon` → `MemoryCurator` | `run_maintenance()` | Curate memory (decay, prune, consolidate, orphans, reconcile, analyze) | `src/paa/daemon.py:631` |
+| `Daemon` → `MemoryCreator` | `run_batch()` | Ingest signals | `src/paa/daemon.py:254` |
+| `Daemon` → `MemoryCurator` | `run_maintenance()` | Curate memory (decay, prune, consolidate, orphans, reconcile, analyze) | `src/paa/daemon.py:640` |
 | `cli.main serve` → `Daemon` | `Daemon(rt)`, `start()`/`stop()` | `paa serve` | `cli/main.py:1288` |
 | `Runtime.build` → boot recovery | `orchestrator.boot()` | Recovery at boot | `runtime.py:1354` |
 
@@ -83,7 +83,7 @@ to `None` (ingestion skipped).
 - Task run exception → logged, message nacked (redelivery up to
   `max_delivery_attempts`) (`src/paa/daemon.py:159`).
 - Ingestion failure → logged, skipped (`src/paa/daemon.py:182`).
-- Maintenance failure → logged, skipped (`src/paa/daemon.py:275`).
+- Maintenance failure → logged, skipped (`src/paa/daemon.py:284`).
 - Recovery enqueue failure → logged, non-fatal (`recovery.py:1363`).
 
 ## Modification impact

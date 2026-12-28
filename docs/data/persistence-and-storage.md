@@ -83,7 +83,7 @@ Write-once intake for raw external events:
   `release` (back to `unprocessed` only if currently `processing`).
 
 Consumers: API `POST /signals` (`api/app.py:327`), daemon ingestion loop
-(`daemon.py:239` → `MemoryCreator`).
+(`daemon.py:248` → `MemoryCreator`).
 
 ## 3. Vector — `src/paa/storage/vector/`
 
