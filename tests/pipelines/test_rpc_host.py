@@ -1815,3 +1815,28 @@ def test_require_token_checks_the_nonce_with_compare_digest(monkeypatch) -> None
     host._grants = _Grants(None)
     with pytest.raises(CapabilityNotGrantedError):
         host._require_token(capability, "run-nonce")
+
+
+def test_dispatch_is_total_over_hostile_frames() -> None:
+    """A malformed frame from a child must not end the read loop (issue #296).
+
+    An unhashable reply id used to raise TypeError at the pending-table pop,
+    and oversized integers / deep nesting raised ValueError / RecursionError
+    out of json.loads. Each escaped _read_loop and failed every run.
+    """
+    import asyncio
+
+    host = object.__new__(RpcPipelineHost)
+    loop = asyncio.new_event_loop()
+    try:
+        pending = loop.create_future()
+        host._pending = {7: pending}
+        host._dispatch('{"id": [1], "result": {}}')
+        host._dispatch('{"id": {"nested": true}, "result": {}}')
+        host._dispatch("[" * 70_000)
+        host._dispatch("1" * 5_000)
+        assert not pending.done()
+        host._dispatch('{"id": 7, "result": {"ok": true}}')
+        assert pending.result()["result"] == {"ok": True}
+    finally:
+        loop.close()
