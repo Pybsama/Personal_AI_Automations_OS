@@ -78,7 +78,7 @@ exists at all.
    (`ctx.call_agent`, `ctx.gate`, `ctx.policy.check`) were absent, not
    removed — making one servable is an addition and is permitted by this
    freeze; they have since been added additively within the same major
-   (`_RESHAPED_WIRE_METHODS`, `src/paa/pipelines/rpc_host.py:817`, the
+   (`_RESHAPED_WIRE_METHODS`, `src/paa/pipelines/rpc_host.py:818`, the
    interop spec's §6.2 work), which is exactly the rule this paragraph
    grants.
 

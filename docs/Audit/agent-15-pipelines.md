@@ -71,7 +71,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: correctness / replay-integrity
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:270 (`"ctx.use_skill": _WireMethod("use_skill", Capability.USE_SKILL, False)`), :937 (replay check runs for all calls), :985-1024 (only journalled methods get PROPOSED/outcome rows); src/paa/pipelines/replay.py:155-157 (`record is None → EXECUTE`)
+- Location: src/paa/pipelines/rpc_host.py:799 (`"ctx.use_skill": _WireMethod("use_skill", Capability.USE_SKILL, False)`), :1822 (replay check runs for all calls), :1877-1945 (only journalled methods get PROPOSED/outcome rows); src/paa/pipelines/replay.py:155-157 (`record is None → EXECUTE`)
 - Root cause: `use_skill` consumes a `seq` but is never written to `PIPELINE_CALL_*` (the docstring delegates its journaling to the facade's `TOOL_CALL_*` vocabulary). On a resumed run, `ReplayView.check(seq, "use_skill", …)` finds no record and returns `EXECUTE`, so the host re-executes the tool. The transcript-serving mechanism the in-process coder path uses (`ServedToolResults`, src/paa/pipelines/replay.py:276-337) is not wired into `RpcPipelineHost` at all — no `served` parameter, no `ToolSequenceDivergedError` on the wire.
 - Trigger: an out-of-process pipeline crashes mid-run after issuing mutating tool calls; recovery re-drives the run; the child re-issues `ctx.use_skill` at the same seqs.
 - Expected: per ADR-0050 rule 3, a mutating call the record cannot speak for is refused `-32008` or served from the record — never silently re-executed; divergence also cannot detect a re-issued *different* tool at a recorded seq (no fingerprint).
@@ -141,7 +141,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: security / policy
 - Component: pipelines.builtin / rpc_host
-- Location: src/paa/pipelines/builtin.py:712-731 (commit = grant check + MUTATION_COMMITTED emission only; docstring at :715-718 defers clearance enforcement "once the journal lands (P2/P3)"); src/paa/pipelines/rpc_host.py:1725-1731 (unknown method → -32601) vs :801 (`ctx.commit` servable); `_serve_call` performs no clearance correlation for commit
+- Location: src/paa/pipelines/builtin.py:712-731 (commit = grant check + MUTATION_COMMITTED emission only; docstring at :715-718 defers clearance enforcement "once the journal lands (P2/P3)"); src/paa/pipelines/rpc_host.py:1756-1761 (unknown method → -32601) vs :802 (`ctx.commit` servable); `_serve_call` performs no clearance correlation for commit
 - Root cause: ADR-0051's "commit requires a POLICY_CLEARED covering the plan hash" is enforced nowhere in the platform: the in-process facade trusts first-party code, and the wire transport serves commit while the only operations that mint clearance are unservable — a wire child's commit can never be backed by a clearance, yet lands as `MUTATION_COMMITTED`.
 - Trigger: an out-of-process pipeline calls `ctx.commit` (with its granted token) without any policy interaction; or an in-process pipeline commits before `check_policy`.
 - Expected: commit refused (or degraded to a recorded no-op) unless the lineage carries a clearance matching the submitted plan.
@@ -155,7 +155,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: correctness / resource-limits
 - Component: pipelines.base / builtin / compose
-- Location: src/paa/pipelines/base.py:328-343 (`RunLimits` docstring claims "the facade's budget checks are always live regardless" — the built-in facade contains no budget checks); src/paa/pipelines/builtin.py (no max_calls/max_tokens/max_wall_s reference in the facade or pipeline); src/paa/pipelines/compose.py:379-388 (wallet keys checked `<= 0` but never decremented per call); src/paa/pipelines/rpc_host.py:1758-1779 (max_calls/max_sub_runs enforced per call on the facade surface, mirrored for the reshaped methods at :1942-1951); docs/adr/0050 (journal rows "bounded by the manifest's max_calls")
+- Location: src/paa/pipelines/base.py:328-343 (`RunLimits` docstring claims "the facade's budget checks are always live regardless" — the built-in facade contains no budget checks); src/paa/pipelines/builtin.py (no max_calls/max_tokens/max_wall_s reference in the facade or pipeline); src/paa/pipelines/compose.py:379-388 (wallet keys checked `<= 0` but never decremented per call); src/paa/pipelines/rpc_host.py:1896-1918 (max_calls/max_sub_runs enforced per call on the facade surface, mirrored for the reshaped methods at :2115-2124); docs/adr/0050 (journal rows "bounded by the manifest's max_calls")
 - Root cause: `max_calls` is treated as a grant-allocation quantity in composition (halved, never consumed) and is absent in the built-in facade; `max_wall_s`/`max_tokens` bind only via the sandbox session on the RPC/sandboxed paths.
 - Trigger: an in-process pipeline with a declared `max_calls` that loops makes unbounded capability calls; every call adds PROPOSED+outcome rows.
 - Expected: the manifest's `[limits]` bind every run (ADR-0052), and journal growth is bounded (ADR-0050).
@@ -211,7 +211,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / wire parity
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:2530-2541 (returns `{"status", "summary", "metrics"}` only); contrast src/paa/pipelines/compose.py:573-583 (`_result_payload` includes `artifacts`) and src/paa/pipelines/rpc_host.py:1078-1137 (`_fold_run_result` keeps them for `pipeline.run`)
+- Location: src/paa/pipelines/rpc_host.py:2595-2599 (returns `{"status", "summary", "metrics"}` only); contrast src/paa/pipelines/compose.py:573-583 (`_result_payload` includes `artifacts`) and src/paa/pipelines/rpc_host.py:1078-1156 (`_fold_run_result` keeps them for `pipeline.run`)
 - Root cause: the wire fold of a sub_run result omits the `[{kind, sha256}]` artifacts ADR-0055 §5 names part of the frozen result vocabulary.
 - Trigger: an out-of-process child calls `ctx.sub_run`; the composed child produces artifacts.
 - Expected: in-process and wire sub_run return the same result shape (the freeze's "one wire, three users" rule).
@@ -267,7 +267,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: maintainability
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:121 (`from paa.pipelines.sandboxed import _bounded_summary, _metrics_of`)
+- Location: src/paa/pipelines/rpc_host.py:249 (`from paa.pipelines.sandboxed import _RESULT_STATUSES, _bounded_summary, _metrics_of`)
 - Root cause: two underscore-private helpers of the sandboxed adapter are load-bearing for the RPC host's result folding; a rename inside sandboxed.py breaks the host.
 - Trigger: refactor of sandboxed.py internals.
 - Expected: promote the shared folding rules to public names or move them to a small shared module.

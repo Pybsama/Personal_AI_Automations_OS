@@ -1888,8 +1888,11 @@ class RpcPipelineHost:
                     raise
             declared_effect: EffectSpec | None = None
             try:
-                if spec.capability is not None:
-                    self._require_token(spec.capability, params.get("token"))
+                # Flood-defence ORDER (issue #297): the call-count increment
+                # lands before the token check — the same rule the reshaped
+                # path states for its bearer — so a flood of forged tokens
+                # spends the max_calls budget instead of burning seqs and
+                # PROPOSED/FAILED rows for free. The budget is the defence.
                 self._calls_made += 1
                 if (
                     self._limits.max_calls is not None
@@ -1900,6 +1903,8 @@ class RpcPipelineHost:
                         float(self._limits.max_calls),
                         float(self._calls_made - 1),
                     )
+                if spec.capability is not None:
+                    self._require_token(spec.capability, params.get("token"))
                 if spec.method == "sub_run":
                     self._sub_runs_made += 1
                     if (
@@ -2495,6 +2500,18 @@ class RpcPipelineHost:
         (the mint only covers the granted set), so the absent-token and
         forged-token cases are the same refusal — which is the point of
         delivering tokens out of band: there is nothing to guess.
+
+        The forged-token journaling treatment (issue #297's second ask) is
+        decided here: a refused token gets no DENIED row of its own. The
+        journal's vocabulary is the frozen PROPOSED/COMPLETED/FAILED triple
+        (ADR-0050), and a DENIED row would be a fourth event shape the
+        recovery sweep does not know. The call budget is the defence:
+        ``_serve_call`` increments ``_calls_made`` *before* calling this
+        check, and ``_serve_reshaped`` does the same before its bearer, so
+        a flood of forged tokens exhausts ``max_calls`` and is refused by
+        the budget — while each refused call still burns its seq (and, for
+        a journalled method, lands the PROPOSED row the ledger-before-
+        effect rule demands).
         """
         minted = self._grants.token_for(capability)
         expected = minted.nonce if minted is not None else None
