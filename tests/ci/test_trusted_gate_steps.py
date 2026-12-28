@@ -236,7 +236,14 @@ class TestTheDeliveryProbe:
         assert proc.returncode == 0
         assert "verdict=absent-broken" in proc.output_text
         assert "verdict=absent-honest" not in proc.output_text
+        calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+        assert "-sS" in calls
+        assert "-f" in calls
+        assert "curl exit 22" in proc.stdout
         assert "artifact-index API request failed" in proc.stdout
+        summary = (tmp_path / "step-summary.md").read_text(encoding="utf-8")
+        assert "refused: artifact-index API request failed (curl exit 22)" in summary
+        assert "probe_error=artifact-index API request failed (curl exit 22)" in proc.output_text
 
     def test_transport_error_fails_closed_as_absent_broken(self, tmp_path: Path):
         proc = self._probe(

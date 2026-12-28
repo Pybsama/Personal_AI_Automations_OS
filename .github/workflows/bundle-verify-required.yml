@@ -142,9 +142,13 @@ jobs:
               print("probe-error")
               raise SystemExit(0)
           total_count = data.get("total_count")
-          if isinstance(total_count, int) and not isinstance(total_count, bool) and total_count > len(artifacts):
-              print("probe-error")
-              raise SystemExit(0)
+          if total_count is not None:
+              if not isinstance(total_count, int) or isinstance(total_count, bool) or total_count < 0:
+                  print("probe-error")
+                  raise SystemExit(0)
+              if total_count > len(artifacts):
+                  print("probe-error")
+                  raise SystemExit(0)
           arts = [
               a for a in artifacts
               if a.get("name") == "attested-bundle" and not a.get("expired")
@@ -182,6 +186,7 @@ jobs:
             echo "**bundle-verify (trusted)**: $line" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "probe_error=$probe_error" >> "$GITHUB_OUTPUT"
 
       - name: check out the default branch (the trusted gate code)
         # The single checkout of this workflow: github.sha on a
@@ -237,6 +242,7 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           PROBE_VERDICT: ${{ steps.probe.outputs.verdict }}
+          PROBE_ERROR: ${{ steps.probe.outputs.probe_error }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
         run: |
           if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
@@ -252,7 +258,11 @@ jobs:
           title="named skip: no attested bundle delivered"
           if [ "$PROBE_VERDICT" = "absent-broken" ]; then
             conclusion="failure"
-            title="refused: the delivery run did not complete"
+            if [ -n "$PROBE_ERROR" ]; then
+              title="refused: $PROBE_ERROR"
+            else
+              title="refused: the delivery run did not complete"
+            fi
           elif [ "$PROBE_VERDICT" = "artifact" ]; then
             # REV-1 hardening: success ONLY on an explicit success outcome —
             # a skipped/cancelled/not-run verify (an upstream checkout or
