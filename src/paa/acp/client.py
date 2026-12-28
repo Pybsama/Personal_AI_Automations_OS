@@ -36,9 +36,9 @@ streamed transcript. Observing a harness's full flight is the recorder's job
 and serve), which is the part it is accountable for, and does not pretend to
 see inside the agent.
 
-v1-minimal: initialize, one session, one turn at a time, streamed updates,
-cancel. No ``session/load``, no modes, no elicitation, no terminals — an
-agent that asks for those gets ``-32601``, the honest unknown method.
+v1-minimal: initialize, session/new, session/load, one turn at a time,
+streamed updates, cancel. No modes, no elicitation, no terminals — an agent
+that asks for those gets ``-32601``, the honest unknown method.
 """
 
 from __future__ import annotations
@@ -64,6 +64,7 @@ from paa.acp.protocol import (
     METHOD_NOT_FOUND,
     METHOD_REQUEST_PERMISSION,
     METHOD_SESSION_CANCEL,
+    METHOD_SESSION_LOAD,
     METHOD_SESSION_NEW,
     METHOD_SESSION_PROMPT,
     PROTOCOL_VERSION,
@@ -321,6 +322,47 @@ class AcpClient:
         if not isinstance(session_id, str) or not session_id:
             raise AcpError(INVALID_PARAMS, "session/new returned no sessionId")
         return session_id
+
+    async def load_session(
+        self,
+        session_id: str,
+        cwd: str | Path | None = None,
+        mcp_servers: list[dict[str, Any]] | None = None,
+        *,
+        timeout_seconds: float = _DEFAULT_TIMEOUT,
+    ) -> str:
+        """``session/load`` to resume an existing agent session.
+
+        Returns the loaded session id (the agent's echoed ``sessionId`` when
+        present, otherwise the requested ``session_id``). Raises
+        :class:`~paa.acp.protocol.AcpError` on missing/invalid ``sessionId``
+        or agent-side refusal, and :class:`TimeoutError` when the call
+        exceeds ``timeout_seconds``.
+        """
+        if not isinstance(session_id, str) or not session_id:
+            raise AcpError(INVALID_PARAMS, "load_session requires a non-empty sessionId")
+        if cwd is None:
+            if self._workspace is None:
+                raise RuntimeError("start() before load_session()")
+            resolved_cwd = str(self._workspace)
+        else:
+            resolved_cwd = str(cwd)
+        reply = await self.call(
+            METHOD_SESSION_LOAD,
+            {
+                "sessionId": session_id,
+                "cwd": resolved_cwd,
+                "mcpServers": list(mcp_servers) if mcp_servers is not None else [],
+            },
+            timeout_seconds=timeout_seconds,
+        )
+        result = _result_of(reply, METHOD_SESSION_LOAD)
+        returned_id = result.get("sessionId")
+        if returned_id is None:
+            return session_id
+        if not isinstance(returned_id, str) or not returned_id:
+            raise AcpError(INVALID_PARAMS, "session/load returned an invalid sessionId")
+        return returned_id
 
     async def prompt(
         self,
