@@ -28,6 +28,7 @@ import pytest
 from dotenv import dotenv_values
 from rich.cells import cell_len
 from rich.text import Text
+from textual.color import Color as TextualColor
 from textual.strip import Strip
 from textual.widgets import Footer, Static
 
@@ -1122,10 +1123,10 @@ class _FirstDeltaThenParkModel:
         return ChatReply(text=head, tokens_used=7)
 
 
-async def test_echo_boot_announces_itself(
+async def test_echo_boot_stays_silent(
     paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
 ) -> None:
-    """A fresh boot on the declared default says it is running the echo."""
+    """A fresh boot on the declared default stays silent — the echo notice is gone."""
     app = ChatApp(_wiring(ledger, db, paa_home, tmp_path))
     async with app.run_test():
         await _wait_for_setup(app)
@@ -2080,21 +2081,20 @@ async def test_export_fences_markdown_in_transcript_entries(
 
 
 # ---------------------------------------------------------------------------
-# Issue #64, M1: the post-turn system line names the tools a turn ran, with
-# per-call status for the calls that returned, and the journal carries one
-# row per dispatched call — the surfaces the extension door's outcomes were
-# never rendered on.
+# Issue #64, M1: a tool-using turn keeps the post-turn system line clean —
+# the journal carries one row per dispatched call with its outcome, which is
+# the record of the extension door's outcomes.
 # ---------------------------------------------------------------------------
 
 
-async def test_system_line_names_the_turns_tool_calls(
+async def test_tool_calls_land_in_the_journal_not_the_system_line(
     paa_home: Path,
     db: Database,
     ledger: LedgerStore,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tool-using turn says so in the system line, failed calls flagged."""
+    """A tool-using turn keeps the system line clean; the journal is the record."""
     from paa.chat.service import TurnResult
     from paa.pipelines.base import PipelineStatus
 
@@ -2207,13 +2207,19 @@ async def test_the_caret_paints_the_accent_not_the_row(
         await pilot.press(*"hello")
         await pilot.pause()
 
-        row = chat.prompt.region.y + 2
+        row = chat.prompt.region.y + 1  # the text row: borders own y and y + 2
         caret_x = 2 + len("hello")  # border + padding, then the typed text
         text_x = 2  # a cell the typed text occupies, not the caret
         caret = app.screen._compositor.get_style_at(caret_x, row)
         typed = app.screen._compositor.get_style_at(text_x, row)
         assert caret.bgcolor is not None
         assert typed.bgcolor is not None
+        assert caret.bgcolor != typed.bgcolor
+        # The literal accent is the value in a colour terminal; NO_COLOR
+        # runs monochrome (Textual's own luma conversion), whose grey is
+        # just as distinct from the row — both spellings accepted.
+        accent = TextualColor.parse("#31d0e0")
+        assert caret.bgcolor in (accent.rich_color, accent.monochrome.rich_color)
 
 
 async def test_the_placeholder_is_visible_in_the_prompt_row(
@@ -2272,7 +2278,7 @@ async def test_theme_command_switches_the_live_palette(
         await pilot.pause()
         caret_x = 2 + len("hello")
         before = app.screen._compositor.get_style_at(
-                caret_x, chat.prompt.region.y + 2
+            caret_x, chat.prompt.region.y + 1
         ).bgcolor
         assert before is not None
 
@@ -2291,10 +2297,12 @@ async def test_theme_command_switches_the_live_palette(
         # as its luma grey under NO_COLOR (Textual's monochrome
         # conversion) — either spelling is the expected value.
         after = app.screen._compositor.get_style_at(
-            caret_x, chat.prompt.region.y + 2
+            caret_x, chat.prompt.region.y + 1
         ).bgcolor
         assert after is not None
-        assert app.get_theme(CHAT_THEME_NAME).variables["memory"] == "#8be9fd"
+        assert after != before
+        accent = TextualColor.parse("#8be9fd")
+        assert after in (accent.rich_color, accent.monochrome.rich_color)
         assert any(
             row.get("event") == "ui.theme_set" and row.get("theme") == "dracula"
             for row in app.journal.ring
@@ -2754,11 +2762,11 @@ async def test_the_header_carries_the_name_when_set(
         await _wait_for_setup(app)
 
 
-async def test_auto_naming_names_and_announces_once(
+async def test_auto_naming_names_without_announcing(
     paa_home: Path, db: Database, ledger: LedgerStore, tmp_path: Path
 ) -> None:
-    """Auto mode: the first completed turn names the session, the header and
-    one system line say so, and the second turn does not rename."""
+    """Auto mode: the first completed turn names the session and the header
+    adopts it without a note, and the second turn does not rename."""
     wiring = ChatWiring.from_parts(
         ledger=ledger,
         db=db,
