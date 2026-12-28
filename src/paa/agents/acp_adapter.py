@@ -423,30 +423,6 @@ class AcpSubagentAdapter:
             )
         return float(ctx.timeout_s)
 
-    def _client_for(
-        self, ctx: InvocationContext, binding: HarnessBinding, workspace: Path
-    ) -> AcpClientLike:
-        """One fresh client for the binding's verified argv.
-
-        The argv is the binding's own ``command_for`` — the registry row the
-        operator verified, never a command assembled here. The binding
-        context rides the invocation's own identities (the correlation in
-        the thread slot, the invocation id in the segment slot) so a
-        binding's argv markers attribute the run without minting a thread
-        record.
-        """
-        from paa.thread.harness import BindingContext
-
-        factory = self.client_factory
-        if factory is None:
-            factory = make_acp_client_factory(self.policy, self.ledger)
-        context = BindingContext(
-            workspace=workspace,
-            thread_id=ctx.correlation_id,
-            segment_id=ctx.invocation_id,
-        )
-        return factory(binding.command_for(context))
-
     # -- the wall clock --------------------------------------------------------
 
     def _assert_budget_left(self, budget_s: float, started_at: float) -> None:

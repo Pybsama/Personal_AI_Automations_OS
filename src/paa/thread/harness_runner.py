@@ -105,8 +105,6 @@ class HarnessRunner:
             recorder = self.recorder
             if recorder is None:
                 assert self.home is not None
-                from paa.recorder.core import RecorderCore
-
                 recorder = RecorderCore(self.sandbox, home=self.home)
             record_kwargs: dict[str, Any] = {
                 "workspace": request.workspace,
