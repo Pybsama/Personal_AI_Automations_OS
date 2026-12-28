@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Security
 
+- The RPC pipeline host compares the run nonce with `secrets.compare_digest` over the
+  encoded bytes instead of `!=` (the contract module's own standard), and a non-string
+  token still refuses as the named capability error. The forged-token journaling
+  question #297 raised is decided and documented at the check: no `DENIED` row — the
+  journal's frozen vocabulary stays PROPOSED/COMPLETED/FAILED — and the call budget is
+  the flood defence, so the legacy path now increments `max_calls` *before* the token
+  check, the same order the reshaped path documents for its bearer (#297).
+
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied
   `deploy/docker/daemon.json`, remove that argument from `/etc/docker/daemon.json` and restart
   Docker. A `paa` daemon run under gVisor should use the new `runsc-uds` runtime (#84).
