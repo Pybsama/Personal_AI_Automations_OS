@@ -59,7 +59,7 @@ can't eat the ledger (`config.py:43`). Tests override it via `tmp_path` and
 | `paa doctor` | Report live backends/sandbox |
 | `paa serve [host] [port]` | API + background daemon |
 | `paa agent "prompt"` | Tool-using coder loop |
-| `paa tui` | Interactive dashboard |
+| `paa dashboard` | Interactive dashboard |
 | `paa mode <mode>` | Show how to set permission mode (`PAA_POLICY__MODE=...`) |
 
 ## Driving the runtime programmatically
