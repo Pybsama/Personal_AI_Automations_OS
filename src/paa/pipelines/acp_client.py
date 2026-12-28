@@ -301,7 +301,7 @@ class AcpExchangeFacade:
         and close, with margin — so a wedged agent cannot outlive the
         exchange's own wall clock.
         """
-        from paa.acp.client import AcpClient
+        from paa.acp.client import AcpClient, handshake_timeout_for
 
         client = AcpClient(tuple(command), policy=self._policy or ToolPermissionPolicy(
             mode=ToolPermissionMode.ASK
@@ -313,8 +313,9 @@ class AcpExchangeFacade:
             memory_mb=memory_mb,
         )
         try:
-            await client.initialize()
-            session_id = await client.new_session()
+            handshake_timeout = handshake_timeout_for(timeout_s)
+            await client.initialize(timeout_seconds=handshake_timeout)
+            session_id = await client.new_session(timeout_seconds=handshake_timeout)
             stop = await client.prompt(
                 session_id,
                 prompt,

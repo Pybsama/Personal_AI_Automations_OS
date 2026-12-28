@@ -255,7 +255,7 @@ def client(
     ),
 ) -> None:
     """Drive one mediated prompt turn through an external ACP agent (the T2 front)."""
-    from paa.acp.client import AcpClient
+    from paa.acp.client import AcpClient, handshake_timeout_for
     from paa.coder.permissions import PermissionMode, ToolPermissionPolicy
     from paa.config import get_settings
     from paa.core.errors import PaaError
@@ -302,8 +302,9 @@ def client(
                 async def render(update: dict[str, Any]) -> None:
                     _render_update(console, update)
 
-                await acp.initialize()
-                session_id = await acp.new_session()
+                handshake_timeout = handshake_timeout_for(timeout_s)
+                await acp.initialize(timeout_seconds=handshake_timeout)
+                session_id = await acp.new_session(timeout_seconds=handshake_timeout)
                 stop = await acp.prompt(
                     session_id, prompt, on_update=render, timeout_seconds=timeout_s
                 )

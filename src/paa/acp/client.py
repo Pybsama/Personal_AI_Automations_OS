@@ -96,7 +96,7 @@ from paa.sandbox.base import (
     SandboxSpec,
 )
 
-__all__ = ["AcpClient", "UpdateSink"]
+__all__ = ["AcpClient", "UpdateSink", "handshake_timeout_for"]
 
 log = structlog.get_logger(__name__)
 
@@ -107,8 +107,18 @@ CLIENT_NAME: Final = "paa-acp-client"
 
 #: Per-call budget on one request/response exchange. The prompt turn's own
 #: budget is the caller's (a turn legitimately runs long); this is the
-#: handshake/session-exchange clock.
+#: handshake/session-exchange clock for standalone callers.
 _DEFAULT_TIMEOUT: Final = 10.0
+
+#: Upper bound on the derived ``initialize`` / ``session/new`` budget when
+#: computed from a caller's turn budget (issue #420). Wide enough for cold
+#: external-agent startup without letting a long turn hang the handshake.
+_MAX_HANDSHAKE_TIMEOUT: Final = 30.0
+
+
+def handshake_timeout_for(turn_timeout_seconds: float) -> float:
+    """Derive the ``initialize`` / ``session/new`` timeout from a turn budget."""
+    return min(_MAX_HANDSHAKE_TIMEOUT, float(turn_timeout_seconds))
 
 #: Ledger refusal reasons are bounded, exactly as the MCP server bounds its own.
 _MAX_REASON_CHARS: Final = 200
