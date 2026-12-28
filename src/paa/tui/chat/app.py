@@ -1265,7 +1265,11 @@ class ChatApp(App[None]):
             except Exception as exc:
                 fact = None
                 unavailable += 1
-                log.warning("chat_tui.rail_fact_unavailable", error=type(exc).__name__)
+                log.warning(
+                    "chat_tui.rail_fact_unavailable",
+                    error=str(exc),
+                    exc_info=exc,
+                )
             if fact is not None:
                 facts.append(
                     RailFact(
@@ -1521,6 +1525,11 @@ class ChatApp(App[None]):
                 except Exception as exc:
                     fact = None
                     unavailable.append(type(exc).__name__)
+                    log.warning(
+                        "chat_tui.context_recall_failed",
+                        error=str(exc),
+                        exc_info=exc,
+                    )
                 if fact is not None:
                     facts.append(
                         {
@@ -2028,7 +2037,11 @@ class ChatApp(App[None]):
         except Exception as exc:
             chain = []
             lineage_lines.append(_unavailable("supersession chain", exc))
-            log.warning("chat_tui.supersession_unavailable", error=type(exc).__name__)
+            log.warning(
+                "chat_tui.supersession_unavailable",
+                error=str(exc),
+                exc_info=exc,
+            )
         if chain:
             lineage_lines.append("supersession chain (oldest first):")
             lineage_lines.extend(f" ← {fid}" for fid in chain[:-1])
