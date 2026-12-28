@@ -737,7 +737,7 @@ class TestTheTrustedWorkflowRunGate:
 
 def _workflow_jobs(text: str) -> dict[str, str]:
     """Extract top-level job blocks under ``jobs:`` using 2-space YAML indentation."""
-    match = re.search(r"^jobs:\n((?:(?:[ \t]+.*|#.*)?\n)*)", text, re.M)
+    match = re.search(r"^jobs:\s*(?:#.*)?\n((?:(?:[ \t]+.*|#.*)?\n)*)", text, re.M)
     if match is None:
         return {}
     block = match.group(1)
@@ -759,10 +759,13 @@ def _workflow_jobs(text: str) -> dict[str, str]:
 
 
 class TestWorkflowJobTimeouts:
-    """Every job across ``.github/workflows/*.yml`` declares ``timeout-minutes``."""
+    """Every job across ``.github/workflows/*.{yml,yaml}`` declares ``timeout-minutes``."""
 
     def test_every_workflow_job_declares_timeout_minutes(self):
-        workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        workflows = sorted(
+            p for pattern in ("*.yml", "*.yaml") for p in workflows_dir.glob(pattern)
+        )
         assert workflows, "expected at least one workflow file"
         missing: list[str] = []
         seen_jobs = 0
@@ -776,4 +779,3 @@ class TestWorkflowJobTimeouts:
                     missing.append(f"{wf.name}:{job_id}")
         assert seen_jobs > 0
         assert not missing, f"workflow jobs missing explicit timeout-minutes: {missing}"
-
