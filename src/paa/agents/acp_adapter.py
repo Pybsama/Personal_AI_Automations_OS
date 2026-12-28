@@ -14,11 +14,13 @@ runs the argv of the **verified thread-harness binding** the manifest names
 unknown or unverified row refuses before anything spawns), in the workspace
 the host declared on the context (``task_context`` carries the jailed path;
 the host mints it, the adapter only resolves and refuses its absence), with
-**exactly** ``ctx.env_release`` as the child environment — forwarded verbatim
-or not at all, never widened. The adapter owns only the mechanics: negotiate
-protocol version + capabilities, open one session, drive one prompt turn,
-stream updates, honour the wall clock, and tear the process down
-(``cancel()`` → ``close()`` → whole-tree kill) on every exit.
+the binding's own ``env_for(context)`` (thread markers plus the binding's
+allowlisted vendor state roots) merged with ``ctx.env_release`` as the child
+environment — never inheriting unrelated host variables. The adapter owns
+only the mechanics: negotiate protocol version + capabilities, open one
+session, drive one prompt turn, stream updates, honour the wall clock, and
+tear the process down (``cancel()`` → ``close()`` → whole-tree kill) on every
+exit.
 
 The outcome vocabulary is the protocol's own, mapped honestly — never invent
 a completion:
@@ -82,7 +84,7 @@ if TYPE_CHECKING:  # pragma: no cover - import for type checking only
     from paa.coder.permissions import ToolPermissionPolicy
     from paa.ledger.store import LedgerStore
     from paa.sandbox.base import Sandbox
-    from paa.thread.harness import HarnessBinding
+    from paa.thread.harness import BindingContext, HarnessBinding
 
 __all__ = [
     "ADAPTER_BINDING_REFUSED",
@@ -239,7 +241,9 @@ class AcpSubagentAdapter:
         # attestation is the ledger wire — a run with no wired ledger is
         # observed-only T1, whatever client produced it.
         journalled_boundary = self.ledger is not None
-        client = self._client_for(ctx, binding, workspace)
+        binding_context = self._binding_context_for(ctx, workspace)
+        child_env = {**binding.env_for(binding_context), **ctx.env_release}
+        client = self._client_for(binding, binding_context)
         session_id: str | None = None
         turn_in_flight = False
         turn_answered = False
@@ -254,7 +258,7 @@ class AcpSubagentAdapter:
                 lambda: client.start(
                     self.sandbox,
                     workspace=workspace,
-                    env=dict(ctx.env_release),
+                    env=child_env,
                     timeout_seconds=None,
                     memory_mb=self.memory_mb,
                 ),
@@ -397,28 +401,33 @@ class AcpSubagentAdapter:
             )
         return float(ctx.timeout_s)
 
-    def _client_for(
-        self, ctx: InvocationContext, binding: HarnessBinding, workspace: Path
-    ) -> AcpClientLike:
-        """One fresh client for the binding's verified argv.
+    @staticmethod
+    def _binding_context_for(ctx: InvocationContext, workspace: Path) -> BindingContext:
+        """Build the binding context carrying the invocation's identities.
 
-        The argv is the binding's own ``command_for`` — the registry row the
-        operator verified, never a command assembled here. The binding
-        context rides the invocation's own identities (the correlation in
-        the thread slot, the invocation id in the segment slot) so a
-        binding's argv markers attribute the run without minting a thread
-        record.
+        The correlation rides the thread slot and the invocation id rides the
+        segment slot so a binding's argv and env markers attribute the run
+        without minting a thread record.
         """
         from paa.thread.harness import BindingContext
 
-        factory = self.client_factory
-        if factory is None:
-            factory = make_acp_client_factory(self.policy, self.ledger)
-        context = BindingContext(
+        return BindingContext(
             workspace=workspace,
             thread_id=ctx.correlation_id,
             segment_id=ctx.invocation_id,
         )
+
+    def _client_for(
+        self, binding: HarnessBinding, context: BindingContext
+    ) -> AcpClientLike:
+        """One fresh client for the binding's verified argv.
+
+        The argv is the binding's own ``command_for`` — the registry row the
+        operator verified, never a command assembled here.
+        """
+        factory = self.client_factory
+        if factory is None:
+            factory = make_acp_client_factory(self.policy, self.ledger)
         return factory(binding.command_for(context))
 
     # -- the wall clock --------------------------------------------------------

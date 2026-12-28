@@ -260,12 +260,53 @@ class TestHappyPath:
         assert result.detail == ""
         assert client.calls == ["start", "initialize", "new_session", "prompt", "close"]
 
-    async def test_the_child_gets_exactly_ctx_env_release(self, tmp_path, ledger) -> None:
+    async def test_the_child_gets_binding_markers_and_ctx_env_release(
+        self, tmp_path, ledger
+    ) -> None:
         client = _FakeAcpClient()
         adapter, _ = _adapter(client, ledger)
         await adapter.invoke(_ctx(tmp_path, env_release={"PAA_TEST_VAR": "v"}))
 
-        assert client.started_env == {"PAA_TEST_VAR": "v"}
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "PAA_TEST_VAR": "v",
+        }
+
+    async def test_opencode_binding_forwards_markers_and_xdg_without_host_leaks(
+        self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.agents.manifest import shipped_registry
+        from paa.thread import harness as harness_module
+
+        custom_config = str(tmp_path / "xdg-config")
+        monkeypatch.setenv("XDG_CONFIG_HOME", custom_config)
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setenv("UNRELATED_HOST_SECRET", "top-secret-value")
+        monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
+
+        opencode_manifest = shipped_registry().get("opencode")
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        ctx = replace(
+            _ctx(tmp_path, env_release={"PAA_RELEASED": "1"}),
+            manifest=opencode_manifest,
+        )
+        await adapter.invoke(ctx)
+
+        home = Path.home()
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "XDG_CONFIG_HOME": custom_config,
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "PAA_RELEASED": "1",
+        }
+        assert "UNRELATED_HOST_SECRET" not in client.started_env
 
     async def test_the_argv_comes_from_the_verified_binding(self, tmp_path, ledger) -> None:
         client = _FakeAcpClient()

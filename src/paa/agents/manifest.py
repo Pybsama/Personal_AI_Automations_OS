@@ -461,7 +461,14 @@ _OPENCODE = SubagentManifest(
     evidence_tier="T1",
     resume="vendor-session",
     write_scope=frozenset({"workspace"}),
-    env_allowlist=frozenset(),
+    env_allowlist=frozenset(
+        {
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+        }
+    ),
     known_bypass_paths=frozenset(
         {
             "native shell tool executes host commands the recorder does not see",
