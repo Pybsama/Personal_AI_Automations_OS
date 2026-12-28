@@ -63,7 +63,7 @@ to `None` (ingestion skipped).
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `Daemon` → `Runtime` | `boot_recovery()`, `run()`, `queue`, `agents` | Drive the runtime | `src/paa/daemon.py:64` |
+| `Daemon` → `Runtime` | `boot_recovery()`, `run()`, `queue`, `agents` | Drive the runtime | `src/paa/daemon.py:66` |
 | `Daemon` → `MemoryCreator` | `run_batch()` | Ingest signals | `src/paa/daemon.py:245` |
 | `Daemon` → `MemoryCurator` | `run_maintenance()` | Curate memory (decay, prune, consolidate, orphans, reconcile, analyze) | `src/paa/daemon.py:631` |
 | `cli.main serve` → `Daemon` | `Daemon(rt)`, `start()`/`stop()` | `paa serve` | `cli/main.py:1288` |
@@ -87,7 +87,7 @@ to `None` (ingestion skipped).
 
 ## Modification impact
 
-- Loop intervals are constructor params (`src/paa/daemon.py:56`–`:65`).
+- Loop intervals are constructor params (`src/paa/daemon.py:56`–`:67`).
 - Adding a loop means adding to `start()`'s task list and `stop()` handling.
 - Tests: daemon exercised via `tests/integration/` (16 tests per README).
 

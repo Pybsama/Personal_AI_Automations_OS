@@ -17,7 +17,7 @@ to `MUTATION_COMMITTED`. All paths verified against `src/paa/agents/orchestrator
 
 `ChiefOrchestrator.submit()` (`src/paa/agents/orchestrator.py:300`):
 1. Mint `CorrelationId` (`new_correlation_id()`, `core/types.py:50`).
-2. Classify modality (`_classify()`, `src/paa/agents/orchestrator.py:398`) — heuristic: keywords
+2. Classify modality (`_classify()`, `src/paa/agents/orchestrator.py:402`) — heuristic: keywords
    (`refactor`, `implement`, `build`, `debug`, `fix`) → `COMPLEX`; `migrate`/`redesign`
    → `MAX`; target agent + short goal → `SIMPLE`; else `STANDARD`.
 3. Emit `TASK_REQUESTED` (`emit()`, `src/paa/agents/orchestrator.py:274`) → `LedgerStore.append()`
@@ -37,7 +37,7 @@ is durable before any work (`orchestrator.py` docstring).
 1. `project(ledger, cid)` (`ledger/replay.py:543`) → `TaskProjection`.
 2. If `state.is_terminal`, return immediately (`src/paa/agents/orchestrator.py:427`).
 3. Build `AgentContext` from `MODALITY_PROFILES[state.modality]` (`_context_for`,
-   `src/paa/agents/orchestrator.py:485`) — token budget, permission mode, recursion depth.
+   `src/paa/agents/orchestrator.py:489`) — token budget, permission mode, recursion depth.
 
 ### 3. Hydrate — build context packet
 

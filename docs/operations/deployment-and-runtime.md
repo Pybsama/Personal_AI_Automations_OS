@@ -34,7 +34,7 @@ Programmatic: `Runtime.build()` (`src/paa/runtime.py:1395`):
 4. Model router built (or a `model_adapter` injected); `RouterModelAdapter`
    wraps it.
 5. Optional backends: `_try_vector`, `_try_graph`, `_try_queue` — degrade, never
-   raise (`runtime.py:1645-1668`).
+   raise (`runtime.py:1653-1676`).
 6. `_build_agents()` constructs planner, policy, worker, critic, context
    builders, router (`runtime.py:1975`).
 7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1913`).
@@ -48,7 +48,7 @@ FastAPI app over it (`cli/main.py:803`).
 
 ## Daemon loops
 
-`Daemon(runtime)` (`src/paa/daemon.py:64`):
+`Daemon(runtime)` (`src/paa/daemon.py:66`):
 - Boot recovery first, before any new work is accepted (`src/paa/daemon.py:108`).
 - Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs via
   `runtime.run(cid)`, `ack`/`nack` (`src/paa/daemon.py:203`).

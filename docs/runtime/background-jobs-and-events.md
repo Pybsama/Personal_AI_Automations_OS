@@ -9,7 +9,7 @@ default (Redis optional), and the ledger is authoritative over the queue
 
 ## 1. The Daemon
 
-`Daemon(runtime)` (`daemon.py:64`) runs three cooperating, independently
+`Daemon(runtime)` (`daemon.py:66`) runs three cooperating, independently
 supervised loops plus a one-time boot recovery:
 
 | Loop | Interval | What it does |
@@ -117,7 +117,7 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 
 | Failure | Handling |
 |---|---|
-| Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:164`) |
+| Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:176`) |
 | Task run exception | Logged, message nacked (redelivery) (`daemon.py:232`) |
 | Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:467`) |
 | Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:813`) |

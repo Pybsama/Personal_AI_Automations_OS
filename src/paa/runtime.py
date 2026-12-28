@@ -1578,6 +1578,13 @@ class Runtime:
                 db, settings
             )
 
+            from paa.ambient.channels import TelegramAdapter
+            from paa.ambient.notify import PushNotifier
+
+            push_notifier = PushNotifier(
+                settings.ambient,
+                TelegramAdapter(settings.ambient.telegram),
+            )
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1596,6 +1603,7 @@ class Runtime:
                 tracer=tracer,
                 subagent_registry=specialist_rows,
                 package_trust_boundary=specialist_boundary,
+                push_notifier=push_notifier,
             )
 
             runtime = cls(

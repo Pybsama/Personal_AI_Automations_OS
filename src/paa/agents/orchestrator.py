@@ -246,6 +246,7 @@ class ChiefOrchestrator:
         tracer: Tracer | None = None,
         subagent_registry: SubagentRegistry | None = None,
         package_trust_boundary: PackageTrustBoundary | None = None,
+        push_notifier: Any = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue
@@ -280,6 +281,9 @@ class ChiefOrchestrator:
         # question is not a pass), while every built-in row — unbound —
         # dispatches as it always has.
         self._package_trust_boundary = package_trust_boundary
+        # Optional ambient push notifier (ADR-0061 §6, issue #433): emits
+        # ``needs_approval`` when a human gate is newly opened.
+        self._push_notifier = push_notifier
         self._agent_manifest_ids: dict[str, str] = {}
 
         self._agents: dict[str, Agent] = {}
@@ -1067,6 +1071,9 @@ class ChiefOrchestrator:
         """
         questions = await self.gate_history(ctx.correlation_id)
         discriminator = self._gate_discriminator(questions, role)
+        already_open = any(
+            not q.answered and q.discriminator == discriminator for q in questions
+        )
         await self.emit(
             ctx.correlation_id,
             EventType.AWAITING_HUMAN_ATTESTATION,
@@ -1076,6 +1083,25 @@ class ChiefOrchestrator:
             role=role,
             discriminator=discriminator,
         )
+        if not already_open and self._push_notifier is not None:
+            reason = payload.get("reason")
+            detail = f" ({reason})" if isinstance(reason, str) and reason else ""
+            try:
+                self._push_notifier.notify(
+                    "needs_approval",
+                    (
+                        f"Approval needed for {ctx.correlation_id} "
+                        f"[{role.value} {discriminator}]{detail}"
+                    ),
+                    correlation_id=str(ctx.correlation_id),
+                )
+            except Exception as exc:
+                log.warning(
+                    "orchestrator.push_failed",
+                    case="needs_approval",
+                    correlation_id=str(ctx.correlation_id),
+                    error=type(exc).__name__,
+                )
         return discriminator, await project(self._ledger, ctx.correlation_id)
 
     #: The private name the gate-identity tests call directly; the pipeline

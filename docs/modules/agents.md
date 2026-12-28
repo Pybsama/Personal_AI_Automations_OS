@@ -149,7 +149,7 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 
 - `src/paa/agents/specialists/` is an empty package (`AGENTS.md:146`).
 - Router is optional; when absent, `_classify()` heuristic picks modality
-  (`src/paa/agents/orchestrator.py:398`).
+  (`src/paa/agents/orchestrator.py:402`).
 - Deterministic planner fallback is crude (splits on conjunctions).
 
 ## Related documents

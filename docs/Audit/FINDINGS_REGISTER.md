@@ -197,7 +197,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-02-09 (merged alias — see canonical) | Low | correctness | agents/policy | src/paa/agents/policy.py:208 (`self._rule_cache: … | None = None`), 267–278 (`_l | confirmed | not individually verified | OPEN |
 | F-02-10 | Low | consistency (migration edge) | agents/orchestrator | src/paa/agents/orchestrator.py:841-856 (release emits `attempt=state.attempts`,  | likely | not individually verified | OPEN |
 | F-02-11 | Low | improvement | thread/handoff + cli/thread | src/paa/thread/handoff.py:298-323 (`read_packet`) and docstring claim at 8–11 (" | confirmed | not individually verified | OPEN |
-| F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:485-509 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |
+| F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:489-513 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |
 | F-02-13 | Low | testing | tests/agents, tests/effects, tests/threa | tests/agents/test_orchestrator.py:1312-1326 (`TestResume` runs the task once and | confirmed | not individually verified | OPEN |
 | F-03-06 | Low | robustness / consistency | paa.ledger.store, paa.ledger.recovery | src/paa/ledger/store.py:92 (`EventType(row["latest_event_type"])` in `Correlatio | confirmed | not individually verified | OPEN |
 | F-03-07 | Low | correctness | paa.ledger.replay, paa.context.allocator | src/paa/ledger/replay.py:176-180 (`updates["modality"] = event.execution_mode`,  | confirmed | not individually verified | OPEN |
@@ -299,7 +299,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-19-11 | Low | consistency | src/paa/observability/logging.py; src/pa | src/paa/runtime.py:438 (the sole `bind_correlation` call site in src); src/paa/c | confirmed | not individually verified | OPEN |
 | F-20-08 | Low | performance / ux | tui.chat.wiring / memory.facts | `src/paa/tui/chat/wiring.py:250` (`facts = await repo.query_facts(limit=200)` —  | confirmed | not individually verified | OPEN |
 | F-20-09 | Low | performance / storage growth | storage.relational.database / storage.qu | `src/paa/storage/relational/database.py:547-555` (`Database.vacuum()` exists; gr | confirmed | not individually verified | OPEN |
-| F-20-10 | Low | performance | daemon / storage.queue / storage.relatio | `src/paa/daemon.py:164-168` (`_dispatch_loop` → `_claim_and_run` every 0.5 s; `c | confirmed | not individually verified | OPEN |
+| F-20-10 | Low | performance | daemon / storage.queue / storage.relatio | `src/paa/daemon.py:176-180` (`_dispatch_loop` → `_claim_and_run` every 0.5 s; `c | confirmed | not individually verified | OPEN |
 | F-20-13 | Low | performance / ux | chat.session / tui.chat.screens | `src/paa/chat/session.py:690-721` (`list_sessions`: one `events_since` scan for  | confirmed | not individually verified | OPEN |
 | F-21-08 | Low | testing | src/paa/ledger/store.py | tests/ledger/test_store.py:153-172 (`asyncio.gather` — interleaving on one event | confirmed | not individually verified | OPEN |
 | F-21-09 | Low | testing | tests/conftest.py | tests/conftest.py:110-121 (`ClassVar[dict[str, bytes]]`, docstring says the shar | confirmed | not individually verified | OPEN |

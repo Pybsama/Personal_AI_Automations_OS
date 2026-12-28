@@ -65,7 +65,10 @@ from paa.ambient.notify import (
     DigestCreatedEntry,
     DigestRefusedEntry,
     DigestUndecidedEntry,
+    PushNotifier,
+    PushOutcome,
     build_digest,
+    emit_push,
     should_push,
 )
 from paa.ambient.schedule import in_quiet_hours, next_digest_run, parse_hhmm
@@ -92,6 +95,8 @@ __all__ = [
     "HttpxTelegramTransport",
     "IntakeDecision",
     "IntakePolicy",
+    "PushNotifier",
+    "PushOutcome",
     "RuleMatch",
     "RuleMatcher",
     "ScheduleAdapter",
@@ -105,6 +110,7 @@ __all__ = [
     "build_digest",
     "content_digest_of",
     "content_preview_of",
+    "emit_push",
     "evaluate",
     "in_quiet_hours",
     "next_digest_run",

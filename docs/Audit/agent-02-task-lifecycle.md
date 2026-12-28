@@ -228,7 +228,7 @@ Dependencies traced (read in part, cited where load-bearing):
 - Confidence: likely
 - Category: correctness
 - Component: agents/orchestrator
-- Location: src/paa/agents/orchestrator.py:485-509 (`except PaaError` around the pipeline drive only)
+- Location: src/paa/agents/orchestrator.py:489-513 (`except PaaError` around the pipeline drive only)
 - Root cause: agent-raised exceptions are converted to results by `Agent.run` (src/paa/agents/base.py:350-365) and pipeline errors are `PipelineError(PaaError)` (pipelines/base.py:130), so the common paths are covered. But exceptions from the surrounding machinery — e.g. `TaskPhase(payload["resume_phase"])` raising `ValueError` on a malformed release payload during a `project()` call (src/paa/pipelines/replay.py:265), a pydantic `ValidationError`, or a store-level non-PaaError — propagate out of `run()` without the `EXECUTION_FAILED` row the failure path exists to write, leaving the lineage non-terminal with no failure record until the boot sweep.
 - Trigger: any non-PaaError raised inside the drive span.
 - Expected: the host's contract ("the orchestrator records outcomes in the ledger", src/paa/agents/base.py:358-360) — record a failure event for *any* exception, then re-raise.

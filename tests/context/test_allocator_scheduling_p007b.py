@@ -437,7 +437,7 @@ class TestDaemonScheduling:
     supervised task exists in start(), and a tick failure is logged while
     the loop carries on (the R-W4-002 disease recurred one level up)."""
 
-    async def test_start_creates_five_supervised_tasks(self) -> None:
+    async def test_start_creates_six_supervised_tasks(self) -> None:
         async def _noop() -> None:
             return None
 
@@ -452,13 +452,14 @@ class TestDaemonScheduling:
             "_maintenance_loop",
             "_reflection_loop",
             "_allocation_loop",
+            "_watchdog_loop",
         ):
             setattr(daemon, name, _idle)
         with structlog.testing.capture_logs() as logs:
             await daemon.start()
-        assert len(daemon._tasks) == 5
+        assert len(daemon._tasks) == 6
         assert any(
-            entry["event"] == "daemon.started" and entry.get("loops") == 5
+            entry["event"] == "daemon.started" and entry.get("loops") == 6
             for entry in logs
         )
         await daemon.stop()

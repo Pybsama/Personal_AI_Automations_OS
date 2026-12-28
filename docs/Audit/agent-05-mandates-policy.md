@@ -161,7 +161,7 @@ Tool table enumerated myself: `READ_ONLY_TOOLS` (runtime_tools.py:86-97) = check
 - Trigger: any `AWAITING_HUMAN_ATTESTATION` cleared via the API/TUI/CLI.
 - Expected: per the checklist ("human attestation binding (who, what, when)"), the release should carry at least an *asserted* approver identity, mirroring the mandate's `-asserted` convention; the what and when exist (discriminator, `recorded_at`).
 - Actual: `who` is absent — not even asserted. `note` is free text and unstructured.
-- Impact: for a lineage that needed a human, the audit trail proves a human-shaped release happened but cannot attribute it; the property "nothing in the automated path calls clear_human_gate" (orchestrator.py:796-799) is enforced by call-graph discipline only, with no identity to audit against.
+- Impact: for a lineage that needed a human, the audit trail proves a human-shaped release happened but cannot attribute it; the property "nothing in the automated path calls clear_human_gate" (orchestrator.py:800-803) is enforced by call-graph discipline only, with no identity to audit against.
 - Recommended fix: add `approver_asserted: {kind, id}` to the release payload (v-payload rule permitting; ADR-0046's additive policy would need a `v` bump or a sibling field decision), and collect it at the API/TUI/CLI doors even if optional in v0.
 - Missing test: in tests/agents/test_orchestrator.py — "the release payload carries the caller-supplied approver identity verbatim".
 
