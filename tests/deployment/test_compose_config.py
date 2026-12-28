@@ -543,15 +543,27 @@ def test_paa_init_chown_matches_dockerfile_paa_uid_and_gid() -> None:
     if gid_token.isdigit():
         expected_gid = gid_token
     else:
-        groupadd_matches = re.findall(
-            rf"\bgroupadd\b[^\n]*--gid[= ](\d+)\b[^\n]*\s{re.escape(gid_token)}(?:\s|\\|$)",
-            dockerfile_text,
+        # ``groupadd`` accepts the group name and its flags in any order
+        # (``--gid 10001 paa`` and ``paa --gid 10001`` are equally legal), so
+        # the groupadd line is matched first and the ``--gid <n>`` and
+        # group-name tokens are extracted from it independently — never by
+        # assuming one rides before the other.
+        groupadd_lines = re.findall(r"\bgroupadd\b[^\n]*", dockerfile_text)
+        naming_the_group = [
+            line
+            for line in groupadd_lines
+            if re.search(rf"(?:\s|=){re.escape(gid_token)}(?:\s|\\|$)", line)
+        ]
+        assert len(naming_the_group) == 1, (
+            f"expected exactly one groupadd for group {gid_token!r} in "
+            f"Dockerfile, found {groupadd_lines!r}"
         )
-        assert len(groupadd_matches) == 1, (
-            f"expected exactly one groupadd with numeric --gid for group "
-            f"{gid_token!r} in Dockerfile, found {groupadd_matches!r}"
+        groupadd_gid_match = re.search(r"--gid[= ](\d+)\b", naming_the_group[0])
+        assert groupadd_gid_match is not None, (
+            f"groupadd for group {gid_token!r} declares no numeric --gid: "
+            f"{naming_the_group[0]!r}"
         )
-        expected_gid = groupadd_matches[0]
+        expected_gid = groupadd_gid_match.group(1)
 
     init_code = "\n".join(
         line
