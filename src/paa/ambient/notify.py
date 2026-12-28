@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from typing import Final
 
 from paa.ambient.intake import DECISION_TASK_CREATED
+from paa.ambient.producer import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_REJECTED
 from paa.ambient.schedule import in_quiet_hours
 from paa.config import AmbientSettings
 from paa.core.types import EligibilityDecidedPayload, TriggerReceivedPayload
@@ -218,7 +219,7 @@ def build_digest(
                     if approval_states is not None
                     else None
                 )
-                if state not in {"approved", "rejected"}:
+                if state not in {APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_REJECTED}:
                     pending.append(entry)
             continue
         refused.append(

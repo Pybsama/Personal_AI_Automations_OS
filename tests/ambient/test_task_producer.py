@@ -464,40 +464,45 @@ class TestAmbientTaskProducer:
         self, tmp_path: Path
     ) -> None:
         rt = await Runtime.build(Settings(home=tmp_path), enable_optional_backends=False)
-        producer = AmbientTaskProducer(templates=_registry(_template()), runtime=rt)
-        settings = _ambient_settings()
-        matcher = StaticRuleMatcher(
-            rules=(
-                TriggerRule(
-                    rule_id="tg-digest",
-                    channel="telegram",
-                    mandate_template_ref="ambient.digest",
-                    sender="111",
-                ),
+        try:
+            producer = AmbientTaskProducer(templates=_registry(_template()), runtime=rt)
+            settings = _ambient_settings()
+            matcher = StaticRuleMatcher(
+                rules=(
+                    TriggerRule(
+                        rule_id="tg-digest",
+                        channel="telegram",
+                        mandate_template_ref="ambient.digest",
+                        sender="111",
+                    ),
+                )
             )
-        )
-        trigger = _trigger("tg-e2e")
-        decision = evaluate(trigger, settings, matcher, IntakePolicy(), now=NOW)
-        assert decision.decision == DECISION_TASK_CREATED
+            trigger = _trigger("tg-e2e")
+            decision = evaluate(trigger, settings, matcher, IntakePolicy(), now=NOW)
+            assert decision.decision == DECISION_TASK_CREATED
 
-        result = await producer.create_task(trigger, decision)
-        assert result.outcome == OUTCOME_SUBMITTED
-        assert result.correlation_id is not None
+            result = await producer.create_task(trigger, decision)
+            assert result.outcome == OUTCOME_SUBMITTED
+            assert result.correlation_id is not None
 
-        lineage = await rt.ledger.read_correlation(result.correlation_id)
-        event_types = [ev.event_type for ev in lineage]
-        assert EventType.MANDATE_GRANTED in event_types
-        assert EventType.TASK_REQUESTED in event_types
+            lineage = await rt.ledger.read_correlation(result.correlation_id)
+            event_types = [ev.event_type for ev in lineage]
+            assert EventType.MANDATE_GRANTED in event_types
+            assert EventType.TASK_REQUESTED in event_types
 
-        granted = next(ev for ev in lineage if ev.event_type == EventType.MANDATE_GRANTED)
-        assert granted.payload["basis"] == MandateBasis.EXPLICIT.value
-        assert granted.payload["requester_asserted"]["kind"] == "ambient"
-        assert granted.payload["requester_asserted"]["id"] == "telegram:111"
+            granted = next(
+                ev for ev in lineage if ev.event_type == EventType.MANDATE_GRANTED
+            )
+            assert granted.payload["basis"] == MandateBasis.EXPLICIT.value
+            assert granted.payload["requester_asserted"]["kind"] == "ambient"
+            assert granted.payload["requester_asserted"]["id"] == "telegram:111"
 
-        requested = next(
-            ev for ev in lineage if ev.event_type == EventType.TASK_REQUESTED
-        )
-        assert (
-            requested.payload["request"]["goal"]
-            == "Compile the scheduled operator digest"
-        )
+            requested = next(
+                ev for ev in lineage if ev.event_type == EventType.TASK_REQUESTED
+            )
+            assert (
+                requested.payload["request"]["goal"]
+                == "Compile the scheduled operator digest"
+            )
+        finally:
+            await rt.close()
