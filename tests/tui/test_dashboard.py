@@ -304,7 +304,18 @@ def test_p006_populated_panels_render_rows() -> None:
                 "policy_reason": "low risk",
             }
         ],
-        autonomy_state={"mode": "ask", "awaiting_gates": 1, "awaiting_ids": ["12345678-x"]},
+        autonomy_state={
+            "mode": "ask",
+            "awaiting_gates": 1,
+            "awaiting": [
+                {
+                    "correlation_id": "12345678-1234-1234-1234-123456789012",
+                    "role": "policy_risk",
+                    "question": "confirm the deploy",
+                    "age_seconds": 65.0,
+                }
+            ],
+        },
         agent_monitor={"agents": ["planner", "worker"], "recent_roles": ["worker"]},
     )
     console.print(render_dashboard(snapshot))
@@ -315,6 +326,9 @@ def test_p006_populated_panels_render_rows() -> None:
     assert "semantic" in out and "total: 3" in out
     assert "AUTO_APPROVE" in out and "low risk" in out
     assert "mode: ask" in out and "awaiting gates: 1" in out
+    # The gate row surfaces the question itself, not just the id (#307).
+    assert "policy_risk: confirm the deploy" in out
+    assert "waiting 1m" in out
     assert "planner" in out and "worker" in out
     assert out.count("No data yet") == 0
 
@@ -327,7 +341,7 @@ def test_p006_one_null_panel_does_not_hide_the_others() -> None:
         attention_top=None,
         memory_browser_counts={"total": 1, "by_domain": {"semantic": 1}, "by_status": {}},
         decision_tracker=None,
-        autonomy_state={"mode": "auto", "awaiting_gates": 0, "awaiting_ids": []},
+        autonomy_state={"mode": "auto", "awaiting_gates": 0, "awaiting": []},
         agent_monitor={"agents": ["planner"], "recent_roles": []},
     )
     console.print(render_dashboard(snapshot))
@@ -405,7 +419,7 @@ def test_p006_panel_builder_isolates_a_raising_source() -> None:
     assert panels["autonomy_state"] == {
         "mode": "ask",
         "awaiting_gates": 0,
-        "awaiting_ids": [],
+        "awaiting": [],
     }
     assert panels["agent_monitor"] == {"agents": [], "recent_roles": []}
 

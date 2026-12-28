@@ -46,6 +46,7 @@ import signal
 import threading
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 import structlog
@@ -58,6 +59,7 @@ from rich.segment import ControlType
 from rich.text import Text
 
 from paa import __version__
+from paa.api.listing import open_gate_view
 from paa.core.approver import asserted_approver
 from paa.core.types import ComplexityModality, CorrelationId, EventType
 from paa.improvement.reflection import reflection_health
@@ -376,15 +378,22 @@ async def _autonomy_state(settings: Any, rt: Any) -> dict[str, Any]:
     The **count** scans every open lineage: it is a count, not a panel of
     rows, and a 50-row window would cap it at the oldest lineages exactly
     when the queue is largest — a gate parked on a recent lineage could
-    read as absent. ``awaiting_ids`` (the panel's row list) stays bounded
+    read as absent. ``awaiting`` (the panel's row list) stays bounded
     to the freshest ``_PANEL_SCAN_LIMIT`` entries, the same freshness
     window :func:`_attention_top` applies: ``open_correlations`` is
     ``updated_at`` ASC, so the freshest sit at the tail and the oldest
     must not crowd them out.
+
+    Each row carries the waiting gate's question, role and age through the
+    same read model ``GET /gates`` serves (:func:`paa.api.listing.open_gate_view`),
+    so the panel's "which questions are waiting" and the HTTP listing can
+    never disagree — the panel's data source (its own projection scan) is
+    unchanged; only what the rows say about each gate is enriched (#307).
     """
     mode = settings.policy.mode.value
     heads = await rt.ledger.open_correlations()
-    awaiting_ids: list[str] = []
+    awaiting: list[dict[str, Any]] = []
+    now = datetime.now(UTC)
     for head in heads:
         cid = _correlation_id_of(head)
         try:
@@ -394,12 +403,21 @@ async def _autonomy_state(settings: Any, rt: Any) -> dict[str, Any]:
                 "tui.project_failed", correlation_id=str(cid), error=redact(str(exc))
             )
             continue
-        if proj.phase == TaskPhase.AWAITING_HUMAN:
-            awaiting_ids.append(str(cid))
+        if proj.phase != TaskPhase.AWAITING_HUMAN:
+            continue
+        gate = await open_gate_view(rt.ledger, cid, now=now)
+        awaiting.append(
+            {
+                "correlation_id": str(cid),
+                "role": gate.role if gate is not None else "",
+                "question": gate.question if gate is not None else "",
+                "age_seconds": gate.age_seconds if gate is not None else 0.0,
+            }
+        )
     return {
         "mode": mode,
-        "awaiting_gates": len(awaiting_ids),
-        "awaiting_ids": awaiting_ids[-_PANEL_SCAN_LIMIT:],
+        "awaiting_gates": len(awaiting),
+        "awaiting": awaiting[-_PANEL_SCAN_LIMIT:],
     }
 
 

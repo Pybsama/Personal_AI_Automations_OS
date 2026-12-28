@@ -112,6 +112,7 @@ from paa.tui.chat.widgets import (
     RailFact,
 )
 from paa.tui.chat.wiring import ChatWiring
+from paa.tui.dashboard import fmt_age
 from paa.tui.theme import (
     BUILTIN_THEME_NAMES,
     DEFAULT_THEME,
@@ -252,6 +253,24 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
         display="ledger — this session's event chain",
         slash=lambda chat, argument: chat.action_show_ledger(),
         palette=lambda chat: chat.action_show_ledger,
+    ),
+    _CommandSpec(
+        name="/tasks",
+        help_text="open tasks on the ledger, newest first (#307)",
+        display="tasks — open tasks, newest first",
+        slash=lambda chat, argument: chat.show_open_tasks(),
+        palette=lambda chat: lambda: chat.run_worker(
+            chat.show_open_tasks(), exclusive=True
+        ),
+    ),
+    _CommandSpec(
+        name="/gates",
+        help_text="human gates waiting on an answer (#307)",
+        display="gates — questions waiting for a human",
+        slash=lambda chat, argument: chat.show_open_gates(),
+        palette=lambda chat: lambda: chat.run_worker(
+            chat.show_open_gates(), exclusive=True
+        ),
     ),
     _CommandSpec(
         name="/policy",
@@ -1481,6 +1500,49 @@ class ChatApp(App[None]):
             "fork — not yet in this build: the chat service has no fork API "
             "(sessions are ledger lineages; forking needs a lineage-copy "
             "primitive). Next: /new starts a fresh session."
+        )
+
+    async def show_open_tasks(self) -> None:
+        """``/tasks`` — the open tasks on the substrate's ledger (#307).
+
+        The issue's user-visible problem was that an operator had to know a
+        correlation id before they could see anything; this lists the open
+        set in the stream — id, phase, goal — so the id to act on is right
+        there. Same read model ``GET /tasks`` serves, one command.
+        """
+        tasks = await self._wiring.open_tasks()
+        if not tasks:
+            self.system_line("no open tasks — the ledger's open set is empty.")
+            return
+        lines = [
+            f"▸ {task.correlation_id[:12]}…  {task.phase}  "
+            f"{truncate_cells(task.goal, 60)}"
+            + (f"  · requester {task.requester}" if task.requester else "")
+            for task in tasks
+        ]
+        self.system_line("open tasks — newest first:\n" + "\n".join(lines))
+
+    async def show_open_gates(self) -> None:
+        """``/gates`` — the questions waiting for a human, longest first (#307).
+
+        Same read model as ``GET /gates``: the gate's id, the role that
+        asked, the question itself and how long it has waited, so the
+        operator reads the question before deciding — not just an id with
+        an age.
+        """
+        gates = await self._wiring.open_gates()
+        if not gates:
+            self.system_line(
+                "no gates waiting — nothing is parked on a human question."
+            )
+            return
+        lines = [
+            f"▸ {gate.correlation_id[:12]}…  {gate.role}: "
+            f"{truncate_cells(gate.question, 60)}  · waiting {fmt_age(gate.age_seconds)}"
+            for gate in gates
+        ]
+        self.system_line(
+            "open gates — longest-waiting first:\n" + "\n".join(lines)
         )
 
     def toggle_compact(self) -> None:
