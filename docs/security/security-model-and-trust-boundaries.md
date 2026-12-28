@@ -204,13 +204,6 @@ backend.py` `_read_capped`).
   signing.py`), but end-to-end signed-package installation through the runtime
   was not traced beyond the installer module.
 
-## Related documents
-
-- [`backend/modules-and-services.md`](../backend/modules-and-services.md) — policy, sandbox, validation internals.
-- [`modules/sandbox.md`](../modules/sandbox.md), [`modules/validation.md`](../modules/validation.md) — deep dives.
-- [`operations/configuration-and-environment.md`](../operations/configuration-and-environment.md) — `PAA_POLICY__*`, `PAA_SANDBOX__*`, `PAA_API_HOST`.
-- [`architecture/component-interactions.md`](../architecture/component-interactions.md) — trust-boundary diagram.
-
 ## Credentials in child environments
 
 The rule depends on the kind of child.
@@ -221,3 +214,18 @@ The rule depends on the kind of child.
   their manifest's allowlist, forwarded from `ctx.env_release`. Vendor CLIs commonly need an
   API key this way. Treat every allowlisted variable as fully disclosed to that agent and
   anything it spawns, and allowlist only what it needs.
+- **Pipeline package children** do receive credentials through their environment — the
+  one kind where the environment *is* the delivery channel: `RpcPipelineHost._launch`
+  builds the sandboxed child env with the capability nonces in `PAA_PIPELINE_TOKENS`
+  and the run-scoped bearer in `PAA_RUN_BEARER`
+  (`src/paa/pipelines/rpc_host.py:1385-1388`). Both are host-minted, run-scoped
+  tokens rather than ambient secrets, and those two reserved variables are the whole
+  credential surface — the rest of the child env is the empty-built sandbox allowlist
+  (§7).
+
+## Related documents
+
+- [`backend/modules-and-services.md`](../backend/modules-and-services.md) — policy, sandbox, validation internals.
+- [`modules/sandbox.md`](../modules/sandbox.md), [`modules/validation.md`](../modules/validation.md) — deep dives.
+- [`operations/configuration-and-environment.md`](../operations/configuration-and-environment.md) — `PAA_POLICY__*`, `PAA_SANDBOX__*`, `PAA_API_HOST`.
+- [`architecture/component-interactions.md`](../architecture/component-interactions.md) — trust-boundary diagram.
