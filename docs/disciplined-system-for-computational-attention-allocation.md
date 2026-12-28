@@ -4,6 +4,8 @@ Personal\_AI\_Automations--PAA 2
 
 ## **A Disciplined System for Computational Attention Allocation**
 
+> **Path note:** this document lived at `docs/A Disciplined System for Computational Attention Allocation.md` until issue #378 dropped the spaces from the two top-level spec filenames; only the name changed, not the content. Do not restore a copy at the old space-containing path.
+
 ---
 
 ## **PART 1: CORE PHILOSOPHY**
@@ -463,6 +465,12 @@ SCORE \= (0.1 × 0.3 × 1.0 × 0.5) / (2 × 0.0 × 0.01) \= 0.015 / tiny \= MODE
 ### **Task Queue: Attention-Driven**
 
 Instead of a generic todo list, the system maintains a **dynamically sorted task queue** based on attention scores:
+
+> **Status in this repository (issue #309):** the scoring exists as an off-by-default consumer,
+> `AllocatorSettings.enabled` in `paa.context.allocator`, and that stream has never carried traffic.
+> The TUI's `attention_top` panel and the same field in `GET /health` exist but render no data
+> until the `workers:alloc` stream carries traffic, so the listing below is the design, not a
+> view a user can open today.
 
 ACTIVE QUEUE (today)  
   \[1\] Review and finalize startup pitch (score: 24.1)  
