@@ -274,7 +274,7 @@ One install action, one fresh lineage, seven stages
    before any byte is read — `_resolve_git`, `:557`), a signed `.paapkg`
    unpacked through the hardened loader, or — since C9.1 — a **hub**
    listing (`hub:<name>[@<version>]` with `--hub <dir-or-url>`;
-   `_resolve_hub_source`, `:706`). Host-side git runs with literal
+   `_resolve_hub_source`, `:730`). Host-side git runs with literal
    argv, an allowlisted environment and a wall budget (`_run_git`,
    `:503`). The hub resolves the version FIRST — newest satisfiable,
    the index entry's own `requires_paa` restatement the first filter,
@@ -340,7 +340,7 @@ transport) are documented in [`authoring.md`](authoring.md).
 
 ## The one-call doors and the CLI
 
-`install_pipeline_package` (`pipelines/packages.py:1120`) is the single
+`install_pipeline_package` (`pipelines/packages.py:1144`) is the single
 driver — the CLI's door and the tests' door are the same function, so both
 leave identical rows and identical staging. The terminal surface is
 `paa pipeline install <dir|git-url> [--ref <sha|tag>] [--allow-unverified]`
