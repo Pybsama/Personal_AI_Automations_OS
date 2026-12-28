@@ -241,8 +241,19 @@ class Database:
             await self.close()
             raise
 
-        log.info(
-            "database.connected",
+        # Reported through the never-raising reporter (issue #379): this is
+        # the one log write ``_connect()`` makes after both the write
+        # connection and every reader are open, and it sits outside both
+        # cleanup blocks above — so a write whose stream is already gone
+        # (the harness that stopped reading the doctor's output between
+        # ``database.schema_applied`` and here) used to raise EPIPE out of
+        # ``connect()`` with the whole pool still held, and
+        # ``Runtime.build`` calls ``connect()`` before the F12 try that
+        # would have closed the substrate. Five connections times their
+        # non-daemon aiosqlite worker threads then block
+        # ``threading._shutdown`` forever. The connect report is not the
+        # thing that may prevent the connect.
+        _report_connect_success(
             path=str(self._path),
             schema_version=SCHEMA_VERSION,
             read_pool=self._read_pool_size,
@@ -740,6 +751,31 @@ class _SqliteMigrationTransport:
         migrating — which SQLite already does, by waiting.
         """
         return None
+
+
+def _report_connect_success(**details: Any) -> None:
+    """Log that the substrate is connected — and never raise doing it.
+
+    The connect-side twin of the close-side guards (issue #379): the log
+    write goes to the same stream the process boots on, and that stream can
+    already be gone — a black-box verification harness that stopped reading
+    the CLI's output leaves the next log write raising
+    :class:`BrokenPipeError`. Raised from the *end* of ``_connect()``, that
+    exception escapes with the write connection and every reader still
+    open (``Runtime.build`` awaits ``connect()`` before the try that would
+    close the substrate on failure), and aiosqlite's worker threads are
+    non-daemon, so the interpreter blocks forever in
+    ``threading._shutdown`` and the process never terminates. The report is
+    made — a connected database is worth a line — but reporting it must
+    never become the thing that breaks a connect that succeeded.
+    """
+    try:
+        log.info("database.connected", **details)
+    except Exception:
+        # The stream itself is gone — there is nowhere left to report to,
+        # and the pool this connect just opened has to survive the raise
+        # it must not make.
+        return
 
 
 class _suppress_close_errors:

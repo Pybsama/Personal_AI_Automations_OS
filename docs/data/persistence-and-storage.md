@@ -28,7 +28,7 @@ Settings (`src/paa/config.py:79`):
 **`Database`** is an async SQLite access layer:
 - Single write connection guarded by `asyncio.Lock`; `BEGIN IMMEDIATE`
   transactions (`transaction()`, `database.py:370`).
-- Pooled read-only connections (size 4) via `_reader()` (`database.py:499`).
+- Pooled read-only connections (size 4) via `_reader()` (`database.py:520`).
 - WAL mode; applies `schema_sqlite.sql` idempotently on `connect()`
   (`database.py:183`).
 - `close()` runs `PRAGMA wal_checkpoint(TRUNCATE)` so a single `.db` file copy
@@ -42,7 +42,7 @@ Configuration: `StorageSettings.sqlite_path` (default `~/.paa/state/paa.db`),
 postgres_dsn` (used only when `backend_relational == "postgres"`).
 
 Failure: `transaction()`/`_reader()` raise `StorageError` if not connected
-(`database.py:366`/`:499`). Schema DDL failure raises `StorageError` with
+(`database.py:387`/`:520`). Schema DDL failure raises `StorageError` with
 substrate="sqlite" (`database.py`).
 
 **Consumers:** `LedgerStore`, `RecoveryEngine`, cold lake signals/artifacts,
