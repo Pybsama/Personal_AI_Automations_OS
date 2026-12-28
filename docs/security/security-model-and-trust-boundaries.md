@@ -210,3 +210,14 @@ backend.py` `_read_capped`).
 - [`modules/sandbox.md`](../modules/sandbox.md), [`modules/validation.md`](../modules/validation.md) — deep dives.
 - [`operations/configuration-and-environment.md`](../operations/configuration-and-environment.md) — `PAA_POLICY__*`, `PAA_SANDBOX__*`, `PAA_API_HOST`.
 - [`architecture/component-interactions.md`](../architecture/component-interactions.md) — trust-boundary diagram.
+
+## Credentials in child environments
+
+The rule depends on the kind of child.
+
+- **MCP servers and skills** never receive credentials through their environment. The
+  environment is readable by all code in the process and inherited by its children.
+- **Agent CLI children** (the ACP and command adapters) do receive the environment named by
+  their manifest's allowlist, forwarded from `ctx.env_release`. Vendor CLIs commonly need an
+  API key this way. Treat every allowlisted variable as fully disclosed to that agent and
+  anything it spawns, and allowlist only what it needs.
