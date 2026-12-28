@@ -337,6 +337,7 @@ TOOL = {
     "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}},
     "outputSchema": {"type": "object", "properties": {"echoed": {"type": "string"}},
                      "required": ["echoed"]},
+    "annotations": {"readOnlyHint": True, "destructiveHint": False},
 }
 
 def send(obj):
