@@ -672,7 +672,7 @@ CLAUDE_CODE = HarnessBinding(
 #:
 #: 2026-12-23 addendum (updated 2026-12-28, Issue #421), per ADR-0060 §5
 #: (facts are verified per installed version, and this comment is the
-#: verification record): ``_codex_argv`` carries an opt-in branch for
+#: verification record): ``_codex_argv`` guards and rejects
 #: ``context.approve_for_me`` (``--approve-for-me``). That flag's presence
 #: in the installed codex-cli 0.179.0 help has NOT been re-verified:
 #: neither the 2026-12-23 environment nor the 2026-12-28 environment had a
