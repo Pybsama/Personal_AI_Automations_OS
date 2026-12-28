@@ -1605,3 +1605,19 @@ class TestMcpAnnotationRiskDerivation:
         from paa.skills.adapters.mcp import _risk_profile_from_annotations
 
         assert _risk_profile_from_annotations(annotations) == pytest.approx(expected)
+
+def test_a_line_longer_than_the_cap_with_no_newline_ends_the_session() -> None:
+    """Issue #278: an agent that streams without a newline cannot grow the buffer.
+
+    The cap is the 4 MiB content cap the client already applies to a
+    Content-Length body. Past it the read raises, so the read loop fails the
+    session instead of buffering forever.
+    """
+    from paa.skills.adapters.mcp import MCPClient
+
+    client = object.__new__(MCPClient)
+    client._buffer = bytearray(b"x" * (4 * 1024 * 1024 + 1))
+    client._cl_state = None
+    client._cl_length = 0
+    with pytest.raises(ConnectionError):
+        client._next_payload()
