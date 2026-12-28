@@ -70,10 +70,14 @@ class TestSchedulerValidation:
             ThreadScheduler(harness_limits={"codex": 0})
         assert exc.value.details["reason"] == "INVALID_CONCURRENCY_LIMIT"
 
-    def test_harness_limit_fallback(self) -> None:
+    def test_harness_limit_fallback_and_strip(self) -> None:
         scheduler = ThreadScheduler(default_harness_limit=2, harness_limits={"codex": 3})
         assert scheduler.harness_limit("codex") == 3
+        assert scheduler.harness_limit(" codex ") == 3
         assert scheduler.harness_limit("claude") == 2
+        with pytest.raises(ThreadError) as exc:
+            scheduler.harness_limit("   ")
+        assert exc.value.details["reason"] == "INVALID_HARNESS_ID"
 
     def test_duplicate_segment_id_rejected(self, tmp_path: Path) -> None:
         repo = _init_repo(tmp_path / "repo")
@@ -108,6 +112,35 @@ class TestSchedulerValidation:
         with pytest.raises(ThreadError) as exc:
             asyncio.run(scheduler.run_segment(ScheduledSegment("a", "codex", repo, " "), noop))
         assert exc.value.details["reason"] == "SUMMARY_REQUIRED"
+
+    @pytest.mark.parametrize("bad_id", ["../escape", "..", ".", "a/b", "a\\b"])
+    def test_segment_id_traversal_and_separators_rejected(
+        self, tmp_path: Path, bad_id: str
+    ) -> None:
+        repo = _init_repo(tmp_path / "repo")
+        scheduler = ThreadScheduler(worktree_root=tmp_path / "wt")
+
+        async def noop(seg: ScheduledSegment, wt: Path) -> None:
+            return None
+
+        with pytest.raises(ThreadError) as exc:
+            asyncio.run(scheduler.run_segment(ScheduledSegment(bad_id, "codex", repo, "s"), noop))
+        assert exc.value.details["reason"] == "INVALID_SEGMENT_ID"
+
+    def test_whitespace_padded_segment_id_uses_stripped_path(self, tmp_path: Path) -> None:
+        repo = _init_repo(tmp_path / "repo")
+        wt_root = tmp_path / "wt"
+        scheduler = ThreadScheduler(worktree_root=wt_root)
+
+        async def runner(seg: ScheduledSegment, wt: Path) -> None:
+            _commit_file(wt, "ok.txt", "ok\n", seg.summary)
+
+        result = asyncio.run(
+            scheduler.run_segment(ScheduledSegment("  seg-ok  ", "codex", repo, "padded"), runner)
+        )
+        assert result.status == "proposed"
+        assert result.segment_id == "seg-ok"
+        assert result.worktree_path == (wt_root / "seg-ok").resolve()
 
     def test_missing_worktree_path_and_root_fails_segment(self, tmp_path: Path) -> None:
         repo = _init_repo(tmp_path / "repo")
@@ -221,16 +254,29 @@ class TestSchedulerConcurrencyAndMergeGate:
 
         in_validator_a = 0
         peak_validator_a = 0
+        a_entered = asyncio.Event()
+        b_entered = asyncio.Event()
+        cross_repo_overlap = False
 
         async def validator_a(proposal: MergeProposal) -> ValidatorOutcome:
-            nonlocal in_validator_a, peak_validator_a
+            nonlocal in_validator_a, peak_validator_a, cross_repo_overlap
             in_validator_a += 1
             peak_validator_a = max(peak_validator_a, in_validator_a)
+            a_entered.set()
             try:
+                await asyncio.wait_for(b_entered.wait(), timeout=2.0)
+                cross_repo_overlap = True
                 await asyncio.sleep(0.05)
                 return ValidatorOutcome("check-a", True, "ok")
             finally:
                 in_validator_a -= 1
+
+        async def validator_b(proposal: MergeProposal) -> ValidatorOutcome:
+            nonlocal cross_repo_overlap
+            b_entered.set()
+            await asyncio.wait_for(a_entered.wait(), timeout=2.0)
+            cross_repo_overlap = True
+            return ValidatorOutcome("check-b", True, "ok")
 
         async def runner(seg: ScheduledSegment, wt: Path) -> None:
             _commit_file(wt, f"{seg.segment_id}.txt", "data\n", seg.summary)
@@ -238,11 +284,12 @@ class TestSchedulerConcurrencyAndMergeGate:
         segments = [
             ScheduledSegment("a1", "codex", repo_a, "a1", validators=(validator_a,)),
             ScheduledSegment("a2", "codex", symlink_a, "a2", validators=(validator_a,)),
-            ScheduledSegment("b1", "codex", repo_b, "b1"),
+            ScheduledSegment("b1", "codex", repo_b, "b1", validators=(validator_b,)),
         ]
         results = asyncio.run(scheduler.run(segments, runner))
 
         assert peak_validator_a == 1
+        assert cross_repo_overlap is True
         assert [r.status for r in results] == ["proposed", "proposed", "proposed"]
 
     def test_apply_approved_requires_approval_and_merges_under_lock(

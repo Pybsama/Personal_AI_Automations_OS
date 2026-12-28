@@ -15,7 +15,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from paa.thread.engine import create_worktree
 from paa.thread.errors import ThreadError
@@ -61,7 +61,7 @@ class ScheduledSegmentResult:
     target_repo: Path
     worktree_path: Path | None
     branch: str
-    status: str
+    status: Literal["proposed", "failed"]
     proposal: MergeProposal | None = None
     error: str | None = None
 
@@ -80,6 +80,32 @@ def _require_positive_limit(value: int, *, label: str) -> int:
     return value
 
 
+def _validate_harness_id(harness_id: str) -> str:
+    key = harness_id.strip()
+    if not key:
+        raise ThreadError(
+            "harness_id must be non-empty",
+            reason="INVALID_HARNESS_ID",
+        )
+    return key
+
+
+def _validate_segment_id(segment_id: str) -> str:
+    key = segment_id.strip()
+    if not key:
+        raise ThreadError(
+            "segment_id must be non-empty",
+            reason="INVALID_SEGMENT_ID",
+        )
+    if "/" in key or "\\" in key or key in {".", ".."} or ".." in Path(key).parts:
+        raise ThreadError(
+            f"segment_id {key!r} must not contain path separators or traversal",
+            reason="INVALID_SEGMENT_ID",
+            segment_id=key,
+        )
+    return key
+
+
 class ThreadScheduler:
     """Fan out thread segments across worktrees with bounded harness concurrency.
 
@@ -87,6 +113,10 @@ class ThreadScheduler:
     the same harness (even across different manifests) never exceed that
     harness's cap. Repository-mutating worktree creation and merge-gate calls
     are serialized per resolved ``target_repo`` path.
+
+    Instances are bound to a single running event loop because the per-harness
+    ``asyncio.Semaphore`` and per-repo ``asyncio.Lock`` caches are created
+    lazily on first use.
     """
 
     def __init__(
@@ -122,13 +152,15 @@ class ThreadScheduler:
 
     def harness_limit(self, harness_id: str) -> int:
         """Return the effective concurrency limit for ``harness_id``."""
-        return self._harness_limits.get(harness_id, self._default_harness_limit)
+        key = _validate_harness_id(harness_id)
+        return self._harness_limits.get(key, self._default_harness_limit)
 
     def _semaphore_for(self, harness_id: str) -> asyncio.Semaphore:
-        sem = self._harness_semaphores.get(harness_id)
+        key = _validate_harness_id(harness_id)
+        sem = self._harness_semaphores.get(key)
         if sem is None:
-            sem = asyncio.Semaphore(self.harness_limit(harness_id))
-            self._harness_semaphores[harness_id] = sem
+            sem = asyncio.Semaphore(self.harness_limit(key))
+            self._harness_semaphores[key] = sem
         return sem
 
     def repo_lock(self, target_repo: Path) -> asyncio.Lock:
@@ -147,29 +179,33 @@ class ThreadScheduler:
             raise ThreadError(
                 "segment has no worktree_path and scheduler has no worktree_root",
                 reason="WORKTREE_PATH_REQUIRED",
-                segment_id=segment.segment_id,
+                segment_id=segment.segment_id.strip(),
             )
-        return self._worktree_root / segment.segment_id
+        segment_id = _validate_segment_id(segment.segment_id)
+        root = self._worktree_root.resolve()
+        candidate = (root / segment_id).resolve()
+        if not candidate.is_relative_to(root):
+            raise ThreadError(
+                f"segment_id {segment_id!r} escapes worktree_root",
+                reason="INVALID_SEGMENT_ID",
+                segment_id=segment_id,
+            )
+        return candidate
 
     async def run_segment(
         self,
         segment: ScheduledSegment,
         runner: SegmentRunner,
     ) -> ScheduledSegmentResult:
-        """Execute one segment in an isolated worktree and report to merge_gate."""
-        segment_id = segment.segment_id.strip()
-        harness_id = segment.harness_id.strip()
-        if not segment_id:
-            raise ThreadError(
-                "segment_id must be non-empty",
-                reason="INVALID_SEGMENT_ID",
-            )
-        if not harness_id:
-            raise ThreadError(
-                "harness_id must be non-empty",
-                reason="INVALID_HARNESS_ID",
-                segment_id=segment_id,
-            )
+        """Execute one segment in an isolated worktree and report to merge_gate.
+
+        Worktrees created for a segment are intentionally retained on failure
+        or cancellation (matching :func:`paa.thread.engine.create_worktree`'s
+        contract) so they can be inspected or swept later by
+        :meth:`paa.thread.engine.ThreadEngine.prune_orphan_worktrees`.
+        """
+        segment_id = _validate_segment_id(segment.segment_id)
+        harness_id = _validate_harness_id(segment.harness_id)
         if not segment.summary.strip():
             raise ThreadError(
                 "segment summary must be non-empty",
