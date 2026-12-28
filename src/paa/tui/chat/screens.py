@@ -1632,6 +1632,8 @@ class ToolConfirmModal(ModalScreen[bool]):
         self._args_preview = args_preview
 
     def compose(self) -> ComposeResult:
+        from paa.tui.chat.render import sanitize
+
         yield VerticalScroll(
             Static(Text("TOOL CONFIRMATION", style="bold"), id="tool-confirm-title"),
             Static(Text(self._tool, style="bold"), id="tool-confirm-tool"),
@@ -1639,7 +1641,11 @@ class ToolConfirmModal(ModalScreen[bool]):
                 Text(self._reason or "the session's policy asks for confirmation"),
                 id="tool-confirm-reason",
             ),
-            Static(Text(self._args_preview), id="tool-confirm-args"),
+            Static(
+                Text("shown locally only — not stored in the ledger", style="dim"),
+                id="tool-confirm-note",
+            ),
+            Static(Text(sanitize(self._args_preview)), id="tool-confirm-args"),
             Static(
                 Text("y — allow   n / Esc — deny", style="dim"),
                 id="tool-confirm-keys",

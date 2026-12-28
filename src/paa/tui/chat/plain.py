@@ -606,12 +606,13 @@ class PlainChat:
         any read error is a refusal: a prompt that cannot be answered
         must not silently approve.
         """
-        from paa.coder.journal import args_preview_redacted
+        from paa.coder.journal import args_for_display
 
         self._print_dim(
             f"? {tool} wants to run — {reason or 'policy asks for confirmation'}"
         )
-        self._print_dim(f"  args: {args_preview_redacted(tool, args)}")
+        shown = sanitize(args_for_display(tool, args))
+        self._print_dim(f"  args (shown locally only — not stored): {shown}")
         self._write_raw("  allow? [y/N] ")
         try:
             answer = await asyncio.to_thread(input)
