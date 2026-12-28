@@ -401,9 +401,9 @@ class TestTheNamedSkipVocabulary:
     """A-010 (live CI evidence: run 49365261397, job 151923072878).
 
     The shipped pull_request path failed raw in two real cases. (1) BOOTSTRAP:
-    the trusted checkout is the event-time tip of the base branch, so the pull
-    request that INTRODUCES the action cannot run it -- its base predates it
-    and GitHub dies with "Can't find 'action.yml' ... under
+    the trusted checkout is the live head of the base repository's default branch,
+    so the pull request that INTRODUCES the action cannot run it -- its base
+    predates it and GitHub dies with "Can't find 'action.yml' ... under
     'paa-verify-trusted/.github/actions/paa-verify'". (2) EVERY ordinary PR of
     this bundle-less repo carries no attested-bundle/ in its tree, and the
     shipped design failed it closed -- a check that is ALWAYS red is a

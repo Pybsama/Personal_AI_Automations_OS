@@ -340,6 +340,7 @@ class TestBundleVerifyTrustedCheckoutRef:
     def test_never_checks_out_stale_or_pr_controlled_ref(self):
         step = self._checkout_step_code()
         for forbidden in (
+            "repository:",
             "github.event.pull_request",
             "github.head_ref",
             "github.base_ref",
