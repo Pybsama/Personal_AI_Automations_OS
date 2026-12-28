@@ -515,14 +515,14 @@ def test_paa_init_chown_matches_dockerfile_paa_uid_and_gid() -> None:
     without the other, ``paa`` loses write access to its own state directory
     and crash-loops with ``PermissionError`` at boot (issue #364).
     """
-    dockerfile_lines = [
+    dockerfile_text = "\n".join(
         line
         for line in (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
         if not line.lstrip().startswith("#")
-    ]
+    )
     useradd_matches = re.findall(
         r"^\s*(?:RUN\s+|&&\s*)useradd\b([^\n]*)",
-        "\n".join(dockerfile_lines),
+        dockerfile_text,
         re.MULTILINE,
     )
     assert len(useradd_matches) == 1, (
@@ -544,8 +544,8 @@ def test_paa_init_chown_matches_dockerfile_paa_uid_and_gid() -> None:
         expected_gid = gid_token
     else:
         groupadd_matches = re.findall(
-            rf"\bgroupadd\b[^\n]*--gid[= ](\d+)\s+{re.escape(gid_token)}\b",
-            "\n".join(dockerfile_lines),
+            rf"\bgroupadd\b[^\n]*--gid[= ](\d+)\b[^\n]*\s{re.escape(gid_token)}(?:\s|\\|$)",
+            dockerfile_text,
         )
         assert len(groupadd_matches) == 1, (
             f"expected exactly one groupadd with numeric --gid for group "
