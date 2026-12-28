@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict
 
 from paa.attest.bundle import read_manifest
 from paa.attest.verify import VerificationResult, read_section
-from paa.evals.harnesses import HarnessAdapter, get_adapter
+from paa.evals.harnesses import HarnessAdapter, get_adapter, parse_reported_version
 from paa.evals.tasks import EvalError
 from paa.observe.bundle import ObserveBundle, read_bundle
 from paa.recorder.core import RecordOutcome
@@ -182,6 +182,53 @@ def _git_items(git: Any, workspace: str) -> tuple[Item, Item]:
     return identity, changes
 
 
+_VERSION_FLAGS: frozenset[str] = frozenset({"--version", "-V"})
+
+
+def _is_version_invocation(harness_argv: list[str]) -> bool:
+    """True when the recorded command itself asked the binary for its version."""
+    args = harness_argv[1:]
+    if not args:
+        return False
+    return args[0] == "version" or any(arg in _VERSION_FLAGS for arg in args)
+
+
+def _harness_version_label(
+    harness_argv: list[str],
+    outcome: RecordOutcome,
+    bundle: ObserveBundle | None,
+) -> str:
+    """Honest version qualifier for an unregistered wrapped command (#326).
+
+    Distinguishes three states without probing the binary or scraping
+    arbitrary session logs:
+    - a version-query invocation (``--version``, ``-V``, or ``version``)
+      that exited 0 with a parseable ``X.Y.Z`` token reports
+      ``observed version <X.Y.Z>``;
+    - a version-query invocation whose exit failed or whose output held no
+      parseable ``X.Y.Z`` token reports ``version could not be determined``;
+    - any other wrapped command keeps ``version unclaimed``.
+    """
+    if not _is_version_invocation(harness_argv):
+        return "version unclaimed"
+    result = outcome.result
+    if result.exit_code != 0:
+        return "version could not be determined"
+    stdout = result.stdout
+    stderr = result.stderr
+    if not stdout and not stderr and bundle is not None:
+        if bundle.transcript_stdout is not None:
+            stdout = bundle.transcript_stdout.text
+        if bundle.transcript_stderr is not None:
+            stderr = bundle.transcript_stderr.text
+    output = "\n".join(part for part in (stdout, stderr) if part).strip()
+    try:
+        observed = parse_reported_version(output)
+    except ValueError:
+        return "version could not be determined"
+    return f"observed version {observed}"
+
+
 def from_record_outcome(
     outcome: RecordOutcome,
     *,
@@ -294,8 +341,9 @@ def from_record_outcome(
     if not harness_argv and bundle is not None:
         harness_argv = list(bundle.command)
     if harness_argv:
+        version_label = _harness_version_label(harness_argv, outcome, bundle)
         item5 = _fact(
-            f"{harness_argv[0]} (unregistered command; version unclaimed) · {sandbox}"
+            f"{harness_argv[0]} (unregistered command; {version_label}) · {sandbox}"
         )
     else:
         item5 = _absent("no harness command recorded")
