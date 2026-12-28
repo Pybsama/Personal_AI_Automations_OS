@@ -457,15 +457,15 @@ class AcpClient:
         method = message.get("method")
         if method is None:
             message_id = message.get("id")
-            # Only scalar ids can key _pending; an unhashable id is a malformed
-            # reply and must not raise out of the read loop.
-            if not isinstance(message_id, (int, str)):
+            # Only int ids can key _pending (this client mints ints); a bool,
+            # str, or unhashable id is malformed — dropped, never raised (#277).
+            if not isinstance(message_id, int) or isinstance(message_id, bool):
                 log.warning("acp.client.malformed_reply_id")
                 return
             future = self._pending.pop(message_id, None)
             if future is not None and not future.done():
                 future.set_result(message)
-            elif message_id is not None:
+            else:
                 log.warning("acp.client.unknown_response_id", id=message_id)
             return
         if "id" in message:

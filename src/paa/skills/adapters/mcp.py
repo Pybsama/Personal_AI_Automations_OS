@@ -475,11 +475,15 @@ class MCPClient:
             return
 
         message_id = message.get("id")
-        # Only scalar ids can key _pending. A notification has none, and an
-        # unhashable id is malformed; neither may reach the pending-table pop.
-        if not isinstance(message_id, (int, str)):
+        if message_id is None:
             # A notification or a server-initiated request. This client does not
             # service server requests; ignore rather than misroute.
+            return
+        # Only int ids can key _pending (this client mints ints); a bool, str,
+        # or unhashable id is malformed — logged and dropped, never raised out
+        # of the read loop (#277).
+        if not isinstance(message_id, int) or isinstance(message_id, bool):
+            log.warning("skills.mcp.malformed_reply_id")
             return
         future = self._pending.pop(message_id, None)
         if future is None:
