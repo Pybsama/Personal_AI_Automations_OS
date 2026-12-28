@@ -243,12 +243,13 @@ class SkillRegistry:
                         contract.skill_name,
                     ),
                 )
-                log.info(
-                    "skills.registry.upgraded",
-                    skill=contract.skill_name,
-                    from_version=str(existing["version"]),
-                    to_version=contract.version,
-                )
+                if str(existing["version"]) != contract.version:
+                    log.info(
+                        "skills.registry.upgraded",
+                        skill=contract.skill_name,
+                        from_version=str(existing["version"]),
+                        to_version=contract.version,
+                    )
         return contract
 
     # -- reads -------------------------------------------------------------
