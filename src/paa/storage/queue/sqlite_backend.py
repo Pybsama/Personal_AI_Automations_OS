@@ -615,7 +615,13 @@ class SqliteMessageQueue(MessageQueue):
                         to_iso(now),
                     ),
                 )
-        except UniqueViolation:
+        except UniqueViolation as exc:
+            detail = str(exc)
+            is_live_correlation = "uq_queue_live_correlation" in detail or (
+                "queue_messages.stream" in detail and "queue_messages.correlation_id" in detail
+            )
+            if not is_live_correlation:
+                raise
             # Concurrent insert won the partial unique index race (e.g.
             # PostgreSQL READ COMMITTED). The transaction has already rolled
             # back cleanly; suppress as already present.

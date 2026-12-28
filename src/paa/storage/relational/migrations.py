@@ -2569,6 +2569,38 @@ def _market_kind_step(table: str, column: str) -> MigrationStep:
 # ---------------------------------------------------------------------------
 QUEUE_LIVE_CORRELATION_INDEX: Final = "uq_queue_live_correlation"
 
+_DUPLICATE_LIVE_QUEUE_CORRELATIONS_SQL: Final = (
+    "SELECT stream, correlation_id, COUNT(*) AS cnt "
+    "FROM queue_messages "
+    "WHERE correlation_id IS NOT NULL AND status IN ('ready', 'claimed') "
+    "GROUP BY stream, correlation_id "
+    "HAVING COUNT(*) > 1 "
+    "ORDER BY cnt DESC, stream, correlation_id "
+    "LIMIT 20"
+)
+
+
+async def _check_no_duplicate_live_queue_correlations(
+    conn: TransactionConnection,
+) -> None:
+    """Fail loudly with remediation guidance if live duplicate rows exist."""
+    async with conn.execute(_DUPLICATE_LIVE_QUEUE_CORRELATIONS_SQL) as cur:
+        rows = list(await cur.fetchall())
+    if not rows:
+        return
+    sample = ", ".join(
+        f"(stream={row['stream']!r}, correlation_id={row['correlation_id']!r}, "
+        f"count={row['cnt']})"
+        for row in rows
+    )
+    msg = (
+        f"cannot create {QUEUE_LIVE_CORRELATION_INDEX}: found duplicate live "
+        f"(ready/claimed) rows in queue_messages for (stream, correlation_id): "
+        f"{sample}. Deduplicate or transition extra live rows to 'done'/'dead' "
+        "in queue_messages before re-running migration v11."
+    )
+    raise RuntimeError(msg)
+
 
 def _queue_live_correlation_index_step(table: str, column: str) -> MigrationStep:
     """Create the partial unique index guarding live queue correlations (v11).
@@ -2600,6 +2632,7 @@ def _queue_live_correlation_index_step(table: str, column: str) -> MigrationStep
                         ")"
                     ),
                     guard_params=(index,),
+                    python=_check_no_duplicate_live_queue_correlations,
                     statements=(
                         f"CREATE UNIQUE INDEX IF NOT EXISTS {index} "
                         f"ON {table}(stream, {column}) "
@@ -2614,6 +2647,7 @@ def _queue_live_correlation_index_step(table: str, column: str) -> MigrationStep
                     guard=pg_guard,
                     guard_params=(index,),
                     schema_scoped=True,
+                    python=_check_no_duplicate_live_queue_correlations,
                     statements=(
                         f"CREATE UNIQUE INDEX IF NOT EXISTS {index} "
                         f"ON {SCHEMA_PLACEHOLDER}.{table}(stream, {column}) "

@@ -4,8 +4,7 @@ The load-bearing test in this file is ``test_concurrent_claims_deliver_each
 _message_exactly_once``. Everything else verifies a behaviour you would notice
 was broken; that one verifies a behaviour that breaks *only under concurrency*,
 which is where a queue is both hardest to get right and most expensive to get
-wrong.
-"""
+wrong."""
 
 from __future__ import annotations
 
@@ -32,6 +31,7 @@ from paa.storage.queue import (
 from paa.storage.queue.base import CONTROL_PLANE_STREAMS, LockUnavailableError
 from paa.storage.relational.connection import Result
 from paa.storage.relational.database import Database, dumps, to_iso, utc_now
+from paa.storage.relational.errors import UniqueViolation
 
 WORKERS = StreamName.WORKERS_ALLOC
 
@@ -1279,8 +1279,6 @@ async def test_live_correlation_partial_unique_index_rejects_duplicates(
     queue: SqliteMessageQueue,
 ) -> None:
     """``uq_queue_live_correlation`` enforces one live row per (stream, cid)."""
-    from paa.storage.relational.errors import UniqueViolation
-
     cid = uuid.uuid4()
     first = await queue.enqueue(WORKERS, {"attempt": 1}, correlation_id=cid)
     with pytest.raises(UniqueViolation):
@@ -1323,8 +1321,6 @@ async def test_requeue_if_absent_suppresses_unique_violation_race(
     queue: SqliteMessageQueue, db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A ``UniqueViolation`` on insert (Postgres race) returns ``None``."""
-    from paa.storage.relational.errors import UniqueViolation
-
     cid = uuid.uuid4()
     orig_tx = db.transaction
 
@@ -1340,9 +1336,7 @@ async def test_requeue_if_absent_suppresses_unique_violation_race(
                 )
             return self._inner.execute(sql, params)
 
-    import contextlib
-
-    @contextlib.asynccontextmanager
+    @asynccontextmanager
     async def _racing_tx():
         async with orig_tx() as conn:
             yield _RaceConn(conn)
@@ -1350,4 +1344,58 @@ async def test_requeue_if_absent_suppresses_unique_violation_race(
     monkeypatch.setattr(db, "transaction", _racing_tx)
     result = await queue.requeue_if_absent(WORKERS, {"n": 1}, correlation_id=cid)
     assert result is None
+
+
+async def test_requeue_if_absent_reraises_unrelated_unique_violation(
+    queue: SqliteMessageQueue, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unrelated ``UniqueViolation`` (e.g. PK collision) is NOT swallowed."""
+    cid = uuid.uuid4()
+    orig_tx = db.transaction
+
+    class _PkCollisionConn:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def execute(self, sql: str, params: tuple[object, ...] = ()) -> Any:
+            if "INSERT INTO queue_messages" in sql:
+                raise UniqueViolation(
+                    "UNIQUE constraint failed: queue_messages.id",
+                    substrate="sqlite",
+                )
+            return self._inner.execute(sql, params)
+
+    @asynccontextmanager
+    async def _colliding_tx():
+        async with orig_tx() as conn:
+            yield _PkCollisionConn(conn)
+
+    monkeypatch.setattr(db, "transaction", _colliding_tx)
+    with pytest.raises(UniqueViolation, match=r"queue_messages\.id"):
+        await queue.requeue_if_absent(WORKERS, {"n": 1}, correlation_id=cid)
+
+
+async def test_null_correlation_notifications_coexist_with_live_row(
+    queue: SqliteMessageQueue,
+) -> None:
+    """Notifications with ``correlation_id=None`` never collide with live rows."""
+    cid = uuid.uuid4()
+    live = await queue.enqueue(
+        StreamName.ORCHESTRATOR_CORE,
+        {"kind": "goal"},
+        correlation_id=cid,
+    )
+    notify = await queue.enqueue(
+        StreamName.ORCHESTRATOR_CORE,
+        {"kind": "attention_allocation", "correlation_id": str(cid)},
+        correlation_id=None,
+    )
+    assert notify.id != live.id
+    notify_two = await queue.enqueue(
+        StreamName.ORCHESTRATOR_CORE,
+        {"kind": "attention_allocation", "correlation_id": str(cid)},
+        correlation_id=None,
+    )
+    assert notify_two.id != notify.id
+
 
