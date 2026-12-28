@@ -47,7 +47,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 7. **Sandboxed adapter**: replay-at-seq-1, PROPOSED-before-effect, cancelled/failed shielded rows, result-shape fold, bounded summary/metrics.
 8. **Conformance**: all seven runners plus `installed_conformance`; every n/a row's honesty reason; `every_builtin_conformance` gap rows; `NAMED_CONFORMANCE_RUNNERS` door.
 9. **Packages/publish**: install flow all seven stages; git pinned-ref resolution incl. moving-branch refusal; hub vouch check (entry signature → served-manifest agreement); `_check_packaged_manifest` identity cross-checks; uninstall-on-RED/unapproved zero-trace path; `_stage` overwrite; publish flow (key generation/0600, signing, compatibility floor, local-hub-only).
-10. **Recovery interplay**: `ReplayView` fold → `recovery.py` ceiling (`attempts >= max_attempts`) → requeue; `ledger/replay.py:220` attempts-increment rule; `builtin.py` retry-attempt restart on resume.
+10. **Recovery interplay**: `ReplayView` fold → `recovery.py` ceiling (`attempts >= max_attempts`) → requeue; `ledger/replay.py:271` attempts-increment rule; `builtin.py` retry-attempt restart on resume.
 11. **Cross-checks of wave-1 findings**: agent-03 F-03-04 and agent-02 F-02-02 verified from the pipelines side (see F-15-03, F-15-04).
 
 ## Findings
@@ -99,7 +99,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed (mechanism code-traced end-to-end; trigger requires a deterministic pre-critique failure)
 - Category: correctness / recovery
 - Component: pipelines.builtin + ledger.replay/recovery interplay
-- Location: src/paa/pipelines/builtin.py:1014-1024 (`for attempt in range(self._max_step_retries + 1)` — restarts at 0 every drive); src/paa/ledger/replay.py:220 (`attempts` increments only on *new* EXECUTION_STARTED rows); src/paa/ledger/recovery.py:1431-1437 (abandon ceiling reads `projection.attempts`); src/paa/ledger/store.py:119-142 (deduped append adds no row)
+- Location: src/paa/pipelines/builtin.py:1014-1024 (`for attempt in range(self._max_step_retries + 1)` — restarts at 0 every drive); src/paa/ledger/replay.py:271 (`attempts` increments only on *new* EXECUTION_STARTED rows); src/paa/ledger/recovery.py:1431-1437 (abandon ceiling reads `projection.attempts`); src/paa/ledger/store.py:119-142 (deduped append adds no row)
 - Root cause: the retry counter is per-drive, not run-history-aware. If the original run crashed after `EXECUTION_STARTED(attempt=0, step-N)` but before `VALIDATION_FAILED(attempt=0, step-N)` (e.g. a deterministic exception inside the worker call), the resume's `EXECUTION_STARTED(0)` and the follow-on `EXECUTION_FAILED(attempt=1)` collide with existing keys and are suppressed — `attempts` never grows past 1, so `attempts >= max_attempts` (3) never fires; every sweep requeues the task, which re-executes the failing step (real worker calls, real tokens/effects) and fails identically, forever.
 - Trigger: a task whose step N fails deterministically before any critique/VALIDATION row lands, plus repeated recovery sweeps requeueing it.
 - Expected: either the resume continues the attempt numbering (the projection knows how many attempts were consumed), or recovery counts fully-deduped failed drives toward the ceiling so the task is abandoned.
