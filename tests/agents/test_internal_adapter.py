@@ -7,8 +7,9 @@ loop iteration — measured at tens of microseconds, no real sleep) and the
 cancellation path cancels the invoking task outright; neither waits on a
 clock. What the tests pin is the mirror: the message the orchestrator
 mints today reaches ``agent.run`` field for field, and every terminal
-path — completion, failure, exception, wall clock, cancellation — comes
-back as the protocol's normalized result, honestly tiered.
+non-cancellation path — completion, failure, exception, wall clock —
+comes back as the protocol's normalized result, honestly tiered, while
+``asyncio.CancelledError`` propagates out of ``invoke``.
 """
 
 from __future__ import annotations
