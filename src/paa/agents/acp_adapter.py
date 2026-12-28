@@ -86,6 +86,7 @@ if TYPE_CHECKING:  # pragma: no cover - import for type checking only
     from paa.ledger.store import LedgerStore
     from paa.sandbox.base import Sandbox
     from paa.thread.harness import BindingContext, HarnessBinding
+    from paa.thread.harness_runner import HarnessRunner
 
 __all__ = [
     "ADAPTER_BINDING_REFUSED",
@@ -219,6 +220,14 @@ class AcpSubagentAdapter:
     #: the observed-sufficient figure — a host that knows its agent needs
     #: less can lower it; nothing here raises it past the sandbox's own limit.
     memory_mb: int = 2048
+    runner: HarnessRunner | None = None
+
+    def _harness_runner(self) -> HarnessRunner:
+        if self.runner is not None:
+            return self.runner
+        from paa.thread.harness_runner import HarnessRunner
+
+        return HarnessRunner(sandbox=self.sandbox)
 
     async def invoke(self, ctx: InvocationContext) -> InvocationResult:
         """Run the ACP child the host-minted context describes.
@@ -231,9 +240,33 @@ class AcpSubagentAdapter:
         always named, ``None`` digests are honest-absent, and a killed child
         is never reported as a completion.
         """
+        runner = self._harness_runner()
         binding = self._verified_binding(ctx)
         workspace = self._workspace_of(ctx)
         budget_s = self._wall_clock_of(ctx)
+        # The child env is built here, not read raw from ``ctx.env_release``:
+        # the release rides first and the binding's validated resolution
+        # overlays it (see ``_child_env_for``), and the runner uses the
+        # override verbatim — so the form the binding validated is the form
+        # that rides the version probe and the child alike. Building it
+        # before ``prepare`` keeps a binding refusal (a relative XDG host
+        # path, say) ahead of any spawn, the probe included.
+        child_env = self._child_env_for(
+            binding, self._binding_context_for(ctx, workspace), ctx
+        )
+        from paa.thread.harness_runner import HarnessLaunchRequest
+
+        prepared = await runner.prepare(
+            HarnessLaunchRequest(
+                harness_name=binding.name,
+                workspace=workspace,
+                thread_id=ctx.correlation_id,
+                segment_id=ctx.invocation_id,
+                timeout_s=budget_s,
+                memory_mb=self.memory_mb,
+                env_override=child_env,
+            )
+        )
         started_at = self.clock()
         # The mediation boundary this adapter can attest from its own
         # construction: a wired ledger makes every mediated call auditable.
@@ -242,9 +275,10 @@ class AcpSubagentAdapter:
         # attestation is the ledger wire — a run with no wired ledger is
         # observed-only T1, whatever client produced it.
         journalled_boundary = self.ledger is not None
-        binding_context = self._binding_context_for(ctx, workspace)
-        child_env = self._child_env_for(binding, binding_context, ctx)
-        client = self._client_for(binding, binding_context)
+        factory = self.client_factory
+        if factory is None:
+            factory = make_acp_client_factory(self.policy, self.ledger)
+        client = factory(prepared.argv)
         session_id: str | None = None
         turn_in_flight = False
         turn_answered = False
@@ -257,9 +291,9 @@ class AcpSubagentAdapter:
             self._assert_budget_left(budget_s, started_at)
             await self._within_budget(
                 lambda: client.start(
-                    self.sandbox,
+                    runner.sandbox,
                     workspace=workspace,
-                    env=child_env,
+                    env=prepared.env,
                     timeout_seconds=None,
                     memory_mb=self.memory_mb,
                 ),
@@ -464,19 +498,6 @@ class AcpSubagentAdapter:
         # carried. The markers ride last of all, so attribution stays
         # authoritative over both.
         return {**ctx.env_release, **env, **markers}
-
-    def _client_for(
-        self, binding: HarnessBinding, context: BindingContext
-    ) -> AcpClientLike:
-        """One fresh client for the binding's verified argv.
-
-        The argv is the binding's own ``command_for`` — the registry row the
-        operator verified, never a command assembled here.
-        """
-        factory = self.client_factory
-        if factory is None:
-            factory = make_acp_client_factory(self.policy, self.ledger)
-        return factory(binding.command_for(context))
 
     # -- the wall clock --------------------------------------------------------
 
