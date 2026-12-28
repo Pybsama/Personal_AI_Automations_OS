@@ -246,6 +246,7 @@ class ChiefOrchestrator:
         tracer: Tracer | None = None,
         subagent_registry: SubagentRegistry | None = None,
         package_trust_boundary: PackageTrustBoundary | None = None,
+        thread_engine: Any = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue
@@ -253,10 +254,8 @@ class ChiefOrchestrator:
         self._recovery = recovery
         self._metrics = metrics
         self._mode = permission_mode
-        # The P0.4 profile (ADR-0056), when one is configured. The settings
-        # validator guarantees mode is the profile's own mode, so every
-        # mode-keyed consumer below is profile-consistent without a single
-        # "profile overrides mode" branch. None = mode-only run.
+        # The P0.4 profile (ADR-0056), when configured (mode is profile-consistent;
+        # None = mode-only run).
         self._policy_profile = policy_profile
         self._max_step_retries = max_step_retries
         # Optional by injection rather than by import success: a test (or a
@@ -280,6 +279,7 @@ class ChiefOrchestrator:
         # question is not a pass), while every built-in row — unbound —
         # dispatches as it always has.
         self._package_trust_boundary = package_trust_boundary
+        self._thread_engine = thread_engine
         self._agent_manifest_ids: dict[str, str] = {}
 
         self._agents: dict[str, Agent] = {}
@@ -1945,6 +1945,39 @@ class ChiefOrchestrator:
             ),
             "manifest_digest": _manifest_digest(manifest),
         }
+        workspace_str = self._child_workspace_of(ctx)
+        linked_thread_id: str | None = None
+        if self._thread_engine is not None:
+            existing_thread = self._thread_engine.find_by_parent_task(
+                ctx.correlation_id,
+                default_harness=manifest.binding_id,
+            )
+            if existing_thread is None and workspace_str:
+                from pathlib import Path
+
+                from paa.config import PolicySettings
+
+                existing_thread = await self._thread_engine.create_thread(
+                    title=f"subagent:{manifest.id}",
+                    workspace=Path(workspace_str),
+                    policy=PolicySettings(),
+                    requester_id=f"orchestrator:{ctx.task_id}",
+                    default_harness=manifest.binding_id,
+                    parent_task_correlation_id=ctx.correlation_id,
+                )
+            if existing_thread is not None:
+                linked_thread_id = existing_thread.id
+
+        started_payload: dict[str, Any] = {
+            **identity,
+            "evidence_tier_cap": manifest.evidence_tier,
+            "bypass_paths": sorted(manifest.known_bypass_paths),
+            "timeout_s": decision.enforcement.wall_clock_limit_s,
+            "started_at": started_at,
+        }
+        if linked_thread_id is not None:
+            started_payload["thread_id"] = linked_thread_id
+
         # Ledger before side effect: the child-start row commits before the
         # adapter is even resolved, so a crash here leaves a lineage that
         # says a child was launched and nothing about its fate yet — the
@@ -1953,13 +1986,7 @@ class ChiefOrchestrator:
             ctx.correlation_id,
             EventType.SUBAGENT_CHILD_STARTED,
             session_id=ctx.session_id,
-            payload={
-                **identity,
-                "evidence_tier_cap": manifest.evidence_tier,
-                "bypass_paths": sorted(manifest.known_bypass_paths),
-                "timeout_s": decision.enforcement.wall_clock_limit_s,
-                "started_at": started_at,
-            },
+            payload=started_payload,
             modality=ctx.modality,
             role=AgentRole.ORCHESTRATOR,
             attempt=0,
@@ -1977,7 +2004,8 @@ class ChiefOrchestrator:
             task_prompt=self._child_task_prompt(payload),
             timeout_s=decision.enforcement.wall_clock_limit_s,
             env_release=self._release_env_for(manifest),
-            task_context=self._child_workspace_of(ctx),
+            task_context=workspace_str,
+            thread_id=linked_thread_id,
         )
         # The spend-enforcement place the obligations name (ADR-0060 §4): one
         # source, journaled on every terminal row (see the payload contract

@@ -186,7 +186,7 @@ class CommandSubagentAdapter:
                     # binding decides where its brief goes (the vendor
                     # rows' trailing prompt slot); the adapter only
                     # refuses to spawn a contentless child.
-                    thread_id=ctx.correlation_id,
+                    thread_id=ctx.thread_id or ctx.correlation_id,
                     segment_id=ctx.invocation_id,
                     task_prompt=task_prompt,
                 )

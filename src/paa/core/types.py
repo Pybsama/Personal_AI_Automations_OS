@@ -567,13 +567,13 @@ class EventType(str, enum.Enum):
     # THREAD_SEGMENT_ENDED carries the harness's own fate (exit_code,
     # timed_out, duration_ms), the reason vocabulary {completed,
     # interrupted}, and `record_run_dir` — the recorder's run directory
-    # when the stint ran under `paa thread run --record`, None for a
-    # plainly contained stint; the two containment stories are named,
-    # never collapsed.
+    # when the stint ran under `paa thread run --record`, None for a plainly
+    # contained stint; the two containment stories are named, never collapsed.
     THREAD_CREATED = "THREAD_CREATED"
     THREAD_SEGMENT_STARTED = "THREAD_SEGMENT_STARTED"
     THREAD_SEGMENT_ENDED = "THREAD_SEGMENT_ENDED"
     THREAD_HARNESS_SWAPPED = "THREAD_HARNESS_SWAPPED"
+    THREAD_LINKED_TO_TASK = "THREAD_LINKED_TO_TASK"
 
     # -- ambient intake (ADR-0061) -----------------------------------------
     # The ambient layer — schedules, channel messages, file/git watchers — is

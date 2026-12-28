@@ -416,7 +416,7 @@ class AcpSubagentAdapter:
             factory = make_acp_client_factory(self.policy, self.ledger)
         context = BindingContext(
             workspace=workspace,
-            thread_id=ctx.correlation_id,
+            thread_id=ctx.thread_id or ctx.correlation_id,
             segment_id=ctx.invocation_id,
         )
         return factory(binding.command_for(context))

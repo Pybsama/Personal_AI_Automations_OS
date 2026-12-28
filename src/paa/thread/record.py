@@ -184,6 +184,7 @@ class ThreadRecord(BaseModel):
     status: ThreadStatus = ThreadStatus.ACTIVE
     mandate: dict[str, Any]
     default_harness: str | None = None
+    parent_task_correlation_id: str | None = None
     segments: list[Segment] = Field(default_factory=list)
 
     # -- invariants, as methods --------------------------------------------
