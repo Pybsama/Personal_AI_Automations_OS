@@ -421,7 +421,9 @@ def json_of(frames: list[tuple[str, dict[str, Any]]], index: int = -1) -> str:
     ("bad_frame", "expected_exc"),
     [
         (f'{{"jsonrpc":"2.0","id":1,"value":{"9" * 5000}}}', "ValueError"),
-        ("[" * 2000 + "]" * 2000, "RecursionError"),
+        # Matches #275 tests (test_protocol.py, test_server_dispatch.py): 2000
+        # levels parses without RecursionError on Python 3.12+ C stacks.
+        ("[" * 70000, "RecursionError"),
     ],
     ids=["oversized-int", "deeply-nested"],
 )
