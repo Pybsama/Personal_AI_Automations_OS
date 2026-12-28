@@ -140,10 +140,27 @@ class TestFacts:
         assert "status" in result.stdout
         assert "active" in result.stdout
 
-    def test_prints_no_facts_when_entity_unknown(self, paa_home: Path) -> None:
+    def test_refuses_unknown_entity_cleanly(self, paa_home: Path) -> None:
+        """Issue #325: an unresolvable entity is distinct from a known entity
+        with zero facts (matching ``memory world-model`` and ``runs show``).
+        """
         result = _invoke(["facts", "Does Not Exist"])
-        assert result.exit_code == 0, result.output
-        assert "no facts" in result.stdout
+        assert result.exit_code == 1, result.output
+        assert "unknown entity: Does Not Exist" in result.output
+        assert "no facts" not in result.output
+
+    def test_unknown_entity_with_brackets_is_not_parsed_as_markup(
+        self, paa_home: Path
+    ) -> None:
+        result = _invoke(["facts", "[/red]nope"])
+        assert result.exit_code == 1, result.output
+        assert "unknown entity: [/red]nope" in result.output
+
+    def test_missing_entity_arg_exits_with_usage_guidance(self, paa_home: Path) -> None:
+        result = _invoke(["facts"])
+        assert result.exit_code == 2, result.output
+        assert "Missing argument" in result.output
+        assert "--help" in result.output
 
     def test_prints_no_facts_when_entity_has_none(self, paa_home: Path) -> None:
         asyncio.run(_seed_entity_fact(paa_home, "Acme Corp", "status", "active"))
