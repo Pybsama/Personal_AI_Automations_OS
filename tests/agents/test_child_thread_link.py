@@ -41,33 +41,21 @@ from paa.ledger.events import LedgerEvent
 from paa.ledger.mandate import Mandate, MandateBasis, PolicyVersion, RequesterAsserted, Scope
 from paa.ledger.replay import replay
 from paa.ledger.store import LedgerStore
-from paa.sandbox.base import IsolationLevel, SandboxResult, SandboxSpec
+from paa.sandbox.subprocess_backend import SubprocessSandbox
 from paa.thread.engine import ThreadEngine
 from paa.thread.record import ThreadRecord
 
 MANIFEST_ID = "ext-cmd"
 
 
-class _NoopSandbox:
-    """The engine's sandbox stand-in: create/link never touches it."""
+def _engine(ledger: LedgerStore, home: Path) -> ThreadEngine:
+    """The real engine over the test's ledger and isolated home.
 
-    @property
-    def name(self) -> str:
-        return "noop"
-
-    @property
-    def isolation_level(self) -> IsolationLevel:
-        return IsolationLevel.NONE
-
-    async def run(self, spec: SandboxSpec) -> SandboxResult:
-        return SandboxResult(
-            exit_code=0,
-            stdout="",
-            stderr="",
-            duration_ms=1.0,
-            timed_out=False,
-            killed_reason=None,
-        )
+    The sandbox is the real subprocess backend — the thread suite's own
+    fixture — because create/link never spawns anything: no stand-in to
+    keep honest, no `type: ignore` to carry.
+    """
+    return ThreadEngine(ledger=ledger, home=home, sandbox=SubprocessSandbox())
 
 
 class _Caller(Agent):
@@ -175,13 +163,13 @@ def _child_rows(events: list[LedgerEvent]) -> list[LedgerEvent]:
 async def _delegate(
     ledger: LedgerStore,
     adapter: _ScriptedAdapter,
-    tmp_path: Path,
+    paa_home: Path,
     *,
     workspace: Path | None = None,
 ) -> tuple[
     AgentResult[Any], list[LedgerEvent], ChiefOrchestrator, uuid.UUID, AgentContext
 ]:
-    engine = ThreadEngine(ledger=ledger, home=tmp_path, sandbox=_NoopSandbox())  # type: ignore[arg-type]
+    engine = _engine(ledger, paa_home)
     orchestrator = ChiefOrchestrator(
         ledger,
         permission_mode=PermissionMode.AUTO,
@@ -197,7 +185,7 @@ async def _delegate(
     ctx = AgentContext(
         correlation_id=correlation_id,
         permission_mode=PermissionMode.AUTO,
-        metadata={"workspace_path": str(workspace or tmp_path)},
+        metadata={"workspace_path": str(workspace or paa_home)},
     )
     result = await caller.run(
         AgentMessage(
@@ -214,10 +202,10 @@ async def _delegate(
 
 
 async def test_delegation_opens_a_thread_linked_to_the_task_lineage(
-    ledger: LedgerStore, tmp_path: Path
+    ledger: LedgerStore, paa_home: Path
 ) -> None:
     adapter = _ScriptedAdapter(result=_result(InvocationOutcome.COMPLETED))
-    result, events, _, correlation_id, ctx = await _delegate(ledger, adapter, tmp_path)
+    result, events, _, correlation_id, ctx = await _delegate(ledger, adapter, paa_home)
 
     assert result.ok is True
 
@@ -240,7 +228,7 @@ async def test_delegation_opens_a_thread_linked_to_the_task_lineage(
         "task_correlation_id": str(correlation_id),
     }
 
-    record = _record_of(ledger, thread_id, tmp_path)
+    record = _record_of(ledger, thread_id, paa_home)
     assert record.parent_task_correlation_id == str(correlation_id)
     assert record.default_harness == "fake-alpha"
     assert record.title == f"subagent:{MANIFEST_ID}"
@@ -276,15 +264,14 @@ async def test_delegation_opens_a_thread_linked_to_the_task_lineage(
 
 
 def _record_of(ledger: LedgerStore, thread_id: str, home: Path) -> ThreadRecord:
-    engine = ThreadEngine(ledger=ledger, home=home, sandbox=_NoopSandbox())  # type: ignore[arg-type]
-    return engine.load(thread_id)
+    return _engine(ledger, home).load(thread_id)
 
 
 async def test_a_second_delegation_reuses_the_linked_thread(
-    ledger: LedgerStore, tmp_path: Path
+    ledger: LedgerStore, paa_home: Path
 ) -> None:
     adapter = _ScriptedAdapter(result=_result(InvocationOutcome.COMPLETED))
-    engine = ThreadEngine(ledger=ledger, home=tmp_path, sandbox=_NoopSandbox())  # type: ignore[arg-type]
+    engine = _engine(ledger, paa_home)
     orchestrator = ChiefOrchestrator(
         ledger,
         permission_mode=PermissionMode.AUTO,
@@ -300,7 +287,7 @@ async def test_a_second_delegation_reuses_the_linked_thread(
     ctx = AgentContext(
         correlation_id=correlation_id,
         permission_mode=PermissionMode.AUTO,
-        metadata={"workspace_path": str(tmp_path)},
+        metadata={"workspace_path": str(paa_home)},
     )
 
     first = await caller.run(
@@ -345,7 +332,7 @@ async def test_a_second_delegation_reuses_the_linked_thread(
 
 
 async def test_a_link_refusal_degrades_to_unlinked_and_keeps_the_journal(
-    ledger: LedgerStore, tmp_path: Path
+    ledger: LedgerStore, paa_home: Path
 ) -> None:
     # The declared workspace does not exist: the engine's create refuses
     # (the same ThreadError class an unverified binding raises), and the
@@ -356,7 +343,7 @@ async def test_a_link_refusal_degrades_to_unlinked_and_keeps_the_journal(
 
     with capture_logs() as logs:
         result, events, _, _, _ = await _delegate(
-            ledger, adapter, tmp_path, workspace=tmp_path / "absent"
+            ledger, adapter, paa_home, workspace=paa_home / "absent"
         )
 
     assert result.ok is True
@@ -368,7 +355,7 @@ async def test_a_link_refusal_degrades_to_unlinked_and_keeps_the_journal(
     assert "thread_id" not in rows[0].payload
     assert "thread_id" not in rows[1].payload
 
-    engine = ThreadEngine(ledger=ledger, home=tmp_path, sandbox=_NoopSandbox())  # type: ignore[arg-type]
+    engine = _engine(ledger, paa_home)
     assert engine.list_threads() == []
     assert any(
         log.get("event") == "orchestrator.child_thread_link_failed" for log in logs
@@ -376,7 +363,7 @@ async def test_a_link_refusal_degrades_to_unlinked_and_keeps_the_journal(
 
 
 async def test_a_link_refusal_with_a_refusing_adapter_journals_the_refused_fate(
-    ledger: LedgerStore, tmp_path: Path
+    ledger: LedgerStore, paa_home: Path
 ) -> None:
     # The P2 shape the review named: once the engine is wired, its refusal
     # must not escape before the STARTED row — the adapter's own refusal is
@@ -391,7 +378,7 @@ async def test_a_link_refusal_with_a_refusing_adapter_journals_the_refused_fate(
         )
     )
     result, events, _, _, _ = await _delegate(
-        ledger, adapter, tmp_path, workspace=tmp_path / "absent"
+        ledger, adapter, paa_home, workspace=paa_home / "absent"
     )
 
     assert result.ok is False
@@ -406,12 +393,12 @@ async def test_a_link_refusal_with_a_refusing_adapter_journals_the_refused_fate(
     assert "thread_id" not in rows[0].payload
     assert "thread_id" not in failed.payload
 
-    engine = ThreadEngine(ledger=ledger, home=tmp_path, sandbox=_NoopSandbox())  # type: ignore[arg-type]
+    engine = _engine(ledger, paa_home)
     assert engine.list_threads() == []
 
 
 async def test_no_engine_wired_keeps_the_unlinked_shape(
-    ledger: LedgerStore, tmp_path: Path
+    ledger: LedgerStore, paa_home: Path
 ) -> None:
     # The optional seam's default: a constructor that passes no engine (the
     # conformance path's shape) runs exactly the pre-#300 delegation.
@@ -430,7 +417,7 @@ async def test_no_engine_wired_keeps_the_unlinked_shape(
     ctx = AgentContext(
         correlation_id=correlation_id,
         permission_mode=PermissionMode.AUTO,
-        metadata={"workspace_path": str(tmp_path)},
+        metadata={"workspace_path": str(paa_home)},
     )
     result = await caller.run(
         AgentMessage(
