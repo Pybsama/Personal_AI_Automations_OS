@@ -159,6 +159,7 @@ def _installer(
         scanner=AstSecurityScanner(),
         permission_mode=mode,
         allow_unverified=allow_unverified,
+        allow_weak_isolation=True,
         approver=approver,
     )
 
@@ -1631,6 +1632,7 @@ class TestTheOneCallDoor:
             scanner=AstSecurityScanner(),
             permission_mode=PermissionMode.ASK,
             allow_unverified=True,
+            allow_weak_isolation=True,
             approver=_approve,
         )
 
