@@ -91,9 +91,21 @@ minimal install.
 for the projection. Invalid UUID → 400.
 
 ### `GET /tasks` and `GET /gates`
-Bearer token required. `GET /tasks` lists non-terminal tasks, newest first
-(`phase`, `requester`, `limit` 1-500). `GET /gates` lists unanswered human
-gates with role, question and age, longest-waiting first.
+Bearer token required. Unlike the by-id reads, these enumerate every open
+task and its goal, so they require the token (deliberate; see the inline note
+at `api/app.py:241`).
+**Handler:** `api/app.py:243` (`list_tasks`), `api/app.py:253` (`list_gates`)
+**Query parameters:** `GET /tasks` — `phase` (a `TaskPhase` value; unknown → 422),
+`requester` (the mandate's asserted requester id), `limit` 1-500 (default 100).
+`GET /gates` — `limit` 1-500 (default 100).
+**Response:** list of `TaskSummaryView` (`api/schemas.py:105`) for `/tasks`, list of
+`OpenGateView` (`api/schemas.py:112`) for `/gates` — both read models live in
+`api/listing.py` (`list_open_tasks`, `list_open_gates`).
+`GET /tasks` lists non-terminal tasks, newest first. `GET /gates` lists
+unanswered human gates with role, question and age, longest-waiting first; the
+question is read from the attestation event's own payload (`question`, falling
+back to `reason`), so gates opened through the pipeline-package path surface
+their text too.
 
 ### `POST /tasks/{correlation_id}/gate`
 **Handler:** `api/app.py:282`
@@ -154,6 +166,8 @@ FastAPI):
 | `TaskRequestBody` | goal, modality?, required_slots?, workspace_path?, target_agent?, run (bool, default false) | `schemas.py:53` |
 | `TaskSubmitResponse` | correlation_id, phase, queued | `schemas.py:69` |
 | `TaskStatusResponse` | correlation_id, phase, modality, plan_steps, completed_steps, current_step_index, attempts, tokens_consumed, awaiting_reason?, policy_reason?, errors[], is_terminal | `schemas.py:83` |
+| `TaskSummaryView` | correlation_id, phase, goal, requester? | `schemas.py:105` |
+| `OpenGateView` | correlation_id, role, question, asked_at, age_seconds | `schemas.py:112` |
 | `GateRequest` | approved, note? | `schemas.py:90` |
 | `SignalRequest` | channel, payload, external_id? | `schemas.py:128` |
 | `SignalResponse` | signal_id, channel, duplicate | `schemas.py:128` |
@@ -183,7 +197,7 @@ topology (Docker publishes no host ports; only the ingestion API on
 
 ## Verification status
 
-- All seven endpoints are implemented with handlers in `api/app.py`.
+- All nine endpoints are implemented with handlers in `api/app.py`.
 - `create_app` is tested via `tests/api/` (27 tests per README).
 - The API does not implement pagination, rate limiting beyond backpressure, or
   API keys — these are absent by design (single-user, loopback).
