@@ -26,7 +26,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 import httpx
 
@@ -37,12 +37,10 @@ from paa.coder.journal import (
     args_sha256_of,
 )
 from paa.coder.loop import ToolCtx
+from paa.ledger.events import BlobStoreLike
+from paa.ledger.store import LedgerStore
 from paa.models.base import redact
 from paa.sandbox.base import IsolationLevel
-
-if TYPE_CHECKING:
-    from paa.ledger.events import BlobStoreLike
-    from paa.ledger.store import LedgerStore
 
 __all__ = ["CHAT_TASK_TOOL_NAMES", "ChatTaskTools"]
 
