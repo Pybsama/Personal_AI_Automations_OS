@@ -1221,25 +1221,30 @@ _MCP_ANNOTATION_BOOL_KEYS = (
 def _risk_profile_from_annotations(raw_annotations: Any) -> float:
     """Derive a SkillContract ``risk_profile`` from MCP ``ToolAnnotations``.
 
-    Evaluated fail-closed: missing, non-mapping, or malformed annotations
+    Evaluated fail-closed: missing, non-dict, or malformed annotations
     default to ``_MCP_RISK_DEFAULT`` (0.90) so they reach the always-gate
-    threshold. ``destructiveHint=True`` always wins over ``readOnlyHint=True``.
+    threshold. ``destructiveHint=True`` always wins first (even if another
+    hint is malformed) so a secondary typo cannot downgrade a destructive
+    tool below 0.95.
+
+    Trust boundary: per the MCP spec, ``ToolAnnotations`` are advisory
+    server-supplied metadata; ``readOnlyHint=True`` lowers declared risk to
+    ``_MCP_RISK_READ_ONLY`` (0.50), which is still floored by
+    ``PROVIDER_RISK_FLOORS["mcp_server"]`` (0.60) and ``NET_EGRESS`` (0.75).
     """
     if not isinstance(raw_annotations, dict):
         return _MCP_RISK_DEFAULT
 
+    if raw_annotations.get("destructiveHint") is True:
+        return _MCP_RISK_DESTRUCTIVE
+
     # Validate any present hint fields strictly as real booleans (reject
-    # strings, ints, None, etc.) — malformed hints fail closed.
+    # strings, ints, None, etc.) — malformed hints fail closed at 0.90.
     for key in _MCP_ANNOTATION_BOOL_KEYS:
         if key in raw_annotations and not isinstance(raw_annotations[key], bool):
             return _MCP_RISK_DEFAULT
 
-    destructive = raw_annotations.get("destructiveHint")
-    if destructive is True:
-        return _MCP_RISK_DESTRUCTIVE
-
-    read_only = raw_annotations.get("readOnlyHint")
-    if read_only is True:
+    if raw_annotations.get("readOnlyHint") is True:
         return _MCP_RISK_READ_ONLY
 
     return _MCP_RISK_DEFAULT

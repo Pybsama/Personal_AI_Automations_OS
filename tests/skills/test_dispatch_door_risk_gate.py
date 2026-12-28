@@ -268,7 +268,7 @@ class TestChatDoorRiskRefusal:
 class TestMcpServerRiskGate:
     """Case 8: the MCP 0.5-contract against the NET_EGRESS permission floor.
 
-    ``McpServerAdapter._tool_to_contract`` hardcodes ``risk_profile: 0.5`` and
+    ``McpServerAdapter._tool_to_contract`` derives ``risk_profile`` from annotations and
     declares ``SANDBOX_RUN + NET_EGRESS`` — the floor table raises the
     effective risk to 0.75, so a threshold below 0.75 gates the tool whatever
     its manifest claims, and the default 0.90 still lets it through.

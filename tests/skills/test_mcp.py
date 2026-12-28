@@ -1591,6 +1591,12 @@ class TestMcpAnnotationRiskDerivation:
             ({"readOnlyHint": "true"}, 0.90),
             ({"readOnlyHint": 1}, 0.90),
             ({"destructiveHint": "false", "readOnlyHint": True}, 0.90),
+            ({"destructiveHint": None}, 0.90),
+            ({"destructiveHint": True, "idempotentHint": "invalid"}, 0.95),
+            ({"readOnlyHint": True, "destructiveHint": None}, 0.90),
+            ({"readOnlyHint": True, "idempotentHint": 1}, 0.90),
+            ({"readOnlyHint": True, "openWorldHint": "yes"}, 0.90),
+            ({"readOnlyHint": True, "openWorldHint": True}, 0.50),
         ],
     )
     def test_risk_profile_from_annotations(
