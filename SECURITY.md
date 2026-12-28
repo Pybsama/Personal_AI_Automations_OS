@@ -62,4 +62,3 @@ their pin, and treat signatures made with the old key as unproven.
   other than `"stdio"` (for example `"tcp"`, `"http"`, or `"sse"`) refuses to start with
   `PaaError` unless an auth token is configured — it never silently inherits the unauthenticated
   stdio default.
-

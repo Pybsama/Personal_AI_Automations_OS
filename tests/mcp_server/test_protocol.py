@@ -32,10 +32,13 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from paa.config import ChatSettings, ContextSettings, MCPSettings, PolicySettings
 from paa.core.errors import PaaError
 from paa.ledger.events import canonical_json
 from paa.mcp.protocol import (
@@ -52,6 +55,8 @@ from paa.mcp.protocol import (
     read_frame,
     wire_code_for,
 )
+from paa.mcp.server import MCPServer
+from paa.memory.creator import MemoryCreator
 from tests.mcp_server.conftest import error_code, structured
 
 INITIALIZE = {
@@ -282,14 +287,30 @@ class TestTokenAuth:
         response = await h.call("ping")
         assert response["result"] == {}
 
-    def test_security_md_documents_mcp_trust_boundary(self) -> None:
-        from pathlib import Path
+    async def test_from_runtime_non_stdio_without_token_fails_closed(
+        self, db, ledger
+    ) -> None:
+        settings = SimpleNamespace(
+            chat=ChatSettings(),
+            context=ContextSettings(),
+            policy=PolicySettings(),
+            mcp=MCPSettings(),
+            storage=None,
+        )
+        fake_runtime: Any = SimpleNamespace(
+            db=db,
+            ledger=ledger,
+            memory_creator=MemoryCreator(db),
+            settings=settings,
+        )
+        with pytest.raises(PaaError, match="requires an auth token"):
+            await MCPServer.from_runtime(fake_runtime, transport="tcp")
 
+    def test_security_md_documents_mcp_trust_boundary(self) -> None:
         text = (Path(__file__).resolve().parents[2] / "SECURITY.md").read_text(encoding="utf-8")
         assert "stdio spawn pipe is the trust boundary" in text
         assert "Non-stdio transports fail closed" in text
         assert "PAA_MCP_TOKEN" in text
-
 
 
 class _Recorder:
