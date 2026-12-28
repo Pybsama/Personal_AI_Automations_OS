@@ -1030,7 +1030,8 @@ class BuiltinPlanExecuteCritique:
             if index in state.completed_steps:
                 continue  # resumed task: this step already landed
 
-            for attempt in range(self._max_step_retries + 1):
+            start_attempt = state.step_attempts.get(index, 0)
+            for attempt in range(start_attempt, self._max_step_retries + 1):
                 await self._host.emit(
                     agent_ctx.correlation_id,
                     EventType.EXECUTION_STARTED,

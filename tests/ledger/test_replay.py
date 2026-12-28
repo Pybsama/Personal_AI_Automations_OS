@@ -445,3 +445,95 @@ class TestReplayTotalOverEffectBearingPayloads:
             make(uuid.uuid4(), EventType.TOOL_CALL_COMPLETED, 1, **dict(payload)),
         )
         assert folded == state == {}
+
+
+class TestStepAttemptsProjection:
+    """Issue #323: per-step attempt counters survive replay and rollbacks."""
+
+    def test_step_attempts_tracks_each_step_monotonically(self) -> None:
+        cid = uuid.uuid4()
+        events = [
+            make(cid, EventType.TASK_REQUESTED, version=1),
+            make(
+                cid,
+                EventType.EXECUTION_STARTED,
+                version=2,
+                step_index=0,
+            ).model_copy(update={"attempt": 0, "discriminator": "step-0"}),
+            make(
+                cid,
+                EventType.VALIDATION_FAILED,
+                version=3,
+                step_index=0,
+                verdict="FAIL_REJECT_RETRY",
+            ).model_copy(update={"attempt": 0, "discriminator": "step-0"}),
+            make(
+                cid,
+                EventType.EXECUTION_STARTED,
+                version=4,
+                step_index=0,
+            ).model_copy(update={"attempt": 1, "discriminator": "step-0"}),
+            make(
+                cid,
+                EventType.EXECUTION_COMPLETED,
+                version=5,
+                step_index=0,
+            ).model_copy(update={"attempt": 1, "discriminator": "step-0"}),
+            make(
+                cid,
+                EventType.EXECUTION_STARTED,
+                version=6,
+                step_index=1,
+            ).model_copy(update={"attempt": 0, "discriminator": "step-1"}),
+        ]
+        proj = replay(events)
+        assert proj.step_attempts == {0: 2, 1: 1}
+        assert proj.attempts == 3
+
+    def test_rollback_preserves_step_attempts(self) -> None:
+        cid = uuid.uuid4()
+        events = [
+            make(cid, EventType.TASK_REQUESTED, version=1),
+            make(
+                cid,
+                EventType.EXECUTION_STARTED,
+                version=2,
+                step_index=0,
+            ).model_copy(update={"attempt": 0, "discriminator": "step-0"}),
+            make(
+                cid,
+                EventType.EXECUTION_COMPLETED,
+                version=3,
+                step_index=0,
+            ).model_copy(update={"attempt": 0, "discriminator": "step-0"}),
+            make(
+                cid,
+                EventType.STATE_ROLLBACK_TRIGGERED,
+                version=4,
+                restored_step_index=0,
+            ),
+        ]
+        proj = replay(events)
+        assert 0 not in proj.completed_steps
+        assert proj.step_attempts == {0: 1}
+
+    async def test_legacy_snapshot_without_step_attempts_replays_from_genesis(
+        self, ledger
+    ) -> None:
+        from paa.ledger.replay import project
+
+        cid = uuid.uuid4()
+        await ledger.append(
+            make(cid, EventType.TASK_REQUESTED, version=1, request={"goal": "test"})
+        )
+        await ledger.append(
+            make(cid, EventType.EXECUTION_STARTED, version=2, step_index=0).model_copy(
+                update={"attempt": 0, "discriminator": "step-0"}
+            )
+        )
+        full = await project(ledger, cid, use_snapshot=False)
+        stale_dump = full.model_dump(mode="json")
+        stale_dump.pop("step_attempts")
+        await ledger.save_snapshot(cid, full.state_version, stale_dump)
+        rebuilt = await project(ledger, cid, use_snapshot=True)
+        assert rebuilt.step_attempts == {0: 1}
