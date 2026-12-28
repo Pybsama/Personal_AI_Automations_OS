@@ -896,11 +896,9 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
     assert _slash_completer("/m", 2) is None
     # The full set for the bare slash, /details first (sorted, deterministic;
     # the /details command itself arrived from main with the 8b092839 merge,
-    # and /naming + /rename joined it with issue #62; /tasks + /gates with
-    # issue #307).
-    offers = [_slash_completer("/", state) for state in range(12)]
-    # /naming + /rename joined it with issue #62, and /policy with #318).
-    offers = [_slash_completer("/", state) for state in range(11)]
+    # /naming + /rename joined it with issue #62, /tasks + /gates with issue
+    # #307, and /policy with issue #318) — twelve names, then ``None``.
+    offers = [_slash_completer("/", state) for state in range(13)]
     assert offers == [
         "/details",
         "/gates",
