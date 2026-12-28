@@ -706,6 +706,29 @@ def _reap_drive(slot: _DriveSlot, suffix: str = "") -> CommandOutput | None:
     return CommandOutput(summary)
 
 
+
+async def _open_gate_question(rt: Any, cid_raw: str) -> Any | None:
+    """Return the latest unanswered GateQuestion for ``cid_raw``, or ``None``."""
+    orch = getattr(rt, "orchestrator", None)
+    gate_history = getattr(orch, "gate_history", None)
+    if not callable(gate_history):
+        return None
+    try:
+        questions = await gate_history(_parse_correlation_id(cid_raw))
+    except Exception:
+        return None
+    return next((q for q in reversed(questions) if not q.answered), None)
+
+
+def _format_gate_question(question: Any) -> str:
+    """Plain-text summary of a GateQuestion (safe for Rich ``Text``)."""
+    role = getattr(question, "role", None) or "unknown"
+    disc = getattr(question, "discriminator", None) or "-"
+    payload = getattr(question, "payload", None) or {}
+    reason = str(payload.get("reason") or payload.get("summary") or "-")
+    return f"role={role} discriminator={disc} question={reason}"
+
+
 async def _execute(rt: Any, result: CommandResult, drive: _DriveSlot) -> CommandOutput | None:
     """Run a side-effecting command; return what to tell the operator, or None.
 
@@ -795,12 +818,17 @@ async def _execute(rt: Any, result: CommandResult, drive: _DriveSlot) -> Command
             # The dispatcher parses --note into args["note"]; the operator's
             # rationale rides clear_human_gate into the ledger record.
             note: str | None = args.get("note")
+            question = await _open_gate_question(rt, cid_raw)
             state = await rt.orchestrator.clear_human_gate(
                 _parse_correlation_id(cid_raw),
                 approved=approved,
                 note=note,
                 approver=asserted_approver(),
             )
+            if question is not None:
+                return CommandOutput(
+                    f"gate cleared: {state.phase.value}\n{_format_gate_question(question)}"
+                )
             return CommandOutput(f"gate cleared: {state.phase.value}")
         case CommandKind.QUIT:
             return CommandOutput("quitting")
@@ -969,6 +997,8 @@ async def run_tui(
     # The loop-owned DRIVE task (issue #119) — see _DriveSlot.
     drive = _DriveSlot()
     quit_requested = False
+    seen_gates: set[tuple[str, str | None]] = set()
+    pending_gate_confirm: tuple[Any, tuple[str, str | None]] | None = None
     # Rows the previous dashboard render occupied (None until the first
     # frame). The in-place redraw erases exactly this band so the prompt row
     # and the command output below it survive the refresh (#211); the first
@@ -1146,6 +1176,26 @@ async def run_tui(
             if raw is None:
                 break
 
+            if pending_gate_confirm is not None:
+                saved_result, _gate_key = pending_gate_confirm
+                pending_gate_confirm = None
+                answer = raw.strip().lower()
+                if answer in {"y", "yes"}:
+                    try:
+                        output = await _execute(rt, saved_result, drive)
+                        if output:
+                            emit_output(Text(output.text, style=active.colour(output.style)))
+                    except Exception as exc:
+                        error = active.colour("dashboard.error")
+                        emit_output(Text(str(exc), style=error))
+                    await asyncio.sleep(INLINE_PAUSE_SECONDS)
+                    continue
+                if answer in {"", "n", "no"}:
+                    emit_output(Text("approval cancelled", style=active.colour("dashboard.border")))
+                    await asyncio.sleep(INLINE_PAUSE_SECONDS)
+                    continue
+                emit_output(Text("approval cancelled", style=active.colour("dashboard.border")))
+
             try:
                 result = dispatch(raw, snapshot)
             except ValueError as exc:
@@ -1157,6 +1207,26 @@ async def run_tui(
                 emit_output(Text(str(exc), style=error))
                 await asyncio.sleep(INLINE_PAUSE_SECONDS)
                 continue
+
+            if result.kind is CommandKind.GATE and result.args.get("approved") == "y":
+                gate_cid = result.args.get("correlation_id")
+                if gate_cid is not None:
+                    question = await _open_gate_question(rt, gate_cid)
+                    if question is not None:
+                        gate_key = (gate_cid, getattr(question, "discriminator", None))
+                        if gate_key not in seen_gates:
+                            seen_gates.add(gate_key)
+                            pending_gate_confirm = (result, gate_key)
+                            emit_output(
+                                Text(
+                                    f"pending gate ({_format_gate_question(question)})\n"
+                                    "question was not shown in this session — "
+                                    "type 'yes' to approve, anything else to cancel",
+                                    style=active.colour("dashboard.outcome.pending"),
+                                )
+                            )
+                            await asyncio.sleep(INLINE_PAUSE_SECONDS)
+                            continue
 
             try:
                 output = await _execute(rt, result, drive)

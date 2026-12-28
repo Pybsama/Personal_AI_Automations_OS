@@ -16,7 +16,7 @@ Commands you can type while the dashboard is running:
 * ``cancel``              abort the in-flight drive (Ctrl+C aborts it too)
 * ``status <id>``         show the projection of a lineage
 * ``ledger <id>``         walk the event chain for <id>
-* ``gate <id> [--approve|--reject]``   clear or reject a human gate
+* ``gate <id> --approve|--reject``   clear or reject a human gate
 * ``doctor``              show which backends are live
 * ``help``                this message
 * ``q / :q / :quit``      exit the dashboard

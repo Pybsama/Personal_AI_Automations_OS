@@ -61,7 +61,7 @@ def render_help(theme: Theme = DEFAULT_THEME) -> Panel:
         "Ctrl+C              aborts the in-flight drive; at the prompt it quits",
         "status <id>         show the projection of a lineage",
         "ledger <id>         walk the event chain for <id>",
-        "gate <id> [--approve|--reject]   clear or reject a human gate",
+        "gate <id> --approve|--reject   clear or reject a human gate",
         "doctor              show which backends are live",
         "refresh / r         refresh this snapshot",
         "help                this message",
@@ -335,7 +335,7 @@ def _panel_autonomy(value: Any, theme: Theme) -> Panel:
         chunks.append(Text(f"awaiting gates: {awaiting}"))
         if isinstance(ids, (list, tuple)) and ids:
             for cid in ids:
-                chunks.append(Text(f"  {_short_id(cid)}"))
+                chunks.append(Text(f"  {cid}"))
         return Panel(Group(*chunks), title=name, border_style=theme.colour("dashboard.border"))
     return Panel(Text(str(value)), title=name, border_style=theme.colour("dashboard.border"))
 

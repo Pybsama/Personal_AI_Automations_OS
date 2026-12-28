@@ -1214,3 +1214,42 @@ def test_theme_names_never_lists_a_name_resolve_theme_refuses(tmp_path: Any) -> 
         resolve_theme(".hidden", home=tmp_path)
     with pytest.raises(ThemeError):
         resolve_theme("my theme", home=tmp_path)
+
+
+class TestGateQuestionVisibility:
+    """Issue #315: gates show full IDs, required flags, and question text."""
+
+    def test_help_and_dispatcher_require_approve_or_reject(self) -> None:
+        from rich.console import Console
+
+        from paa.tui.dashboard import render_help
+        from paa.tui.dispatcher import dispatch
+
+        console = Console(width=120, record=True)
+        console.print(render_help())
+        help_text = console.export_text()
+        assert "gate <id> --approve|--reject" in help_text
+        assert "[--approve|--reject]" not in help_text
+
+        snap = Snapshot(rows=[])
+        with pytest.raises(ValueError, match=r"gate <correlation-id> --approve\|--reject"):
+            dispatch("gate", snap)
+
+    def test_autonomy_panel_shows_full_correlation_id(self) -> None:
+        from rich.console import Console
+
+        from paa.tui.dashboard import _panel_autonomy
+        from paa.tui.theme import DEFAULT_THEME
+
+        cid = "11111111-2222-3333-4444-555555555555"
+        panel = _panel_autonomy(
+            {
+                "mode": "supervised",
+                "awaiting_gates": 1,
+                "awaiting_ids": [cid],
+            },
+            DEFAULT_THEME,
+        )
+        console = Console(width=120, record=True)
+        console.print(panel)
+        assert cid in console.export_text()
