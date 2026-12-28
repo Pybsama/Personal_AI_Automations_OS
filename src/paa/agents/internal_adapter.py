@@ -212,22 +212,12 @@ class InternalPythonAgentAdapter:
                 ),
             )
         except asyncio.CancelledError:
-            # The cancellation is absorbed so the caller receives a
-            # journalable CANCELLED result instead of an interrupted
-            # await — the protocol's normalized-outcome rule. Partial
-            # work is not attested, and usage is unknown, not invented.
-            return InvocationResult(
-                outcome=InvocationOutcome.CANCELLED,
-                evidence_tier_achieved=_achieved_tier(ctx.manifest.evidence_tier),
-                bypass_paths=frozenset(ctx.manifest.known_bypass_paths),
-                exit_state="cancelled",
-                started_at=started,
-                ended_at=time.time(),
-                detail=(
-                    "the invocation was cancelled before completion; partial "
-                    "work is not attested and usage is unknown"
-                ),
-            )
+            # Issue #321: propagate caller-task cancellation instead of
+            # swallowing it into a normal InvocationResult. This adapter runs
+            # inline on the orchestrator's task, so returning CANCELLED would
+            # prevent ChiefOrchestrator.run() and outer callers from observing
+            # cancellation (matching acp_adapter and command_adapter).
+            raise
         except Exception as exc:
             # The run itself broke without producing a structured result.
             # The detail names the exception; no result artifact exists.

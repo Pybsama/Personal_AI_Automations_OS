@@ -345,26 +345,39 @@ class TestTheWallClock:
 
 
 class TestCancellation:
-    async def test_an_external_cancellation_is_a_cancelled_outcome(self) -> None:
-        """The invoking task is cancelled mid-run; the adapter absorbs the
-        cancellation into a journalable CANCELLED result."""
+    async def test_external_task_cancellation_propagates(self) -> None:
+        """Issue #321: cancelling the invoking task must propagate
+        asyncio.CancelledError rather than returning a normal result."""
+        entered = asyncio.Event()
 
         async def _hang(message: AgentMessage, ctx: AgentContext) -> None:
+            entered.set()
             await asyncio.Event().wait()  # never set: cancelled instead
 
         _, child, ctx = _host_pair()
         adapter = _adapter(_FakeAgent(behavior=_hang), child)
         task = asyncio.create_task(adapter.invoke(ctx))
-        for _ in range(5):
-            await asyncio.sleep(0)  # let the child reach its await
+        await entered.wait()
         task.cancel()
-        result = await task
-        assert isinstance(result, InvocationResult)
-        assert result.outcome is InvocationOutcome.CANCELLED
-        assert result.exit_state == "cancelled"
-        assert result.usage_note is None
-        assert result.result_digest is None
-        assert "cancelled" in result.detail
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    async def test_external_cancellation_propagates_with_active_timeout(self) -> None:
+        """External cancellation inside asyncio.timeout() must still raise
+        CancelledError instead of converting to TIMEOUT or CANCELLED."""
+        entered = asyncio.Event()
+
+        async def _hang(message: AgentMessage, ctx: AgentContext) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        _, child, ctx = _host_pair(timeout_s=60.0)
+        adapter = _adapter(_FakeAgent(behavior=_hang), child)
+        task = asyncio.create_task(adapter.invoke(ctx))
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 class TestTheHostContract:
