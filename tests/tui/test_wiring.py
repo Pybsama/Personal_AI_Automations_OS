@@ -423,3 +423,30 @@ class TestWithNaming:
         wiring = self._wiring(ledger, db)
         with pytest.raises(ValueError, match="unknown naming mode"):
             wiring.with_naming("banana")
+
+    async def test_the_switch_keeps_the_work_tools_door_and_confirm(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Issue #423: /naming must not drop the workspace door or confirm hook."""
+        from paa.chat.work_tools import ChatWorkTools
+        from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
+        from paa.coder.workspace import Workspace
+
+        async def _confirm(name: str, args: dict[str, object]) -> bool:
+            return True
+
+        door = ChatWorkTools(ledger, Workspace(paa_home), policy=CoderPolicy())
+        door.bind_confirm(_confirm)
+        wiring = ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(),
+            model=EchoChatModel(),
+            work_tools=door,
+        )
+        switched = wiring.with_naming("auto")
+        assert switched.work_tools is door
+        assert switched.service.work_tools is door
+        assert switched.work_tools._confirm is _confirm
+        assert switched.resilient is wiring.resilient

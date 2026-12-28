@@ -357,6 +357,7 @@ class ChatWiring:
             model=self.resilient,
             signals=self.signals,
             extensions=self.extensions,
+            work_tools=self.work_tools,
         )
         return ChatWiring(
             service=service,
@@ -370,6 +371,7 @@ class ChatWiring:
             resilient=self.resilient,
             sandbox=self.sandbox,
             extensions=self.extensions,
+            work_tools=self.work_tools,
             context_settings=self.context_settings,
             model_source=self.model_source,
         )

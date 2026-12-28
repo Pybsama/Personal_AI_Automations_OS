@@ -724,4 +724,54 @@ class TestTheWiringDoor:
             work_tools=door,
         )
         assert wiring.service.work_tools is door
-        assert wiring.with_model("echo").service.work_tools is door
+        switched_model = wiring.with_model("echo")
+        assert switched_model.work_tools is door
+        assert switched_model.service.work_tools is door
+        switched_naming = wiring.with_naming("auto")
+        assert switched_naming.work_tools is door
+        assert switched_naming.service.work_tools is door
+
+    def test_with_naming_preserves_bound_confirm_and_none_default(
+        self, tmp_path: Path
+    ) -> None:
+        from paa.chat.work_tools import ChatWorkTools
+        from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
+        from paa.coder.workspace import Workspace
+        from paa.tui.chat.wiring import ChatWiring
+
+        class _Ledger:
+            pass
+
+        async def _confirm(name: str, args: dict[str, object]) -> bool:
+            return True
+
+        door = ChatWorkTools(
+            _Ledger(),  # type: ignore[arg-type]
+            Workspace(tmp_path),
+            policy=CoderPolicy(),
+        )
+        door.bind_confirm(_confirm)
+        wiring = ChatWiring.from_parts(
+            ledger=_Ledger(),  # type: ignore[arg-type]
+            db=object(),  # type: ignore[arg-type]
+            creator=object(),  # type: ignore[arg-type]
+            settings=ChatSettings(),
+            model=_PlainModel(),
+            work_tools=door,
+        )
+        switched = wiring.with_naming("auto")
+        assert switched.work_tools is door
+        assert switched.service.work_tools is door
+        assert switched.work_tools._confirm is _confirm
+        assert switched.resilient is wiring.resilient
+
+        no_door = ChatWiring.from_parts(
+            ledger=_Ledger(),  # type: ignore[arg-type]
+            db=object(),  # type: ignore[arg-type]
+            creator=object(),  # type: ignore[arg-type]
+            settings=ChatSettings(),
+            model=_PlainModel(),
+        )
+        switched_none = no_door.with_naming("auto")
+        assert switched_none.work_tools is None
+        assert switched_none.service.work_tools is None
