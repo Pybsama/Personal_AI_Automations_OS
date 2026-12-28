@@ -333,6 +333,31 @@ class TestTheCheckRunPosting:
         assert [p["conclusion"] for p in payloads] == ["failure"]
         assert "did not complete" in payloads[0]["output"]["title"]
 
+    def test_absent_broken_with_probe_error_names_the_probe_failure(self, tmp_path):
+        """The probe-error refusal title is pinned, not just dead code (#268).
+
+        ``PROBE_ERROR`` non-empty is the one branch that distinguishes "the
+        artifact-index API failed" from "the delivery run never completed" in
+        the user-visible title — the half of the fix a PR reader sees. Without
+        this case the branch could be inverted or the env line dropped and the
+        suite would stay green.
+        """
+        proc, payloads = _run_step(
+            STEP_POST,
+            tmp_path,
+            stub_response='{"id": 1}',
+            GITHUB_TOKEN="t",
+            HEAD_SHA="a" * 40,
+            HEAD_REPO="owner/repo",
+            PROBE_VERDICT="absent-broken",
+            VERIFY_OUTCOME="skipped",
+            PROBE_ERROR="artifact-index API request failed (curl exit 22)",
+        )
+        assert proc.returncode == 1
+        assert [p["conclusion"] for p in payloads] == ["failure"]
+        title = payloads[0]["output"]["title"]
+        assert title == "refused: artifact-index API request failed (curl exit 22)"
+
     def test_a_fork_delivery_posts_nothing_and_carries_the_verdict(self, tmp_path):
         proc, payloads = self._post(
             tmp_path, "artifact", "success", head_repo="someone/else"
