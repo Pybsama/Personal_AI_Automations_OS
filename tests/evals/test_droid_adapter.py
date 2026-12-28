@@ -95,7 +95,8 @@ def _write_droid_stub(tmp_path: Path, *, mode: str = "cooperate") -> Path:
         "with open(witness, 'w') as handle:\n"
         "    handle.write(json.dumps({'argv': sys.argv[1:], "
         "'api_key': os.environ.get('FACTORY_API_KEY', ''), "
-        "'record_run_dir': os.environ.get('PAA_RECORD_RUN_DIR', '')}))\n"
+        "'record_run_dir': os.environ.get('PAA_RECORD_RUN_DIR', ''), "
+        "'record_vars': {k: v for k, v in os.environ.items() if k.startswith('PAA_RECORD_')}}))\n"
         "sys.exit(0)\n",
         encoding="utf-8",
     )
@@ -208,20 +209,22 @@ class TestTheLauncherContract:
     ) -> None:
         """Issue #267: droid runs observed/T1 without PAA_RECORD_RUN_DIR,
         and must not forward any spoofed recorder marker to the child."""
-        import json
-
+        witness = tmp_path / "stub-argv.txt"
         proc = _launch(droid_stub, tmp_path, run_dir=None, rng=">=1.36.0,<2.0.0")
         assert proc.returncode == 0, proc.stderr
-        seen = json.loads((tmp_path / "stub-argv.txt").read_text(encoding="utf-8"))
+        seen = json.loads(witness.read_text(encoding="utf-8"))
         assert seen["argv"][0] == "exec"
         assert seen["record_run_dir"] == ""
+        assert seen["record_vars"] == {}
 
+        witness.unlink()
         spoofed = _launch(
             droid_stub, tmp_path, run_dir=tmp_path / "spoofed", rng=">=1.36.0,<2.0.0"
         )
         assert spoofed.returncode == 0, spoofed.stderr
-        seen_spoofed = json.loads((tmp_path / "stub-argv.txt").read_text(encoding="utf-8"))
+        seen_spoofed = json.loads(witness.read_text(encoding="utf-8"))
         assert seen_spoofed["record_run_dir"] == ""
+        assert seen_spoofed["record_vars"] == {}
 
     def test_no_range_refuses_never_ungated(
         self, droid_stub: Path, tmp_path: Path
