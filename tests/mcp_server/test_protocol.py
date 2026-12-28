@@ -276,6 +276,24 @@ class TestTokenAuth:
         with pytest.raises(PaaError, match="requires an auth token"):
             mcp(transport=transport, expected_token=token)
 
+    def test_the_refusal_names_the_configured_token_env_not_the_default(
+        self, mcp
+    ) -> None:
+        """The remediation hint names the env var THIS instance consults.
+
+        ``--token-env`` / ``MCPSettings.token_env`` is configurable, so a
+        deployment that renamed the variable must not be told to set the
+        default ``PAA_MCP_TOKEN`` — an env var nothing reads there.
+        """
+        with pytest.raises(PaaError, match="PAA_CUSTOM_MCP_TOKEN"):
+            mcp(
+                transport="tcp",
+                mcp_settings=MCPSettings(token_env="PAA_CUSTOM_MCP_TOKEN"),
+            )
+        # The default settings still name the default variable.
+        with pytest.raises(PaaError, match="PAA_MCP_TOKEN"):
+            mcp(transport="tcp", mcp_settings=MCPSettings())
+
     @pytest.mark.parametrize("transport", ["tcp", "http", "sse"])
     async def test_non_stdio_transport_with_token_passes_guard_and_enforces_auth(
         self, mcp, transport: str

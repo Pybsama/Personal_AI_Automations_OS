@@ -710,10 +710,15 @@ class MCPServer:
         if self._transport != "stdio" and not (
             self._expected_token and self._expected_token.strip()
         ):
+            # The remediation hint names the env var THIS instance consults
+            # (``--token-env`` / ``MCPSettings.token_env``) rather than a
+            # hardcoded default: a deployment that renamed the variable
+            # would otherwise be told to set an env var nothing reads.
             raise PaaError(
                 f"MCP transport {self._transport!r} requires an auth token "
-                "(configure PAA_MCP_TOKEN or pass expected_token); only 'stdio' "
-                "may run unauthenticated using the spawn pipe as its trust boundary",
+                f"(configure {self._mcp_settings.token_env} or pass "
+                "expected_token); only 'stdio' may run unauthenticated using "
+                "the spawn pipe as its trust boundary",
             )
 
     def _token_required(self) -> bool:
