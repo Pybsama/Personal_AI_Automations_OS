@@ -249,3 +249,65 @@ async def test_acp_adapter_delegates_prepare_to_injected_runner(tmp_path: Path) 
     result2 = await adapter.invoke(ctx_empty)
     assert result2.outcome == InvocationOutcome.COMPLETED
     assert client.started_env == {}
+
+
+@pytest.mark.asyncio
+async def test_external_adapter_launches_refuse_a_version_outside_the_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The version probe's refusal fires at the adapter seam it was wired to.
+
+    The adapters' own suites use fake rows with an empty ``version_range``
+    (the honest no-version-claim), so the refusal #301 added to ACP and
+    COMMAND launches — the one ``HarnessRunner.prepare`` now runs for them —
+    was exercised only binding-level, never through an adapter ``invoke``.
+    One row whose declared range excludes what the probe reports drives both
+    external adapters: ``invoke`` refuses inside ``prepare``, before
+    anything spawns, with the engine-preflight ``ThreadError``.
+    """
+    from paa.thread import harness as harness_module
+    from paa.thread.harness import HarnessBinding
+
+    def _probe_argv(context: Any) -> tuple[str, ...]:
+        del context
+        return ("probe-mismatch",)
+
+    mismatched = HarnessBinding(
+        name="probe-mismatch",
+        description="a row whose declared range excludes the version the probe reports",
+        argv_factory=_probe_argv,
+        version_range=">=99.0.0",
+        verified=True,  # repo-owned facts: this test re-verifies them
+    )
+    monkeypatch.setattr(
+        harness_module,
+        "_REGISTRY",
+        {**dict(harness_module._REGISTRY), "probe-mismatch": mismatched},
+    )
+    # The sandbox answers the probe with a banner whose X.Y.Z triple is
+    # 1.0.0 — outside ">=99.0.0" — and records every run it is asked for.
+    sandbox = _StubSandbox(stdout="probe-mismatch 1.0.0\n")
+    client = _FakeAcpClient()
+    command_adapter = CommandSubagentAdapter(sandbox=sandbox)  # type: ignore[arg-type]
+    acp_adapter = AcpSubagentAdapter(
+        sandbox=sandbox,  # type: ignore[arg-type]
+        policy=ToolPermissionPolicy(),
+        client_factory=lambda _argv: client,
+    )
+    for adapter, kind in (
+        (command_adapter, AdapterKind.COMMAND),
+        (acp_adapter, AdapterKind.ACP),
+    ):
+        ctx = replace(
+            _sample_ctx(kind, tmp_path),
+            manifest=replace(_sample_manifest(kind), binding_id="probe-mismatch"),
+        )
+        with pytest.raises(ThreadError, match="outside the verified range") as excinfo:
+            await adapter.invoke(ctx)
+        assert excinfo.value.details["observed"] == "1.0.0"
+        assert excinfo.value.details["version_range"] == ">=99.0.0"
+    # Refused before anything spawned: the only sandbox runs are the two
+    # version probes, and the ACP child never started.
+    assert len(sandbox.specs) == 2
+    assert all(spec.command == ("probe-mismatch", "--version") for spec in sandbox.specs)
+    assert client.started_env is None
