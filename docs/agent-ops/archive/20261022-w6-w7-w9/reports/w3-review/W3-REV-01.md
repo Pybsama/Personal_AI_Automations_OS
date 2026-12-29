@@ -97,7 +97,6 @@ Evidence:
   - `src/paa/cli/main.py:145` → `return existing` inside the idempotency-key branch
     (docs/modules/ledger.md:56)
   - `src/paa/cli/main.py:225` → `def doctor() -> None:` (report §3)
-  - `src/paa/cli/main.py:290` → `serve` (docs/architecture/repository-map.md:119)
   - `src/paa/cli/main.py:353` → `tui` (docs/architecture/repository-map.md:125)
   - `src/paa/models/base.py:906` → `async def complete_structured(` (report §3)
   - `src/paa/runtime.py:251` → `async def build(` = `Runtime.build()` (docs/backend/overview.md:23)

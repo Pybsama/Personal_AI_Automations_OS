@@ -1,7 +1,7 @@
 """``Database.close()`` closes the write connection even when the checkpoint fails.
 
 Issue #379's hang lived one layer up — a teardown aborted by its own logging
-left the relational substrate unopened-closed — but the same never-terminate
+left the relational substrate unclosed — but the same never-terminate
 failure had a second door here: the WAL checkpoint and the write
 connection's ``close()`` shared one ``with _suppress_close_errors()`` block,
 so a checkpoint that raised (``database is locked`` against another
@@ -81,12 +81,25 @@ async def test_close_reports_a_failed_close_of_one_reader_and_continues(
     database = Database(tmp_path / "state" / "paa.db")
     await database.connect()
     reader = database._all_reads[0]
+    original_close = reader.close
 
     async def failing_close() -> None:
         raise StorageError("the reader is wedged", substrate="sqlite")
 
     reader.close = failing_close  # type: ignore[method-assign]
-    await database.close()
+    try:
+        await database.close()
+    finally:
+        # The stub is removed and the reader really closed. An aiosqlite
+        # connection nobody closed is stopped only by its own ``__del__``,
+        # which warns first — so the test leaked a worker thread and a
+        # ResourceWarning, and with that warning promoted to an error the
+        # ``__del__`` aborts before ``stop()`` and the thread outlives the
+        # run, blocking the runner at ``threading._shutdown``. ``del`` rather
+        # than a re-assignment: the stub shadows the class method, and only
+        # removing it restores the method exactly.
+        del reader.close
+        await original_close()
 
     assert database._all_reads == []
     assert database._write_conn is None

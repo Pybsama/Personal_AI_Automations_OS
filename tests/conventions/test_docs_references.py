@@ -226,7 +226,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # ``tests/observability/`` has since retired — re-stated against
     # README's coverage row; ``base.py:661``/``:339`` landed in
     # bootstrap-key/exec_tmpfs comments while ``build_child_env`` and
-    # ``_reject_ambient_env_smell`` sit at :730/:346. AGENTS.md is quoted by
+    # ``_reject_ambient_env_smell`` sit at :799/:356. AGENTS.md is quoted by
     # line number and silently renumbers, so these are pinned rather than
     # trusted to keep their numbers.
     (
@@ -241,12 +241,12 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "docs/security/security-model-and-trust-boundaries.md",
-        "sandbox/base.py:730",
+        "sandbox/base.py:799",
         "def build_child_env",
     ),
     (
         "docs/security/security-model-and-trust-boundaries.md",
-        "sandbox/base.py:346",
+        "sandbox/base.py:356",
         "def _reject_ambient_env_smell",
     ),
     (
@@ -282,7 +282,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
         "src/paa/tui/chat/console.py:359",
         "SkillRegistry(self._db).list_active()",
     ),
-    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:917", "async def open("),
+    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:987", "async def open("),
     (
         "docs/MCP_AND_PLUGINS.md",
         "src/paa/skills/adapters/mcp.py:317",

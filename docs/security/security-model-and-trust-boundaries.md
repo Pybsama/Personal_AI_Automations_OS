@@ -54,7 +54,7 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 
 ### 5. Sandbox containment (honestly declared)
 
-`IsolationLevel` (`sandbox/base.py:60`) ranks backends honestly:
+`IsolationLevel` (`sandbox/base.py:61`) ranks backends honestly:
 
 | Level | Backend | Real containment? | Stops |
 |---|---|---|---|
@@ -63,14 +63,14 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 | NAMESPACE (2) | WSL, Docker | Yes (process-level) | Plus filesystem visibility, (with `--network=none`) network |
 | VM (3) | Docker + runsc/gVisor | Yes (syscall boundary) | Syscall interception — **not available on target hardware** |
 
-`is_real_containment` is true only at `NAMESPACE` and above (`sandbox/base.py:99`).
+`is_real_containment` is true only at `NAMESPACE` and above (`sandbox/base.py:100`).
 The subprocess backend runs as the **same OS user** with the same network stack;
-it is "a guard against a confused agent, not a hostile one" (`sandbox/base.py:26`).
+it is "a guard against a confused agent, not a hostile one" (`sandbox/base.py:27`).
 
 ### 6. Workspace jail
 
 `resolve_workspace` / `assert_inside_workspace` resolve paths (collapse `..`,
-follow symlinks) and confine writes to one directory (`sandbox/base.py:611`,
+follow symlinks) and confine writes to one directory (`sandbox/base.py:621`,
 `:628`). Comparison on resolved paths defeats `..`/symlink escapes.
 
 ### 7. Environment allowlist (no ambient secret leakage)
@@ -78,8 +78,8 @@ follow symlinks) and confine writes to one directory (`sandbox/base.py:611`,
 `build_child_env` builds the child environment from empty; it never inherits
 `os.environ` by copy-and-delete. Only minimal OS bootstrap keys (`PATH`,
 `SystemRoot`, ...) plus the caller's explicit `spec.env` allowlist
-(`sandbox/base.py:730`). `SandboxSpec._reject_ambient_env_smell` trips on
-`env=dict(os.environ)` (`sandbox/base.py:346`).
+(`sandbox/base.py:799`). `SandboxSpec._reject_ambient_env_smell` trips on
+`env=dict(os.environ)` (`sandbox/base.py:356`).
 
 ### 8. AST pre-scan (deny-by-default)
 
@@ -174,7 +174,7 @@ backend.py` `_read_capped`).
 - **Subprocess sandbox is not real containment.** On the target (Windows) host,
   the default backend is `PROCESS`: same kernel, same user, same network stack.
   A determined adversary with arbitrary code execution defeats it. Use WSL2 or
-  Docker (NAMESPACE) for untrusted code (`README.md:214`, `sandbox/base.py:25`).
+  Docker (NAMESPACE) for untrusted code (`README.md:214`, `sandbox/base.py:26`).
 - **Network egress on subprocess is not severed.** `allow_network=False` is
   logged as a gap; enforcement is via the `PERM_NET_EGRESS` permission and the
   AST scanner's socket/urllib/requests patterns (`subprocess_backend.py`,

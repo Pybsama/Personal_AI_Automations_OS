@@ -292,7 +292,18 @@ MCP_SERVERS_CONFIG_NAME = "mcp-servers.json"
 OPENCODE_MCP_CONFIG_NAME = "opencode-mcp.json"
 
 
-def proxy_command_argv(run_dir: Path | str) -> list[str]:
+#: The proxy grandchild's ``-c`` bootstrap when a caller names no root: the
+#: bare app import, which resolves whatever ``paa`` THIS interpreter's own
+#: install resolves. A caller that knows the tree it scored (the evals
+#: launchers, ``evals/harnesses/``) passes its own rooted ``bootstrap`` — the
+#: one channel no reserved key governs, ``build_child_env`` refusing
+#: ``PYTHONPATH`` in ``spec.env`` (#338).
+UNROOTED_PROXY_BOOTSTRAP = "from paa.cli.main import app; app()"
+
+
+def proxy_command_argv(
+    run_dir: Path | str, bootstrap: str = UNROOTED_PROXY_BOOTSTRAP
+) -> list[str]:
     """The interpreter argv serving ``paa record proxy --run-dir <dir>``.
 
     Uses ``sys.executable`` with ``-u`` (issue #370) so the NDJSON protocol
@@ -303,7 +314,7 @@ def proxy_command_argv(run_dir: Path | str) -> list[str]:
         sys.executable,
         "-u",
         "-c",
-        "from paa.cli.main import app; app()",
+        bootstrap,
         "record",
         "proxy",
         "--run-dir",
@@ -311,13 +322,15 @@ def proxy_command_argv(run_dir: Path | str) -> list[str]:
     ]
 
 
-def mcp_servers_config_json(run_dir: Path | str) -> str:
+def mcp_servers_config_json(
+    run_dir: Path | str, bootstrap: str = UNROOTED_PROXY_BOOTSTRAP
+) -> str:
     """Build the ``mcpServers`` JSON config pointing at the run's proxy.
 
     Matches the shape ``claude-code`` (``--mcp-config``) and standard MCP
     clients expect. Carries no secrets — only the proxy command and argv.
     """
-    argv = proxy_command_argv(run_dir)
+    argv = proxy_command_argv(run_dir, bootstrap)
     config = {
         "mcpServers": {
             "paa-record": {
@@ -329,7 +342,9 @@ def mcp_servers_config_json(run_dir: Path | str) -> str:
     return json.dumps(config)
 
 
-def opencode_mcp_config_json(run_dir: Path | str) -> str:
+def opencode_mcp_config_json(
+    run_dir: Path | str, bootstrap: str = UNROOTED_PROXY_BOOTSTRAP
+) -> str:
     """Build OpenCode's ``mcp`` JSON config pointing at the run's proxy.
 
     OpenCode reads this file from ``OPENCODE_CONFIG`` rather than an argv
@@ -338,7 +353,7 @@ def opencode_mcp_config_json(run_dir: Path | str) -> str:
     config = {
         "mcp": {
             "paa-record": {
-                "command": proxy_command_argv(run_dir),
+                "command": proxy_command_argv(run_dir, bootstrap),
                 "enabled": True,
             }
         }

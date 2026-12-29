@@ -328,8 +328,8 @@ class TestTheLauncher:
     @pytest.mark.parametrize(
         ("banner", "expected_token"),
         [
-            ("v2.1.333-rc1", "2.1.333"),
-            ("3.99 (build 2.1.333)", "2.1.333"),
+            ("v9.9.9-rc1", "9.9.9"),
+            ("3.99 (build 9.9.9)", "9.9.9"),
         ],
     )
     def test_the_refusal_message_quotes_the_shared_parser_token(
@@ -340,7 +340,7 @@ class TestTheLauncher:
         from paa.evals.harnesses import parse_reported_version, version_in_range
 
         assert parse_reported_version(banner) == expected_token
-        assert version_in_range(banner, "==1.19.6") is False
+        assert version_in_range(banner, ">=1.19.6,<3.0.0") is False
         stub = write_opencode_stub(tmp_path, version=banner, mode="cooperate")
         completed, _ws, _run, _before, _after = _spawn_launcher(tmp_path, stub)
         assert completed.returncode == 2
@@ -418,12 +418,15 @@ class TestTheLauncher:
         entry = written["mcp"]["paa-record"]
         assert set(entry) == {"command", "enabled"}
         # Unbuffered per #370: the proxy grandchild's stdout is the NDJSON
-        # protocol stream the vendor reads frame by frame.
+        # protocol stream the vendor reads frame by frame. The ``-c`` names
+        # this checkout's ``src`` first (``PROXY_BOOTSTRAP``): the child env
+        # carries no import path (#338), and the interpreter's own install
+        # may be another checkout's.
         assert entry["command"] == [
             sys.executable,
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            f"import sys; sys.path.insert(0, {src_dir()!r}); from paa.cli.main import app; app()",
             "record",
             "proxy",
             "--run-dir",

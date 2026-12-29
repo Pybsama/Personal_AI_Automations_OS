@@ -1978,19 +1978,23 @@ class RecoveryEngine:
         when a *still-live* message for this lineage already drives it — a
         ``status IN ('ready', 'claimed')`` row on the sqlite substrate, a
         scan of the still-present stream entries plus the delayed side
-        table on the redis topology. The queue's plain ``enqueue`` has no
-        correlation dedupe of its own, so this guarded form is the only
-        thing standing between a re-sweep and a task driven twice; without
-        it every fresh boot of any process re-enqueued every open lineage,
-        in direct violation of this module's own idempotence design rule.
+        table on the redis topology. The queue's plain ``enqueue`` consults
+        no live row, so this guarded form is what makes a re-sweep quiet, and
+        the partial unique index on live ``(stream, correlation_id)`` rows
+        (migration v11, #343) is the backstop behind it — a plain enqueue of
+        a second live row for the lineage fails its insert rather than
+        driving the task twice. Without either, every fresh boot of any
+        process re-enqueued every open lineage, in direct violation of this
+        module's own idempotence design rule.
 
         A requeuer without the guarded method — a test double; the
         ``Requeuer`` protocol only promises ``enqueue`` — keeps the raw
         enqueue contract, and the single-flight lease remains its
         mutual-exclusion story. The guarded form's own admission is atomic
-        (one write transaction on the sqlite substrate, a ``SET NX``
-        marker on redis), so *concurrent requeues* cannot double-enqueue;
-        repeated *boots* are what this door makes idempotent.
+        (one write transaction on the sqlite substrate — with that same
+        partial unique index as the backstop on a PostgreSQL backend — and
+        a ``SET NX`` marker on redis), so *concurrent requeues* cannot
+        double-enqueue; repeated *boots* are what this door makes idempotent.
         """
         if self._requeuer is None:
             return

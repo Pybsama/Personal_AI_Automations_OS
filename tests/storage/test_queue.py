@@ -1317,10 +1317,34 @@ async def test_requeue_if_absent_allows_re_enqueue_after_done_or_dead(
     assert requeued_dead.id != doomed.id
 
 
+@pytest.mark.parametrize(
+    "message, substrate",
+    [
+        # The shapes the two substrates translate, as translated: PostgreSQL
+        # names the constraint, SQLite names the indexed columns.
+        pytest.param(
+            "constraint violated: duplicate key value violates unique constraint "
+            '"uq_queue_live_correlation"\n'
+            "DETAIL: Key (stream, correlation_id)=(workers:alloc, x) already exists.",
+            "postgres",
+            id="postgres-constraint-name",
+        ),
+        pytest.param(
+            "constraint violated: UNIQUE constraint failed: "
+            "queue_messages.stream, queue_messages.correlation_id",
+            "sqlite",
+            id="sqlite-indexed-columns",
+        ),
+    ],
+)
 async def test_requeue_if_absent_suppresses_unique_violation_race(
-    queue: SqliteMessageQueue, db: Database, monkeypatch: pytest.MonkeyPatch
+    queue: SqliteMessageQueue,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+    substrate: str,
 ) -> None:
-    """A ``UniqueViolation`` on insert (Postgres race) returns ``None``."""
+    """A live-row ``UniqueViolation`` on insert (the Postgres race) returns ``None``."""
     cid = uuid.uuid4()
     orig_tx = db.transaction
 
@@ -1330,10 +1354,7 @@ async def test_requeue_if_absent_suppresses_unique_violation_race(
 
         def execute(self, sql: str, params: tuple[object, ...] = ()) -> Any:
             if "INSERT INTO queue_messages" in sql:
-                raise UniqueViolation(
-                    "duplicate key value violates uq_queue_live_correlation",
-                    substrate="postgres",
-                )
+                raise UniqueViolation(message, substrate=substrate)
             return self._inner.execute(sql, params)
 
     @asynccontextmanager
@@ -1397,5 +1418,3 @@ async def test_null_correlation_notifications_coexist_with_live_row(
         correlation_id=None,
     )
     assert notify_two.id != notify.id
-
-

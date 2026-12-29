@@ -58,6 +58,23 @@ from pathlib import Path
 from paa.evals.harnesses import parse_reported_version, version_in_range
 from paa.recorder.core import opencode_mcp_config_json
 
+# ==== THE PROXY'S IMPORT ROOT — the one channel no reserved key governs ====
+#: This checkout's ``src``, derived from the launcher's own location
+#: (``<checkout>/evals/harnesses/<name>.py``): the tree the scorer loaded,
+#: never whatever tree the interpreter's editable install happens to resolve.
+#: A shared venv's editable install points at ONE checkout, so a git-worktree
+#: run would otherwise score one tree while the sandboxed proxy grandchild
+#: imported another.
+CHECKOUT_SRC = str(Path(__file__).resolve().parents[2] / "src")
+#: The proxy grandchild's ``-c`` bootstrap. ``build_child_env`` refuses
+#: ``PYTHONPATH`` in ``spec.env`` (#338), so the import path can no longer
+#: ride the child env — it rides the proxy's own command line instead.
+#: Position 0: the named root must win over the interpreter's own install,
+#: which may be another checkout's.
+PROXY_BOOTSTRAP = (
+    f"import sys; sys.path.insert(0, {CHECKOUT_SRC!r}); from paa.cli.main import app; app()"
+)
+
 # ==== VENDOR FACTS — thread-row-verified where named, ASSUMED otherwise ====
 # Every constant below is an external OpenCode CLI fact this repo does not own.
 # The ones the thread harness row verified against the installed 1.19.6 on
@@ -210,23 +227,25 @@ def _version_gate(bin_path: str, range_str: str) -> str | None:
 def _mcp_config_json(run_dir: str) -> str:
     """The MCP config pointing every tool call at the run's policy proxy.
 
-    Delegates to :func:`paa.recorder.core.opencode_mcp_config_json` so the
-    evals launcher and ``paa thread run --record`` emit the exact same
-    OpenCode config shape — the recorded_fake precedent's proxy stanza
-    (``evals/harnesses/recorded_fake.py``), in the vendor's own config
-    shape: the proxy command is this checkout's CLI under THIS interpreter,
-    because the child PATH is the sandbox's minimal three-dir PATH — and no
-    import path is forwarded anymore: ``build_child_env`` refuses
-    ``PYTHONPATH`` in ``spec.env`` (#338), so the grandchild imports
-    whatever ``paa`` THIS interpreter resolves — the environment's install
-    (the suite's editable venv), which is the same tree the scorer imported.
-    The command carries ``-u`` (issue #370): the proxy grandchild's stdout
-    is the NDJSON protocol stream the vendor reads frame by frame, so the
-    interpreter must not block-buffer a reply on it. The config carries NO
-    secrets — only a command and argv — and lands in the run dir, never the
-    workspace.
+Delegates to :func:`paa.recorder.core.opencode_mcp_config_json` so the
+    evals launcher and ``paa thread run --record`` build the proxy stanza in
+    one place — the recorded_fake precedent (``evals/harnesses/
+    recorded_fake.py``): the proxy command is this checkout's CLI under THIS
+    interpreter, because the child PATH is the sandbox's minimal three-dir
+    PATH — and no import path rides the child env: ``build_child_env``
+    refuses ``PYTHONPATH`` in ``spec.env`` (#338), so the grandchild's
+    import root is named on its own command line: this launcher hands its
+    ``PROXY_BOOTSTRAP`` (this checkout's ``src``, inserted first) to the
+    shared builder, which puts it ahead of whatever tree THIS interpreter's
+    install resolves. The interpreter's own install cannot be trusted to be
+    the scorer's tree: a shared venv's editable install points at ONE
+    checkout, and a git-worktree run would score one tree while the
+    grandchild imported another. The command carries ``-u`` (issue #370): the proxy grandchild's stdout is the
+    NDJSON protocol stream the vendor reads frame by frame, so the interpreter
+    must not block-buffer a reply on it. The config carries NO secrets — only a
+    command and argv — and lands in the run dir, never the workspace.
     """
-    return opencode_mcp_config_json(run_dir)
+    return opencode_mcp_config_json(run_dir, bootstrap=PROXY_BOOTSTRAP)
 
 
 def _write_mcp_config(run_dir: str) -> tuple[str, None] | tuple[None, str]:
