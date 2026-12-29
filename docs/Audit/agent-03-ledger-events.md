@@ -86,7 +86,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 2. **Concurrency**: Postgres takes `pg_advisory_xact_lock(hashtext(cid))`
    before the tip read (dialect.py:466-483); SQLite's `lock_correlation` is a
    no-op justified by `Database.transaction` taking `BEGIN IMMEDIATE` under a
-   process-wide write lock (database.py:391-404) plus busy_timeout for other
+   process-wide write lock (database.py:429-464) plus busy_timeout for other
    processes. Cross-process version collision resolves through the savepoint
    path and is reported as `LedgerError`, not suppressed (src/paa/ledger/store.py:199-213).
 3. **Idempotency** (ADR-0008): key = SHA-256(`correlation|event_type|attempt|discriminator`)
