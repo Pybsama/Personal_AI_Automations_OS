@@ -38,7 +38,7 @@ Trade-off noted, accepted: POSIX-legal `?`/`[` filenames and Windows `C:/...` dr
 
 ### (4) MODIFY trailing newline
 
-[VERIFIED src/paa/validation/patch.py:588-608] the planner now decides the trailer from the new side: CREATE → absence of the new-side marker; MODIFY with any new-side marker → no trailer; MODIFY reaching the new end of file (or an explicit old-side marker) → trailer; otherwise inherit the prior state. The unconditional prior-inheritance heuristic is gone.
+[VERIFIED src/paa/validation/patch.py:589-608] the planner now decides the trailer from the new side: CREATE → absence of the new-side marker; MODIFY with any new-side marker → no trailer; MODIFY reaching the new end of file (or an explicit old-side marker) → trailer; otherwise inherit the prior state. The unconditional prior-inheritance heuristic is gone.
 
 [RAN probe: prior `b"a\nb\nc"` + `@@ -3,1 +3,1 @@ -c +d` -> `new_content = b"a\nb\nd\n"`; prior `b""` + insert-hunk `+hello` -> `b"hello\n"` -> **PROBE4-PASS**] — overwriting empty/no-trailing files with newline-terminated content preserves the newline exactly; the complement (mid-file hunk on a no-trailing prior stays no-trailing) is pinned by the implementer's negative-control test in the suite re-run below.
 
