@@ -140,6 +140,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   permissions, risk profile, invocation and checksum on the row while the staged files are the
   new bytes; a corrupt row is healed the same way. Unchanged content is still a no-op that keeps
   the learned `reliability_weight`, and that path now returns the stored contract (#340).
+- The Docker sandbox backend no longer pins its first `healthcheck()` answer for the process
+  lifetime: a refusal is cached for 10 s and a clean answer for 60 s (both stamped when the probe
+  answers), so a daemon socket blip at boot no longer selects the process backend for a whole
+  `auto` session nor makes every later `run()` raise "docker backend is not available" while
+  Docker is fine (#341).
 
 ### Removed
 

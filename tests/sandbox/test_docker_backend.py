@@ -2700,6 +2700,48 @@ async def test_healthcheck_ttl_is_stamped_when_the_probe_answers(
     assert sb._healthy_checked_at == clock[0]
 
 
+async def test_image_presence_ttl_is_stamped_when_the_probe_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The image-presence cache keeps its full TTL after a slow probe.
+
+    ``healthcheck`` re-asks the daemon every negative TTL but takes the image
+    answer from this cache; a stamp taken *before* a probe that ran most of
+    its budget would already be spent when the answer landed, and the very
+    next ``healthcheck`` would stall on a second ``docker image inspect``
+    instead of reusing the first.
+    """
+    sb = DockerSandbox(SandboxSettings())
+    clock = [400.0]
+    probe_calls = 0
+
+    async def slow_exists(kind: str, name: str) -> tuple[bool | None, bool]:
+        # the probe answers, but only after running its whole budget
+        nonlocal probe_calls
+        probe_calls += 1
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return True, False
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_exists_outcome", slow_exists)
+
+    started_at = clock[0]
+    assert await sb._image_present() is True
+    # Stamped at the answer, one probe budget after the call began.
+    assert sb._image_present_at == started_at + docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+    assert sb._image_present_at == clock[0]
+
+    # The cached answer lasts the whole TTL, counted from the answer.
+    clock[0] += docker_backend._IMAGE_PRESENCE_TTL_SECONDS - 1.0
+    assert await sb._image_present() is True
+    assert probe_calls == 1
+
+    # ...and the daemon is asked again once that window has passed.
+    clock[0] += 1.0
+    assert await sb._image_present() is True
+    assert probe_calls == 2
+
+
 # ---------------------------------------------------------------------------
 # where the TTL meets the indeterminate-probe cooldown (PR #525 x PR #510)
 # ---------------------------------------------------------------------------
