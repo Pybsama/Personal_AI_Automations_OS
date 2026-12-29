@@ -326,20 +326,7 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 | Credential broker v0 + connector manifests + the harness engineer's config gate (ADR-0062) | Tested | 80 (credentials 23 + connectors 26 + harness_engineer 31) |
 
 <!-- STATUS:BEGIN -->
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,682 physical lines; 11,412 tests collected.
-**Generated status** (`scripts/status.py`): 330 `src/**/*.py` files, 181,023 physical lines; 10,929 tests collected.
-**Generated status** (`scripts/status.py`): 330 `src/**/*.py` files, 181,045 physical lines; 10,934 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,341 physical lines; 10,901 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,106 physical lines; 10,878 tests collected.
-**Generated status** (`scripts/status.py`): 330 `src/**/*.py` files, 181,275 physical lines; 10,957 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,302 physical lines; 10,904 tests collected.
-**Generated status** (`scripts/status.py`): 327 `src/**/*.py` files, 179,888 physical lines; 10,929 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,291 physical lines; 10,904 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,292 physical lines; 10,904 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,554 physical lines; 10,909 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,294 physical lines; 10,905 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,291 physical lines; 10,905 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,689 physical lines; 11,415 tests collected.
+**Generated status** (`scripts/status.py`): 337 `src/**/*.py` files, 188,169 physical lines; 11,551 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 
