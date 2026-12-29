@@ -160,6 +160,59 @@ class TestFacts:
         # the regression this test's name promises to catch.
         assert "facts for Other Corp" not in result.stdout
 
+    def test_prints_table_for_unquoted_multi_word_entity(self, paa_home: Path) -> None:
+        asyncio.run(_seed_entity_fact(paa_home, "Project Alpha", "is", "active"))
+        result = _invoke(["facts", "Project", "Alpha"])
+        assert result.exit_code == 0, result.output
+        assert "Project Alpha" in result.stdout
+        assert "is" in result.stdout
+        assert "active" in result.stdout
+        assert "facts for Project Alpha" in result.stdout
+
+    def test_normalizes_whitespace_across_entity_tokens(self, paa_home: Path) -> None:
+        asyncio.run(_seed_entity_fact(paa_home, "Project Alpha", "status", "active"))
+        result = _invoke(["facts", "  Project", "  ", "Alpha  "])
+        assert result.exit_code == 0, result.output
+        assert "facts for Project Alpha" in result.stdout
+        assert "status" in result.stdout
+        assert "active" in result.stdout
+
+    def test_prints_table_for_leading_dash_entity_after_separator(
+        self, paa_home: Path
+    ) -> None:
+        # The help text promises "use '--' before a leading '-'": without the
+        # separator Click would read "-Project" as an option and exit 2.
+        asyncio.run(_seed_entity_fact(paa_home, "-Project Alpha", "status", "active"))
+        result = _invoke(["facts", "--", "-Project", "Alpha"])
+        assert result.exit_code == 0, result.output
+        assert "facts for -Project Alpha" in result.stdout
+        assert "status" in result.stdout
+        assert "active" in result.stdout
+
+    @pytest.mark.parametrize("tokens", [[""], ["   "], ["  ", ""]])
+    def test_empty_and_whitespace_entity_prints_no_facts(
+        self, paa_home: Path, monkeypatch: pytest.MonkeyPatch, tokens: list[str]
+    ) -> None:
+        def _fail_runtime(*args: object, **kwargs: object) -> object:
+            raise AssertionError("_build_runtime should not run for blank entity")
+
+        monkeypatch.setattr("paa.cli.main._build_runtime", _fail_runtime)
+        result = _invoke(["facts", *tokens])
+        assert result.exit_code == 0, result.output
+        assert "no facts" in result.stdout
+
+    def test_missing_entity_argument_exits_2(self) -> None:
+        result = _invoke(["facts"])
+        assert result.exit_code == 2
+
+    def test_help_renders_clean_usage_and_accepts_options_after_entity(self) -> None:
+        for args in (["facts", "--help"], ["facts", "Project", "Alpha", "--help"]):
+            result = _invoke(args)
+            assert result.exit_code == 0, result.output
+            assert "{entity}..." in result.stdout
+            assert "{entity...}..." not in result.stdout
+            assert "Entity name to list live facts for" in result.stdout
+
 
 class TestSearch:
     def test_prints_matching_facts(self, paa_home: Path) -> None:
