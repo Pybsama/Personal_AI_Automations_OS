@@ -14,12 +14,12 @@ Caution: `[FACT]` W2-IMPR-01 edited `src/paa/daemon.py` live (+4 lines at 63-66)
 ## §1 Old → new table (the 21 + api-ref 2; E-rows = same-cause adjacent fixes)
 | # | Doc location | Old | New | Target line text now (verified) |
 |---|---|---|---|---|
-| 1 | component-interactions.md:99 | `daemon.py:44` | `daemon.py:45` | `class Daemon:` |
-| 2 | repository-map.md:128 | `src/paa/daemon.py:44` | `src/paa/daemon.py:45` | same |
-| 3 | glossary.md:154 | `src/paa/daemon.py:44` | `src/paa/daemon.py:45` | same |
-| 4 | modules/daemon.md:58 | `daemon.py:44` | `daemon.py:45` | same |
-| 5 | deployment-and-runtime.md:51 | `src/paa/daemon.py:44` | `src/paa/daemon.py:45` | same |
-| 6 | background-jobs-and-events.md:12 | `daemon.py:44` | `daemon.py:45` | same |
+| 1 | component-interactions.md:99 | `daemon.py:44` | `daemon.py:46` | `class Daemon:` |
+| 2 | repository-map.md:128 | `src/paa/daemon.py:44` | `src/paa/daemon.py:46` | same |
+| 3 | glossary.md:154 | `src/paa/daemon.py:44` | `src/paa/daemon.py:46` | same |
+| 4 | modules/daemon.md:58 | `daemon.py:44` | `daemon.py:46` | same |
+| 5 | deployment-and-runtime.md:51 | `src/paa/daemon.py:44` | `src/paa/daemon.py:46` | same |
+| 6 | background-jobs-and-events.md:12 | `daemon.py:44` | `daemon.py:46` | same |
 | 7 | request-lifecycle.md:15 | `daemon.py:116` | `daemon.py:127` | `async def _claim_and_run(self) -> int:` |
 | 8 | workflow-03-crash-recovery.md:138 | `daemon.py:116` | `daemon.py:127` | same |
 | 9 | deployment-and-runtime.md:54 | `daemon.py:116` | `daemon.py:127` | same |
@@ -35,11 +35,11 @@ Caution: `[FACT]` W2-IMPR-01 edited `src/paa/daemon.py` live (+4 lines at 63-66)
 | 19 | developer-workflow.md:18 | `README.md:48` | `README.md:69` | `No Docker, server, or GPU is required for the lightweight local setup. …` |
 | 20 | integrations-and-communication.md:7 | `README.md:172` | `README.md:250` | `Ingestion \| Minimal event-source integration is planned; broad Telegram/email/Slack and ambient bridges are not a current commitment.` |
 | 21 | integrations-and-communication.md:132 | `README.md:172` | `README.md:250` | same |
-| A1 | api-reference.md:134 | `api/app.py:219` | `api/app.py:315` | `def _signal_repo(runtime: Runtime) -> Any:` — FIXED |
-| A2 | api-reference.md:159 | `api/app.py:232` | `api/app.py:337` | `def _parse_uuid(value: str) -> uuid.UUID:` — FIXED |
+| A1 | api-reference.md:134 | `api/app.py:225` | `api/app.py:321` | `def _signal_repo(runtime: Runtime) -> Any:` — FIXED |
+| A2 | api-reference.md:159 | `api/app.py:238` | `api/app.py:343` | `def _parse_uuid(value: str) -> uuid.UUID:` — FIXED |
 | E1 | architecture/overview.md:241 | `README.md:163` | `README.md:243` | `Real-world capabilities \| The coder loop exists, but the permissioned file, shell, and Git tool path must be completed …` (adjacent same-revision fix; was non-blank stale pointing at "Keep three graphs distinct") |
 | E2 | backend/overview.md:69 | `README.md:163` | `README.md:243` | same |
-| E3 | component-interactions.md:99 (same row as #1) | `daemon.py:62` | `daemon.py:70` | `async def start(self) -> None:` |
+| E3 | component-interactions.md:99 (same row as #1) | `daemon.py:64` | `daemon.py:70` | `async def start(self) -> None:` |
 | E4 | modules/daemon.md:22 | `daemon.py:113`–`:166` | `daemon.py:119`–`:182` | `# -- loops ---` … end of `_maintenance_loop` (became test-visible only after IMPR-01's +4 shift) |
 
 Notes on rows 7-11: the old `:116` pointed into `_dispatch_loop`'s body (pre-T-004 line 116 was the `while` inside the dispatch loop); every citing sentence describes claiming/ack/nack/`Runtime.run`, which lives in `_claim_and_run` — def line 127 in the current tree. Row 12: the old `:165` was the maintenance-loop header comment; the new target is the actual `maintenance_failed` log statement, which is what "Maintenance failure → logged" claims. E4 loops-range endpoints cover the `# -- loops ---` header (119) through the end of `_maintenance_loop` (182).
@@ -64,14 +64,14 @@ Notes on rows 7-11: the old `:116` pointed into `_dispatch_loop`'s body (pre-T-0
 - Reversal (mutation check): if `_claim_and_run` were moved out of reach, rows 7-11 would point at its old line and claim text would mismatch — the test cannot see it; §2's manual check is the only guard, which is why each mapping above quotes the new line.
 
 ## §5 Self-review audit
-- Phase 1 (investigation+edits): reviewed the full `git diff` of the 16 docs files. Findings: (a) initial daemon run executed against the moving IMPR-01 tree and flagged `daemon.py:113` — resolved by re-deriving all daemon numbers against the current tree (E4 + 70/127/181 corrections), test green. (b) First api-reference edit attempt failed on indentation (3 vs 4 spaces) — `repr()` check fixed it; exactly 1 replacement each. (c) `replaceAll` used only where two identical citations needed the same new value (background `daemon.py:116`×2→127, integrations `README.md:172`×2→247); post-edit `Select-String` confirms no leftover `daemon.py:44/:116/:165`, `README.md:48/160/161/169/175/351`, `api/app.py:219/:232` in write-set docs. (d) No `src/`, config, or README.md/VISION.md edits; `git status` shows only the 16 docs files + COMMS line + report under my ownership.
+- Phase 1 (investigation+edits): reviewed the full `git diff` of the 16 docs files. Findings: (a) initial daemon run executed against the moving IMPR-01 tree and flagged `daemon.py:113` — resolved by re-deriving all daemon numbers against the current tree (E4 + 70/127/181 corrections), test green. (b) First api-reference edit attempt failed on indentation (3 vs 4 spaces) — `repr()` check fixed it; exactly 1 replacement each. (c) `replaceAll` used only where two identical citations needed the same new value (background `daemon.py:116`×2→127, integrations `README.md:172`×2→247); post-edit `Select-String` confirms no leftover `daemon.py:44/:116/:165`, `README.md:48/160/161/169/175/351`, `api/app.py:225/:232` in write-set docs. (d) No `src/`, config, or README.md/VISION.md edits; `git status` shows only the 16 docs files + COMMS line + report under my ownership.
 - Final review (after test green): re-read every edited diff hunk against §2 verified lines. MINOR, accepted: README 161/175 fixes cite the product-surface row (250) for "streaming"/"auth" halves that the rewrite dropped verbatim — documented as PARTIAL rather than inventing a target (brief §3 rule). No CRITICAL/MAJOR findings.
 
 ## §6 Verification, assumptions, remaining risks
 - [RAN `.venv\Scripts\python.exe -m pytest tests/conventions/test_docs_references.py -q` -> 5 passed (no F/E)] (final run after re-derivation).
 - [NOT-RUN] Full suite / ruff / mypy — out of scope (docs-only; standing order 16, scoped checks only). No source file was edited, so no lint/type surface changed.
-- Assumption: W2-IMPR-01's `src/paa/daemon.py` diff (+4 lines at 63-66; docstring additions after line 205) is final. If his committed version differs, rows 1-12/E3/E4 shift again — flagged in COMMS (CONFLICT, 2026-11-06T18:58:09Z) and in the ORCH-DIGEST. `api/app.py:315/:337` verified against the working tree including IMPR-01's 1-line diff (line 356, no count change) — stable for now.
-- Remaining (out-of-scope, DEFERRED — observed, not fixed; same files but outside the brief's 21+api2 mandate): (i) `docs/modules/daemon.md` other daemon cites (113-range fixed as E4; `:22` done; remaining `:25/:26/:28/:30/:32/:73/:88/:94/:103/:121/:136/:138/:148/:150/:151/:158/:170/:173` etc. are non-blank but pre-T-004 coordinates, several now semantically off — e.g. :173 (`DecaySweeper.sweep()` direct call) no longer exists inline after T-004); (ii) AGENTS.md non-blank stales in write-set docs (`AGENTS.md:33/:97/:132/:146` — e.g. overview.md:242 "Observability code exists but is untested (`AGENTS.md:97`)" now points at the storage-parity heading); (iii) more api-reference stales (`api/app.py:87/:109/:135/:150/:168/:172` vs defs at 294/113/135/155/294/174). All are non-blank, so the gate passes; a follow-up brief with a full read pass could clear them. [VERIFIED by spot reads: AGENTS.md:97/:132, api/app.py def list]
+- Assumption: W2-IMPR-01's `src/paa/daemon.py` diff (+4 lines at 63-66; docstring additions after line 205) is final. If his committed version differs, rows 1-12/E3/E4 shift again — flagged in COMMS (CONFLICT, 2026-11-06T18:58:09Z) and in the ORCH-DIGEST. `api/app.py:321/:337` verified against the working tree including IMPR-01's 1-line diff (line 356, no count change) — stable for now.
+- Remaining (out-of-scope, DEFERRED — observed, not fixed; same files but outside the brief's 21+api2 mandate): (i) `docs/modules/daemon.md` other daemon cites (113-range fixed as E4; `:22` done; remaining `:25/:26/:28/:30/:32/:73/:88/:94/:103/:121/:136/:138/:148/:150/:151/:158/:170/:173` etc. are non-blank but pre-T-004 coordinates, several now semantically off — e.g. :173 (`DecaySweeper.sweep()` direct call) no longer exists inline after T-004); (ii) AGENTS.md non-blank stales in write-set docs (`AGENTS.md:33/:97/:132/:146` — e.g. overview.md:242 "Observability code exists but is untested (`AGENTS.md:97`)" now points at the storage-parity heading); (iii) more api-reference stales (`api/app.py:93/:109/:135/:150/:168/:172` vs defs at 294/113/135/155/294/174). All are non-blank, so the gate passes; a follow-up brief with a full read pass could clear them. [VERIFIED by spot reads: AGENTS.md:97/:132, api/app.py def list]
 - COMMS last line read before finishing: `[2026-11-06T18:58:09Z] W2-IMPR-DOCS -> ORCH | CONFLICT …` (my own line).
 
 ## §7 Out-of-scope findings

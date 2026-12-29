@@ -42,12 +42,12 @@ Evidence = current target line content [VERIFIED by grep/read at final line numb
 - api-reference.md:122, persistence-and-storage.md:82, documentation-audit.md:62 — `:165→:175` [async def ingest_signal].
 - api-reference.md:134 — `:315→:316` [def _signal_repo]; api-reference.md:159 — `:337→:338` [def _parse_uuid].
 - api-reference.md:160 — `:109→:114` [task_status def], `:150→:156` [ledger def]; :161 — `:135→:136` [clear_gate def].
-- api-reference.md:58, :162 — `:87→:295`, `:168→:295` [async def _admit; sentence names _admit; base anchors were Health `},` / ledger `)`]. The duplicate continuation cite was collapsed to a single `api/app.py:295`.
+- api-reference.md:58, :162 — `:87→:295`, `:168→:295` [async def _admit; sentence names _admit; base anchors were Health `},` / ledger `)`]. The duplicate continuation cite was collapsed to a single `api/app.py:301`.
 - api-reference.md:163, Plan1.md:93 — `:172→:175` [ingest_signal def].
 - persistence-and-storage.md:72 — `:179→:180` [if repo is None:; same-content]; persistence-and-storage.md:136, api-reference.md:167 — `:199→:200` [# -- memory recall section comment; same-content].
 - deployment-and-runtime.md:103 — `:272→:274` [async def drain_memory; sentence names POST /memory/drain].
 - docs/plans/archive/w6-w7-w9-legacy-copy.md:76 — `:43→:44` [if TYPE_CHECKING:; sentence names it (fastapi import next line)].
-- Plan1.md:64 — `src/paa/api/app.py:172-196→:173-197` [section comment through `duplicate=pre_existing is not None,`]; :80 — `api/app.py:91-170→:92-171` [task-submission comment through `]`].
+- Plan1.md:64 — `src/paa/api/app.py:178-202→:173-197` [section comment through `duplicate=pre_existing is not None,`]; :80 — `api/app.py:97-176→:92-171` [task-submission comment through `]`].
 
 ### context_agents.py — handle/method defs (BLANK class) + same-content body/comment anchors (lock-blind)
 - agents.md:114 (trio), storage.md:75 — `:143→:144` [async def _hot_facts], `:243→:244` [async def _semantic], `:340→:341` [async def _graph_neighbours].

@@ -426,13 +426,28 @@ class ChiefOrchestrator:
 
     # -- submission --------------------------------------------------------
 
-    async def submit(self, request: TaskRequest) -> CorrelationId:
+    async def submit(
+        self, request: TaskRequest, *, pending_approval: bool = False
+    ) -> CorrelationId:
         """Record a new task and return its lineage key.
 
         Deliberately does not execute. Submission must be cheap and always
         succeed so the caller's request is durable before any work is
         attempted — that is what lets a crash mid-execution be recovered
         rather than losing the request entirely.
+
+        ``pending_approval`` (the #306 chat task-tools door's posture)
+        records the task *parked for a human*: the ``AWAITING_HUMAN_ATTESTATION``
+        row is appended here, after ``TASK_QUEUED`` and **before the queue
+        leg**, and no queue message is minted at all. The daemon's claim loop
+        runs every claimed lineage unconditionally, so the only thing that
+        stands between a parked task and auto-execution is that no message for
+        it ever exists — parking after the enqueue (the shape the API route
+        first shipped) leaves exactly that window open under ``paa serve``.
+        The park row carries the orchestrator's role and a gate
+        discriminator minted by the same answered-ordinal scheme
+        :meth:`open_gate_with_id` uses, so ``clear_human_gate`` →
+        ``_readmit_lineage`` is the one door that re-admits the lineage.
         """
         correlation_id = new_correlation_id()
         modality = request.modality or self._classify(request)
@@ -498,6 +513,34 @@ class ChiefOrchestrator:
             modality=modality,
             role=AgentRole.ORCHESTRATOR,
         )
+
+        if pending_approval:
+            # Park before any queue message can exist, and mint none: the
+            # phase folds to AWAITING_HUMAN on this row, so the boot sweep
+            # parks it too (recovery never auto-clears a human gate) — the
+            # invariant is one shape on every path, not a race between the
+            # park row and an enqueue that already happened.
+            questions = await self.gate_history(correlation_id)
+            await self.emit(
+                correlation_id,
+                EventType.AWAITING_HUMAN_ATTESTATION,
+                session_id=request.session_id,
+                payload={
+                    "reason": "submitted pending human approval",
+                    "source": "submit",
+                },
+                modality=modality,
+                role=AgentRole.ORCHESTRATOR,
+                discriminator=self._gate_discriminator(questions, AgentRole.ORCHESTRATOR),
+            )
+            log.info(
+                "orchestrator.submitted",
+                correlation_id=str(correlation_id),
+                modality=modality.value,
+                goal=request.goal[:80],
+                pending_approval=True,
+            )
+            return correlation_id
 
         if self._queue is not None:
             from paa.storage.queue.base import StreamName

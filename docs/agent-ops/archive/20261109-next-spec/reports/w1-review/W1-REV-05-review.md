@@ -35,7 +35,7 @@ inherits the fixed jail — no latent exposure.
 | 6 | Mutating-coverage test fails on probe mutation | TRUE (logic + impl witness + my probe). Test derives over `CODING_TOOL_NAMES` by glob-or-tuple then pins exact value [VERIFIED test_new_integration.py:100-113]. [RAN `probe_uncovered_mutator` escapes both nets → True, so the derived≠pinned assert fails; impl §7 witnessed 4 failures with the probe in `EXPECTED_MUTATING`] |
 | 7 | Specialist pin 3→9 | TRUE. [VERIFIED test_coding_specialist_p011.py:175-188] exact 9-name mutating pin + `read_only == READ_ONLY_TOOLS` (11==11). [RAN file: passed] |
 | 8 | Journal guard fails before build | TRUE. [VERIFIED agent.py:180-184] guard precedes `Runtime.build` (line 188) — no runtime/DB touched. [RAN `CoderAgent.build(None, journal=object())` → `NotImplementedError`] |
-| 9 | `--list-tools` with workspace prints 20 | TRUE by code path. [VERIFIED cli/coder.py:185-207] build (with workspace) precedes `_print_tools(built.tools)`; without workspace, 9. Not CLI-executed by me (no model spend; path is linear). |
+| 9 | `--list-tools` with workspace prints 20 | TRUE by code path. [VERIFIED cli/coder.py:186-207] build (with workspace) precedes `_print_tools(built.tools)`; without workspace, 9. Not CLI-executed by me (no model spend; path is linear). |
 
 ## 2. Claims audit (impl report)
 

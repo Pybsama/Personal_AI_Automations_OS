@@ -49,7 +49,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 
 ## Execution paths traced
 
-1. **Turn drive (TUI)**: ChatScreen.on_composer_submitted (screens.py:214-235) -> ChatApp.handle_input/send_turn (src/paa/tui/chat/app.py:1003-1048: streaming guard, breaker guard, user+assistant blocks, `asyncio.create_task(_drive_turn)`) -> ChatService.send (service.py:326-402: resume fold, per-turn facade mint, extensions snapshot) -> ChatLoop.run (src/paa/chat/loop.py:1222-1431: PROPOSED -> recall -> episodic -> bundle -> think -> skill rounds -> remember x2 -> COMPLETED; CancelledError -> shielded CANCELLED; Exception -> turn_failed + FAILED result) -> UI finalize/system lines (src/paa/tui/chat/app.py:1098-1183).
+1. **Turn drive (TUI)**: ChatScreen.on_composer_submitted (screens.py:214-235) -> ChatApp.handle_input/send_turn (src/paa/tui/chat/app.py:1003-1048: streaming guard, breaker guard, user+assistant blocks, `asyncio.create_task(_drive_turn)`) -> ChatService.send (service.py:335-411: resume fold, per-turn facade mint, extensions snapshot) -> ChatLoop.run (src/paa/chat/loop.py:1222-1431: PROPOSED -> recall -> episodic -> bundle -> think -> skill rounds -> remember x2 -> COMPLETED; CancelledError -> shielded CANCELLED; Exception -> turn_failed + FAILED result) -> UI finalize/system lines (src/paa/tui/chat/app.py:1098-1183).
 2. **Streaming sink**: src/paa/chat/loop.py:1267-1270 (collected deltas only when `facade.streaming and user_delta`) -> src/paa/tui/chat/app.py:1203-1232 throttled sink (~30 ms; the per-turn sanitizer and suffix-only flush are #125's) -> MessageStream.append_streaming (widgets.py:418-441, the sanitized-suffix append; update_streaming at widgets.py:400-416 keeps the full-replace compat path) -> finalize_streaming/mark_cancelled (widgets.py:443-470, no-op when no live block).
 3. **Cancellation**: Esc (src/paa/tui/chat/app.py:2197-2205) -> task.cancel() -> src/paa/chat/loop.py:1449-1458 shielded `turn_cancelled` -> re-raise -> src/paa/tui/chat/app.py:1130-1146 mark_cancelled + "stopped" microcopy. Plain-mode equivalent: plain.py:276-358 (Ctrl+C cancels the concurrent future, awaits the shielded write to completion).
 4. **Persistence/continuity**: session.py fold/list (211-289, 534-573); resume transcript from cold lake (src/paa/tui/chat/app.py:869-915, channel-wide scan bounded by session matches, not rows); plain mode deliberately does not replay (plain.py:257-261).
@@ -74,7 +74,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Confidence: confirmed
 - Category: correctness / security
 - Component: paa.tui (dashboard runner + dispatcher)
-- Location: src/paa/tui/runner.py:753-756 (`decision = args.get("approved", "")`; `approved: bool | None = decision == "y"`), src/paa/tui/dispatcher.py:174-177 (approved may be `""` when no flag given), src/paa/agents/orchestrator.py:1263 (`approved=False` emits `HUMAN_GATE_REJECTED`)
+- Location: src/paa/tui/runner.py:753-756 (`decision = args.get("approved", "")`; `approved: bool | None = decision == "y"`), src/paa/tui/dispatcher.py:174-177 (approved may be `""` when no flag given), src/paa/agents/orchestrator.py:1306 (`approved=False` emits `HUMAN_GATE_REJECTED`)
 - Root cause: The dispatcher intentionally permits `gate <id>` with neither `--approve` nor `--reject` (usage string at dispatcher.py:135-137 shows the flags as optional; `approved` stays `None` -> `args["approved"]=""`). The runner collapses that third state into `False` because it only tests `== "y"`.
 - Trigger: Operator types `gate <correlation-id>` to inspect/clear a parked task without remembering the flag.
 - Expected: Refuse with the usage message, or treat flag-less as a display command.
@@ -163,7 +163,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Confidence: confirmed
 - Category: performance
 - Component: paa.chat.service / paa.chat.session
-- Location: src/paa/chat/service.py:260 (`await self.resume_session(session_id)` at the top of every `send`), service.py:205-219 -> src/paa/chat/session.py:526-531 (`session_record` -> `read_correlation` = full lineage read + fold), src/paa/chat/session.py:690-721 (`list_sessions` folds every session's full lineage; the Sessions screen and plain `/sessions` call it)
+- Location: src/paa/chat/service.py:279 (`await self.resume_session(session_id)` at the top of every `send`), service.py:214-228 -> src/paa/chat/session.py:526-531 (`session_record` -> `read_correlation` = full lineage read + fold), src/paa/chat/session.py:690-721 (`list_sessions` folds every session's full lineage; the Sessions screen and plain `/sessions` call it)
 - Root cause: Continuity is implemented as "resume is a re-read" and that re-read is repeated before every turn, not cached.
 - Trigger: The skill's stated edge: 10k messages on one session — each subsequent send reads and folds tens of thousands of ledger rows before the first ledger write.
 - Expected: Fold once per surface activation (the TUI already resumes at setup) or maintain the running counters the fold produces.
@@ -178,11 +178,11 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Category: correctness / policy
 - Component: paa.chat.loop
 - Location: src/paa/chat/loop.py:757 (`del role, budget` — `facade.think(prompt, budget=facade.tokens_budget)` at 1098-1102/1133-1137 discards it), src/paa/chat/loop.py:440-489 (`ProviderChatModel` hardcodes `max_tokens=1024`), src/paa/chat/loop.py:506-518 (`build_chat_model` resolves a provider straight from the registry — never `rt.model_router`), src/paa/tui/chat/wiring.py:104-106 (same construction on the product path)
-- Root cause: The ceiling (ChatSettings.token_budget, config.py:1361) is consumed only by `build_context_bundle` (src/paa/chat/loop.py:523-525, 1068-1074). Nothing enforces it on `think`, and no routing/fallback/budget policy of the runtime's model router applies to chat turns.
+- Root cause: The ceiling (ChatSettings.token_budget, config.py:1371) is consumed only by `build_context_bundle` (src/paa/chat/loop.py:523-525, 1068-1074). Nothing enforces it on `think`, and no routing/fallback/budget policy of the runtime's model router applies to chat turns.
 - Trigger: A provider whose completion exceeds the ceiling, or an operator who assumes the chat budget caps spend.
 - Expected: The budget line the UI advertises ("budget {used}/{ceiling} tokens", src/paa/tui/chat/app.py:1159-1164) to mean something about the turn's spend.
 - Actual: The gauge reports bundle packing only; output tokens are whatever the provider's fixed 1024 cap yields; no router-level retry/fallback.
-- Impact: Budget display overstates enforcement; agent-13's "no locality audit" observation lands here: the seam is registry-direct by documented design (config.py:1304-1314 — "model names a *registry row*"), but the unenforced `budget` parameter is a real gap inside that design.
+- Impact: Budget display overstates enforcement; agent-13's "no locality audit" observation lands here: the seam is registry-direct by documented design (config.py:1306-1315 — "model names a *registry row*"), but the unenforced `budget` parameter is a real gap inside that design.
 - Recommended fix: Either honor `budget` in `think` (derive the provider max_tokens from the ceiling) or stop accepting it; state the router bypass in one place.
 - Missing test: A facade test asserting the model call's max_tokens is derived from the ceiling (or that passing budget raises).
 
@@ -364,7 +364,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Confidence: confirmed
 - Category: robustness
 - Component: paa.chat.loop / service
-- Location: src/paa/chat/service.py:258-259 (only an empty-check), src/paa/chat/loop.py:1274-1277 (explicitly: "The user's message rides outside the budget"), src/paa/tui/chat/render.py:27 (MAX_TEXT_CHARS=100_000 bounds the *render* only)
+- Location: src/paa/chat/service.py:276-277 (only an empty-check), src/paa/chat/loop.py:1274-1277 (explicitly: "The user's message rides outside the budget"), src/paa/tui/chat/render.py:27 (MAX_TEXT_CHARS=100_000 bounds the *render* only)
 - Root cause: Deliberate design (the message is the input, not assembled context) with no size validation anywhere on the send path.
 - Trigger: Pasting a multi-megabyte log into the prompt.
 - Expected: A stated maximum (the ledger already attests `text_chars`; a bound would make replay payloads predictable) with a friendly refusal.

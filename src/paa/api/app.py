@@ -29,10 +29,12 @@ extra installs it.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import secrets
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,10 +49,14 @@ from paa.api.schemas import (
     OpenGateView,
     SignalRequest,
     SignalResponse,
+    TaskMessageRequest,
+    TaskMessageResponse,
     TaskRequestBody,
     TaskStatusResponse,
     TaskSubmitResponse,
     TaskSummaryView,
+    ThreadSwapRequest,
+    ThreadSwapResponse,
 )
 from paa.core.errors import PaaError
 from paa.ledger.replay import TaskPhase
@@ -208,6 +214,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             raise HTTPException(
                 status_code=429, detail="runtime under backpressure; retry shortly"
             )
+        # Refused *before* submit so the combination leaves zero trace: a
+        # lineage minted and then refused (the shape this used to be) is a
+        # parked task on the ledger the caller was told nothing about.
+        if body.pending_approval and body.run:
+            raise HTTPException(
+                status_code=422,
+                detail="pending_approval cannot be combined with run=True",
+            )
         # The client's mandate asserts the requester and basis only; the
         # server stamps the effective policy version, so the authority
         # cannot claim a policy the runtime never had (N2.4). A refused
@@ -227,14 +241,22 @@ def create_app(runtime: Runtime) -> FastAPI:
                 workspace_path=body.workspace_path,
                 target_agent=body.target_agent,
                 mandate=mandate,
+                pending_approval=body.pending_approval,
             )
         except PaaError as exc:
             raise HTTPException(status_code=409, detail=redact(str(exc))) from exc
-        if body.run:
-            outcome = await runtime.run(cid)
+        if body.pending_approval:
+            # The ``AWAITING_HUMAN_ATTESTATION`` row landed inside
+            # ``Runtime.submit`` — before the queue leg — so no queue
+            # message for this lineage exists for an ambient daemon to
+            # claim (#306): parked means parked on every path, not only the
+            # ones without a daemon. The release door is the gate route.
             return TaskSubmitResponse(
-                correlation_id=str(cid), phase=outcome.phase.value, queued=False
+                correlation_id=str(cid), phase="AWAITING_HUMAN", queued=False
             )
+        if body.run:
+            phase = (await runtime.run(cid)).phase.value
+            return TaskSubmitResponse(correlation_id=str(cid), phase=phase, queued=False)
         return TaskSubmitResponse(correlation_id=str(cid), phase="QUEUED", queued=True)
 
     # Enumerate every open task and its goal — requires the bearer token
@@ -491,6 +513,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         kinds = await runtime.ledger.read_correlation_event_types(cid)
         if not is_task_lineage(cid, kinds):
             raise HTTPException(status_code=404, detail="no such task")
+    _register_chat_task_routes(app, runtime, _auth, _require_task_lineage)
 
     return _register_inbox_routes(_register_hierarchy_routes(app, runtime, _auth), runtime, _auth)
 
@@ -714,3 +737,159 @@ def _register_inbox_routes(app: FastAPI, runtime: Runtime, auth: list[Any]) -> F
 #: Principal recorded in the audit ledger for requests authenticated with the
 #: single shared API bearer token (until per-operator credentials exist, #308).
 API_BEARER_PRINCIPAL = "api-bearer-token"
+def _register_chat_task_routes(
+    app: FastAPI,
+    runtime: Runtime,
+    auth_deps: list[Any],
+    require_task_lineage: Callable[[uuid.UUID], Awaitable[None]],
+) -> None:
+    """Mount the #306 door's two mutating routes, both behind the bearer token.
+
+    One lock serialises both routes' read-then-append (and, for the swap, the
+    whole read-modify-write of the thread record). Each route derives an
+    ordinal from a count of the lineage's existing rows, and that count is
+    only sound while no other append lands between the count and the write:
+    two concurrent calls would read the same count, mint one idempotency
+    key, and the store would suppress the second (``LedgerStore.append``
+    returns the incumbent rather than raising) — for the swap that means
+    ``default_harness`` moving on disk with no ledger row for it, the exact
+    break the ordinal exists to prevent. The lock removes the in-process
+    race; the identity check on the message row covers the one case the lock
+    cannot (an append from another process), so the route never answers
+    ``recorded: true`` for a row that did not land.
+    """
+    from fastapi import HTTPException
+
+    serial = asyncio.Lock()
+
+    @app.post(
+        "/threads/{thread_id}/swap",
+        response_model=ThreadSwapResponse,
+        dependencies=auth_deps,
+    )
+    async def swap_thread_harness(
+        thread_id: str, body: ThreadSwapRequest
+    ) -> ThreadSwapResponse:
+        from paa.core.types import EventType
+        from paa.thread.errors import ThreadError
+        from paa.thread.harness import get_binding
+        from paa.thread.journal import ThreadJournal
+        from paa.thread.record import ThreadStatus, load_thread, save_thread
+
+        # The canonical form names the record on disk: ``uuid.UUID`` also
+        # accepts braces and a ``urn:uuid:`` prefix, and the caller's
+        # spelling must not reach the path builder.
+        tid = _parse_uuid(thread_id)
+        # Serialised load → journal → save: the in-memory record this route
+        # edits is the one it read, so a swap cannot clobber another's.
+        async with serial:
+            try:
+                thread = load_thread(runtime.settings.home, str(tid))
+            except ThreadError as exc:
+                raise HTTPException(status_code=404, detail=redact(str(exc))) from exc
+            try:
+                get_binding(body.to_harness, require_verified=True)
+            except ThreadError as exc:
+                raise HTTPException(status_code=404, detail=redact(str(exc))) from exc
+            # The same two refusals the engine's swap verb makes (engine.py's
+            # ``_refuse_closed`` / "nothing to swap from"): a closed thread
+            # takes no further harness, and a thread with no segments has no
+            # stint for the handover row to name — 409 over 404 because both
+            # are a conflict with the thread's state, not an unknown thread.
+            if thread.status is ThreadStatus.CLOSED:
+                raise HTTPException(
+                    status_code=409,
+                    detail="the thread is closed — no further segments",
+                )
+            if not thread.segments:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "nothing to swap from — run a segment on the thread first"
+                    ),
+                )
+            from_harness = thread.default_harness or thread.segments[-1].harness
+            after_segment = thread.segments[-1].segment_id
+            # This route swaps without running a segment, so ``after_segment``
+            # stays frozen across repeat swaps — the A→B→A→B cycle the review
+            # pinned — and the journal's swap:<after_segment>:<to_harness> key
+            # collides on every second round trip. The ordinal (one more than
+            # the swaps this lineage already carries) keeps each swap a
+            # distinct logical event; the engine path, which always opens a
+            # new segment after the row, passes no ordinal and keeps the key
+            # it always minted.
+            events = await runtime.ledger.read_correlation(thread.correlation_id())
+            ordinal = 1 + sum(
+                1 for e in events if e.event_type is EventType.THREAD_HARNESS_SWAPPED
+            )
+            # Ledger row first, the record second: a crash between the two
+            # leaves a journaled swap the record never took — recoverable from
+            # the chain — never a record change the chain cannot explain.
+            await ThreadJournal(runtime.ledger, thread.correlation_id()).harness_swapped(
+                from_harness=from_harness,
+                to_harness=body.to_harness,
+                after_segment=after_segment,
+                ordinal=ordinal,
+                reason=body.reason,
+            )
+            thread.default_harness = body.to_harness
+            save_thread(runtime.settings.home, thread)
+        return ThreadSwapResponse(
+            thread_id=thread.id,
+            from_harness=from_harness,
+            to_harness=body.to_harness,
+        )
+
+    @app.post(
+        "/tasks/{correlation_id}/message",
+        response_model=TaskMessageResponse,
+        dependencies=auth_deps,
+    )
+    async def message_task_agent(
+        correlation_id: str, body: TaskMessageRequest
+    ) -> TaskMessageResponse:
+        from paa.core.types import EventType
+        from paa.ledger.events import LedgerEvent
+
+        cid = _parse_uuid(correlation_id)
+        await require_task_lineage(cid)
+        # TASK_STEERING_MESSAGE, not USER_CORRECTION: the correction event is
+        # the reflection engine's friction signal, and guidance to a planner
+        # or executor mid-flight is not friction — tallied as corrections,
+        # every steered domain would drift toward the high-friction
+        # classification. The row is the whole effect: nothing injects it
+        # into a live prompt, so the reply can only claim ``recorded``.
+        # Idempotency: the ordinal rides the ``attempt`` slot (the
+        # record_correction house pattern) so each message after the first
+        # mints a distinct key and lands — the attempt=0/discriminator=None
+        # shape suppressed all but the first row while the route still
+        # answered ``recorded: true``.
+        async with serial:
+            events = await runtime.ledger.read_correlation(cid)
+            ordinal = sum(
+                1 for e in events if e.event_type is EventType.TASK_STEERING_MESSAGE
+            )
+            row = LedgerEvent.create(
+                cid,
+                EventType.TASK_STEERING_MESSAGE,
+                agent_role=body.target,
+                attempt=ordinal,
+                payload={
+                    "v": 1,
+                    "target": body.target,
+                    "content": redact(body.content),
+                    "source": "api",
+                },
+            )
+            stored = await runtime.ledger.append(row)
+        if stored.event_id != row.event_id:
+            # The store answered with an incumbent: the key was already
+            # taken, so this message did not land. A conflict, not an error
+            # the caller should treat as success.
+            raise HTTPException(
+                status_code=409,
+                detail="a concurrent message took this ordinal — retry",
+            )
+        return TaskMessageResponse(
+            correlation_id=str(cid), target=body.target, recorded=True
+        )

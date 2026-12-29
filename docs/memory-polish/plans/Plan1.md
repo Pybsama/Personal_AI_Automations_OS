@@ -62,6 +62,7 @@
 
 **Entry points and execution flow today, with `[FACT file:line]`:**
 - Signal lands: `POST /signals` → `SignalRepository.record` → `cold_lake_signals` row `[FACT src/paa/api/app.py:272-272]`.
+- Signal lands: `POST /signals` → `SignalRepository.record` → `cold_lake_signals` row `[FACT src/paa/api/app.py:256-256]`.
 - Daemon drains: `_ingestion_loop` → `creator.run_batch(limit=25)` → `process_signal` per signal `[FACT src/paa/daemon.py:239-257]`.
 - Creator extracts: `RuleBasedExtractor.extract` (rule-based, no model) → entity resolution → contradiction check → one transaction commit → embedding enqueue `[FACT src/paa/memory/creator.py:1170-1266]`.
 - Context builds: `ContextGatherer` packs facts mechanically under token budget `[FACT src/paa/context/gatherer.py]`.
@@ -78,6 +79,7 @@
 **Conventions to follow:**
 - CLI: one `@app.command()` per verb, `_build_runtime()` + `try/finally rt.close()` pattern `[FACT cli/main.py:165-299]`.
 - API: `_admit` backpressure gate, `_parse_uuid`, `response_model` schemas `[FACT api/app.py:96-175]`.
+- API: `_admit` backpressure gate, `_parse_uuid`, `response_model` schemas `[FACT api/app.py:98-177]`.
 - Tests: asyncio auto mode, tmp_path fixtures, no session-scoped state (AGENTS.md testing conventions).
 
 ---
@@ -91,6 +93,7 @@ Add a `paa memory` CLI command group and four memory API routes (`GET /memory/fa
 
 *Before (signal ingestion → fact):*
 1. Operator POSTs to `/signals` → row in `cold_lake_signals` `[api/app.py:179]`.
+1. Operator POSTs to `/signals` → row in `cold_lake_signals` `[api/app.py:181]`.
 2. Daemon `_ingestion_loop` claims row → `MemoryCreator.run_batch` `[daemon.py:239]`.
 3. `RuleBasedExtractor` produces candidates (no model) `[src/paa/memory/creator.py:499]`.
 4. Entity resolution + contradiction check + one-transaction commit `[creator.py:1359-1505]`.
@@ -236,7 +239,7 @@ Add a `paa memory` CLI command group and four memory API routes (`GET /memory/fa
 | ID | Type | Description | Likelihood x impact | Mitigation or how to verify | Owner | Status |
 |---|---|---|---|---|---|---|
 | R1 | risk | LLM extractor hallucinates a fact | medium x high | Containment rules apply (stop on suspicion, quarantine, one transaction); rule-based default unchanged | agent | open |
-| R2 | assumption | OpenRouter reachable when `extraction_model` set | medium x medium | Router already has transport retries + 429 handling `[config.py:787-794]`; failure degrades to error, not crash | agent | open |
+| R2 | assumption | OpenRouter reachable when `extraction_model` set | medium x medium | Router already has transport retries + 429 handling `[config.py:788-795]`; failure degrades to error, not crash | agent | open |
 | R3 | question | Should LLM extraction be per-signal opt-in or global config? | — | Global config field (simpler); per-signal can be added later | operator | open |
 
 **Pre-mortem top causes of failure:**

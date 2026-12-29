@@ -186,7 +186,7 @@ any live ACP/wire run, or the CODE_MAP verifier (orchestrator owns the gate).
 - **Evidence:** `AgentResult.tokens_consumed: int = Field(default=0)` [VERIFIED
   src/paa/agents/base.py:199] is the documented legacy under-count (INV-06 §(b): "missing
   usage reads as zero … TRUE at three layers"). The production **worker cell** builds its
-  success results without `tokens_consumed` [VERIFIED src/paa/agents/reasoning.py:544, 589]
+  success results without `tokens_consumed` [VERIFIED src/paa/agents/reasoning.py:545, 589]
   → 0; the internal adapter renders that verbatim into `usage_note`
   [VERIFIED internal_adapter.py:318, 329, 346-352] on every COMPLETED/FAILED result; the
   settle converts "tokens_consumed=0" to `0`, and `BudgetLedger.reconcile(key, 0)` releases

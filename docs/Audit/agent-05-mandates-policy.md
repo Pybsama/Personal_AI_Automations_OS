@@ -134,6 +134,7 @@ Tool table enumerated myself: `READ_ONLY_TOOLS` (runtime_tools.py:86-97) = check
 - Expected: either the scope is enforced at submit/run (refuse or clamp), or the fields are documented as descriptive-only. The module docstring's own standard ("a claim the ledger cannot defend") argues for enforcement.
 - Actual: three of four fields are decorative; a reader of `MANDATE_GRANTED` cannot tell which constraints were real.
 - Impact: an operator reading the ledger believes work was confined to the recorded scope. Bounded in practice because the same server stamps the scope at creation (api/app.py:364-373 mirrors the runtime's own mode), but nothing detects or prevents divergence, including mandates constructed programmatically.
+- Impact: an operator reading the ledger believes work was confined to the recorded scope. Bounded in practice because the same server stamps the scope at creation (api/app.py:354-363 mirrors the runtime's own mode), but nothing detects or prevents divergence, including mandates constructed programmatically.
 - Recommended fix: at `Runtime.submit`, refuse (or emit a `MANDATE_REFUSED`-style divergence event) when `workspace_path` conflicts with `scope.workspace`, and either enforce `scope.permission_mode`/`scope.budget` or rename the fields to make their descriptive status explicit.
 - Missing test: in tests/ledger/test_mandate.py — "a submission whose workspace_path differs from the mandate's scope.workspace is refused (or visibly recorded as divergent)".
 
@@ -157,6 +158,7 @@ Tool table enumerated myself: `READ_ONLY_TOOLS` (runtime_tools.py:86-97) = check
 - Category: security/auditing
 - Component: agents/orchestrator.py + api/app.py (+ cli/tui release callers)
 - Location: src/paa/agents/orchestrator.py:786-857 (`clear_human_gate` payload = `{resume_phase, note, gate, gate_role}` at 846-851 — no approver field); src/paa/api/app.py:173-176 (the HTTP door passes only `approved` and `note`).
+- Location: src/paa/agents/orchestrator.py:786-857 (`clear_human_gate` payload = `{resume_phase, note, gate, gate_role}` at 846-851 — no approver field); src/paa/api/app.py:181-184 (the HTTP door passes only `approved` and `note`).
 - Root cause: the release event identifies *which question* was answered but not *who* answered it. Contrast the design's own naming discipline elsewhere: mandates carry `requester_asserted` and attest bundles carry `approver_asserted` (attest/bundle.py:278-317) — both explicitly labelled "asserted". The in-runtime human gate has no such field at all.
 - Trigger: any `AWAITING_HUMAN_ATTESTATION` cleared via the API/TUI/CLI.
 - Expected: per the checklist ("human attestation binding (who, what, when)"), the release should carry at least an *asserted* approver identity, mirroring the mandate's `-asserted` convention; the what and when exist (discriminator, `recorded_at`).
@@ -255,6 +257,7 @@ Tool table enumerated myself: `READ_ONLY_TOOLS` (runtime_tools.py:86-97) = check
 - Category: security
 - Component: api/app.py + ledger/mandate.py
 - Location: src/paa/api/app.py:364-367 (`basis=MandateBasis(body.basis)` — client-chosen); src/paa/runtime.py:612-625 (strictness checks `resolved.basis is EXPLICIT` only); src/paa/ledger/mandate.py:9-17, 188-204 (honest "asserted, never authority" design).
+- Location: src/paa/api/app.py:354-357 (`basis=MandateBasis(body.basis)` — client-chosen); src/paa/runtime.py:612-625 (strictness checks `resolved.basis is EXPLICIT` only); src/paa/ledger/mandate.py:9-17, 188-204 (honest "asserted, never authority" design).
 - Root cause: `require_explicit_mandate` distinguishes mandates by basis, and basis is a client-supplied enum value. There is no authentication in v0, so "explicit" is a claim, not a credential.
 - Trigger: `POST /tasks` with `{"basis": "explicit", "kind": "api", "id": "anything"}` under `require_explicit_mandate=true` or LOCKDOWN: passes the check that is supposed to refuse non-explicit grants.
 - Expected: the documented v0 stance is that identity is asserted — the runtime is honest about this — but the flag's *name* ("require explicit mandate") invites operators to read it as an authentication control.

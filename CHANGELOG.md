@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ## Unreleased
 
+### Added
+
+- Chat task-tools door (#306), opt-in with `PAA_CHAT__TASK_TOOLS_ENABLED=true`: a chat turn can
+  submit a task parked for human approval (`pending_approval` on `POST /tasks`, refused together with
+  `run=true`), read a task's status, swap a thread's harness and record a steering message for its
+  planner or executor, all through the bearer-authenticated API. New routes `POST /threads/{id}/swap`
+  and `POST /tasks/{id}/message` sit behind the same token as the gate route. `PAA_CHAT__API_BASE_URL`
+  must be an absolute `http(s)` URL and, with the door enabled, loopback unless
+  `PAA_ALLOW_NON_LOOPBACK=1` is set — the API bearer travels to it.
+
 ### Security
 
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied

@@ -58,7 +58,7 @@ Primary entry points:
 * `paa mcp serve` — the stdio MCP server (`src/paa/cli/mcp.py:152`)
 * `paa agent "prompt"` — tool-using coder loop (`src/paa/cli/coder.py:89`)
 
-The composition root is `Runtime.build()` (`src/paa/runtime.py:1358`).
+The composition root is `Runtime.build()` (`src/paa/runtime.py:1406`).
 
 ## B. Start here
 

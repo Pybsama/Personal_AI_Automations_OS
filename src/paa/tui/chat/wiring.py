@@ -53,6 +53,7 @@ from paa.tui.chat.resilience import (
 if TYPE_CHECKING:
     from paa.api.schemas import OpenGateView, TaskSummaryView
     from paa.chat.extensions import ChatExtensionSurface
+    from paa.chat.task_tools import ChatTaskTools
     from paa.chat.work_tools import ChatWorkTools
     from paa.memory.facts import Fact
     from paa.runtime import Runtime
@@ -147,6 +148,7 @@ class ChatWiring:
     #: opted in with a workspace. ``None`` is the no-workspace default —
     #: chat without a jailed tree offers no mutating tool at all.
     work_tools: ChatWorkTools | None = None
+    task_tools: ChatTaskTools | None = None
     #: The context settings the service was built with (the runtime's turn
     #: token ceiling). Carried on the wiring itself so :meth:`with_model` —
     #: a ``/model`` switch — can rebuild the service without silently
@@ -208,6 +210,7 @@ class ChatWiring:
         )
         extensions = _extension_surface(runtime)
         work_tools = _work_tools_door(runtime, workspace, work_mode)
+        task_tools = _task_tools_door(runtime, resolved)
         service = ChatService(
             ledger=runtime.ledger,
             db=runtime.db,
@@ -219,6 +222,7 @@ class ChatWiring:
             signals=signals,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
         )
         return cls(
             service=service,
@@ -233,6 +237,7 @@ class ChatWiring:
             sandbox=runtime.sandbox,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
             context_settings=runtime.settings.context,
             model_source=model_source,
         )
@@ -254,6 +259,7 @@ class ChatWiring:
         sandbox: Sandbox | None = None,
         extensions: ChatExtensionSurface | None = None,
         work_tools: ChatWorkTools | None = None,
+        task_tools: ChatTaskTools | None = None,
         context_settings: ContextSettings | None = None,
         model_source: str | None = None,
     ) -> ChatWiring:
@@ -277,6 +283,7 @@ class ChatWiring:
             signals=signals,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
         )
         return cls(
             service=service,
@@ -291,6 +298,7 @@ class ChatWiring:
             sandbox=sandbox,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
             context_settings=context_settings,
             model_source=model_source,
         )
@@ -314,6 +322,7 @@ class ChatWiring:
             signals=self.signals,
             extensions=self.extensions,
             work_tools=self.work_tools,
+            task_tools=self.task_tools,
         )
         return ChatWiring(
             service=service,
@@ -328,6 +337,7 @@ class ChatWiring:
             sandbox=self.sandbox,
             extensions=self.extensions,
             work_tools=self.work_tools,
+            task_tools=self.task_tools,
             # The switch changes the model, nothing else — the wiring's own
             # ceiling must ride along, or the *second* ``/model`` would read
             # ``None`` here and hand the new service the process-wide
@@ -521,4 +531,63 @@ def _extension_surface(runtime: Runtime) -> ChatExtensionSurface | None:
         )
     except Exception as exc:
         log.warning("chat_tui.extension_surface_unavailable", error=str(exc))
+        return None
+
+
+def _task_tools_door(runtime: Runtime, settings: ChatSettings) -> ChatTaskTools | None:
+    """Build the optional HTTP task-tools door when ``chat.task_tools_enabled`` is on (#306).
+
+    Degrade-never-raise, the ``_extension_surface`` shape: a door that
+    cannot be built (no token to authenticate with, a settings field gone
+    missing) costs the chat its task tools, never its boot — the same rule
+    the extension surface states for its own substrate. The blob store is
+    one notch softer still (the ``_work_tools_door`` rule): a misconfigured
+    cold lake costs the journal its size-offload leg, not the door.
+    """
+    if not settings.task_tools_enabled:
+        return None
+    try:
+        from paa.api.app import resolve_api_token
+        from paa.chat.task_tools import ChatTaskTools
+
+        # The bind ``paa serve`` actually listens on: the flat Settings
+        # fields ``api_host`` / ``api_port`` (default 127.0.0.1:8787 —
+        # there is no ``settings.api`` sub-object), so the door's default
+        # base URL is the address the ingestion API is on. An explicit
+        # ``api_base_url`` wins for a non-default topology, and carries the
+        # API bind's own loopback rule (``Settings._enforce_loopback``): the
+        # bearer below travels to whatever host it names, so a non-loopback
+        # one needs ``PAA_ALLOW_NON_LOOPBACK=1``. The token is the one that
+        # same app resolves (``PAA_API_TOKEN``, else the ``PAA_HOME/api-token``
+        # file, generated mode 0600 if absent), so the door and the API it
+        # calls agree on the bearer credential without a second resolution
+        # path to drift.
+        api_host = runtime.settings.api_host
+        # An IPv6 literal is only a host inside a URL when bracketed, and
+        # ``::1`` is in the loopback set the settings validator allows.
+        host = f"[{api_host}]" if ":" in api_host else api_host
+        base_url = settings.api_base_url or (
+            f"http://{host}:{runtime.settings.api_port}"
+        )
+        token = resolve_api_token(runtime.settings.home, runtime.settings.api_token)
+        blob_store = None
+        try:
+            from paa.storage.coldlake import get_blob_store
+
+            blob_store = get_blob_store(runtime.settings.storage)
+        except Exception as exc:
+            # Fidelity only (``Runtime._try_blob_store``'s contract): the
+            # journal offloads oversized rows through this store, and every
+            # other path degrades without it.
+            log.warning(
+                "chat_tui.task_tools_blob_store_unavailable", error=redact(str(exc))
+            )
+        return ChatTaskTools(
+            runtime.ledger,
+            base_url=base_url,
+            api_token=token,
+            blob_store=blob_store,
+        )
+    except Exception as exc:
+        log.warning("chat_tui.task_tools_door_unavailable", error=redact(str(exc)))
         return None

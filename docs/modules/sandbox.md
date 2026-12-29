@@ -150,7 +150,7 @@ answer, in one table — the same table the fallback warning points at
 | `docker` | NAMESPACE; VM when `runsc` is registered (`docker_backend.py:449`) | container: cap-drop ALL, no-new-privileges, read-only rootfs, pids-limit, cgroups; under `runsc`, gVisor intercepts the syscall boundary | Strongest: namespaces + cgroups + seccomp; under `runsc` the only syscall-interception containment on any host (`sandbox/base.py:91`) | docker CLI + an answering daemon + the image (`docker_backend.py:652`) | **Yes — when a daemon is present; `runsc` is the strongest option anywhere** |
 
 **For untrusted skills, configure `backend="wsl"` or `backend="docker"`**
-(`config.py:553`): WSL2 is the Windows-native answer — nothing to run but a
+(`config.py:554`): WSL2 is the Windows-native answer — nothing to run but a
 distro — Docker is the deployment answer, and Docker with
 `container_runtime="runsc"` is the strongest of the three wherever a `runsc`
 runtime is registered. Job objects are what `auto` falls back to when neither
