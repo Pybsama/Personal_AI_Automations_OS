@@ -70,6 +70,7 @@ import asyncio
 import contextlib
 import hashlib
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -285,7 +286,11 @@ class AcpSubagentAdapter:
         factory = self.client_factory
         if factory is None:
             factory = make_acp_client_factory(self.policy, self.ledger)
+        from paa.acp.client import AcpClient
+
         client = factory(prepared.argv)
+        if isinstance(client, AcpClient) and client.correlation_id is None:
+            client.bind_correlation_id(_invocation_correlation_uuid(ctx.correlation_id))
         session_id: str | None = None
         turn_in_flight = False
         turn_answered = False
@@ -695,3 +700,16 @@ def _bounded(text: str) -> str:
 
 def _bounded_text(text: str) -> str:
     return text[:_MAX_RESULT_CHARS]
+
+
+def _invocation_correlation_uuid(raw: str) -> uuid.UUID:
+    """Turn an invocation correlation string into a stable ledger UUID.
+
+    Valid UUID strings round-trip verbatim so ledger queries by the
+    spawning invocation's UUID match directly; arbitrary string labels
+    derive deterministically via UUIDv5 in a dedicated ACP namespace.
+    """
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        return uuid.uuid5(uuid.NAMESPACE_URL, f"paa:acp-invocation:{raw}")
