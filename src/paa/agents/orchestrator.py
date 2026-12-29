@@ -908,7 +908,7 @@ class ChiefOrchestrator:
             return TaskOutcome(agent_ctx.correlation_id, state.phase, state, exc.to_payload())
         finally:
             self._delegations.discard(agent_ctx.correlation_id)
-            self._discard_dispatch_lineage_state(agent_ctx.correlation_id)
+            self._discard_dispatch_lineage_state(correlation_id, lineage_over=state.is_terminal)
 
         return TaskOutcome(agent_ctx.correlation_id, state.phase, state)
 
@@ -1736,29 +1736,29 @@ class ChiefOrchestrator:
         self._budget_ledgers: dict[uuid.UUID, BudgetLedger] = {}
         self._live_delegated_children: dict[uuid.UUID, int] = {}
 
-    def _discard_dispatch_lineage_state(self, correlation_id: uuid.UUID) -> None:
+    def _discard_dispatch_lineage_state(
+        self, correlation_id: uuid.UUID, *, lineage_over: bool = True
+    ) -> None:
         """Drop one finished lineage's dispatch state, with the graph."""
         self._dispatch_mandates.pop(correlation_id, None)
         self._budget_ledgers.pop(correlation_id, None)
         self._live_delegated_children.pop(correlation_id, None)
         # Issue #412: the worker's per-lineage scratch jail rides the same
-        # discard — the run that owned this lineage is over, so the fallback
-        # jail a workspace-less step ran in goes with the rest of the
-        # per-lineage state instead of living in ``WorkerCell._scratch`` (and
-        # on disk) for the process lifetime. This is the *closing* half of
-        # the seam: the run's opening retain is ``_retain_worker_scratch``,
-        # taken at the run door's start, so the release below also drops the
-        # mid-run protection it armed. The worker is reached through
-        # the registry and checked by type because a host may register any
-        # Agent under ``worker`` (the fakes in this module's own tests do),
-        # and only the WorkerCell owns scratch to release; the inline import
-        # mirrors ``_context_for``'s, keeping this module free of a
-        # module-scope edge to reasoning.py for one seam.
+        # discard as the rest of the lineage's dispatch state. This is the
+        # *closing* half of the seam: the run's opening retain is
+        # ``_retain_worker_scratch``, taken at the run door's start, and the
+        # release below drops that mid-run protection on every exit. The jail
+        # itself goes only when ``lineage_over`` (the run ended the lineage
+        # in a terminal phase): a cancelled or parked run is not the
+        # lineage's end, and the resumed run needs the files its completed
+        # steps wrote. The worker is reached through the registry and
+        # checked by type — a host may register any Agent under ``worker``
+        # — and the inline import mirrors ``_context_for``'s (no module edge).
         from paa.agents.reasoning import WorkerCell
 
         worker = self._agents.get("worker")
         if isinstance(worker, WorkerCell):
-            worker.release_scratch(str(correlation_id))
+            worker.release_scratch(str(correlation_id), lineage_over=lineage_over)
 
     async def _dispatch_mandate_seed(
         self, correlation_id: uuid.UUID

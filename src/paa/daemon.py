@@ -1124,7 +1124,7 @@ def _default_telegram_adapter(settings: Any) -> TelegramAdapter:
     return TelegramAdapter(tg, transport=transport)
 #: The scratch-cleanup posture the daemon states once, at every startup
 #: (issue #412): undeclared-workspace tasks run in per-lineage scratch
-#: dirs, each removed when its lineage's run ends (the worker's
+#: dirs, each removed when a run ends its lineage (the worker's
 #: ``release_scratch``, called from the orchestrator's lineage discard)
 #: and LRU-capped inside the worker — so platform /tmp cleanup is the
 #: *fallback*, for a dir leaked by a crash between allocation and
@@ -1136,7 +1136,7 @@ def _default_telegram_adapter(settings: Any) -> TelegramAdapter:
 #: renumbers those citations — the same discipline the orchestrator's
 #: dispatch tail follows.
 _SCRATCH_CLEANUP_NOTE = (
-    "per-task scratch dirs are removed when their lineage's run ends and "
+    "per-task scratch dirs are removed when a run ends their lineage and "
     "LRU-capped in the worker; platform /tmp cleanup is the fallback for "
     "a dir leaked by a crash between allocation and release"
 )

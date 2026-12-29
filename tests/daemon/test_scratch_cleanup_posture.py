@@ -55,6 +55,6 @@ async def test_startup_states_the_platform_cleanup_fallback() -> None:
     ]
     assert len(started) == 1, logs
     note = started[0]["cleanup"]
-    assert "removed when their lineage's run ends" in note
+    assert "removed when a run ends their lineage" in note
     assert "LRU-capped in the worker" in note
     assert "platform /tmp cleanup is the fallback" in note

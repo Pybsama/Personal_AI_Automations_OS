@@ -237,6 +237,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   the operator asked for; the `builtin.acp-client` pipeline derives the same clock from its
   `timeout_s`. A `--timeout` that is zero, negative or non-finite is refused with exit 2 before
   any sandbox, runtime or agent is built (#420).
+- A task that declares no workspace runs its steps in a per-lineage scratch directory under the
+  system temp dir. Those directories (and the correlation ids keyed them by) are no longer
+  retained for the process lifetime: the directory is removed when a run ends its lineage in a
+  terminal phase, and the worker caps what it retains at 128 with an LRU that never evicts a jail
+  a step is still running in or a run still holds — so a long-lived daemon no longer accumulates
+  one directory per task. A cancelled or parked run keeps its jail, because recovery re-queues
+  the lineage and the resumed steps need the earlier steps' files; such a jail is bounded by the
+  cap. `daemon.started` now carries a `cleanup` field stating who owns the lifecycle and that
+  platform temp-dir cleanup is only the fallback for a directory leaked by a crash (#412).
 
 ### Removed
 

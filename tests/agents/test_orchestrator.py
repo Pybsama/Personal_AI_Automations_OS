@@ -51,6 +51,7 @@ from paa.ledger.mandate import (
 )
 from paa.ledger.replay import TaskPhase, project
 from paa.ledger.store import LedgerStore
+from paa.sandbox.base import SandboxResult, SandboxSpec
 from paa.sandbox.dryrun_backend import DryRunSandbox
 from paa.storage.queue import SqliteMessageQueue, StreamName
 from paa.storage.relational.database import Database
@@ -2343,6 +2344,91 @@ class TestWorkerScratchReleasedAtLineageEnd:
         assert worker._scratch == {}, "the correlation id is retained past the run"
         assert not Path(allocated[0]).exists(), "the lineage's scratch jail outlived its run"
 
+    async def test_an_interrupted_lineage_keeps_its_jail_for_its_resume(
+        self, ledger: LedgerStore
+    ) -> None:
+        """A cancelled run is not the lineage's end: the resume needs the jail.
+
+        Recovery re-queues a lineage interrupted mid-execution, and the
+        resumed run skips the steps already completed — so the files those
+        steps wrote must still be in the jail. Released in ``run()``'s
+        ``finally`` on *every* exit, a cancellation deleted the directory
+        the remaining steps were about to read (the review's reproduced
+        regression). The jail now goes only when the run ended the lineage
+        (a terminal phase); a kept jail is idle and un-retained, so the LRU
+        cap stays its safety net, and the run's retain goes back either way.
+        """
+        entered = asyncio.Event()
+        two_steps = _FakeAgent(
+            AgentRole.STRATEGIC_PLANNER,
+            {
+                "execution_steps": [{"index": 0, "action": "a"}, {"index": 1, "action": "b"}],
+                "step_requirements": {},
+            },
+        )
+
+        class _BlockedOnceWorker(WorkerCell):
+            """Blocks on step 1 the first time it is reached; runs it after."""
+
+            def __init__(self, **kw: Any) -> None:
+                super().__init__(**kw)
+                self.blocked = False
+
+            async def handle(
+                self, message: AgentMessage, ctx: AgentContext
+            ) -> AgentResult[Any]:
+                if message.payload.get("index") == 1 and not self.blocked:
+                    self.blocked = True
+                    entered.set()
+                    await asyncio.Event().wait()  # never set: cancelled instead
+                return await super().handle(message, ctx)
+
+        sandbox = _MarkerSandbox()
+        worker = _BlockedOnceWorker(sandbox=sandbox)
+        orch = _orchestrator(ledger, planner=two_steps, worker=worker)
+        cid = await orch.submit(TaskRequest(goal="scratch across a resume"))
+
+        run = asyncio.create_task(orch.run(cid))
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        run.cancel()
+        done, _pending = await asyncio.wait({run}, timeout=10.0)
+        assert run in done, "the cancelled run task never surfaced within 10s"
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+        (jail,) = worker._scratch.values()
+        assert Path(jail.path).exists(), "the interrupted lineage's jail was deleted"
+        assert Path(jail.path, "step-ran.txt").exists(), "step 0's file must survive the resume"
+        assert worker._scratch_run_retains == {}, "the run's retain outlived its run"
+
+        outcome = await orch.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED
+        assert sandbox.workspaces == [jail.path, jail.path], (
+            "the resumed step must run in the lineage's own jail"
+        )
+        assert worker._scratch == {}, "the terminal run releases the jail"
+        assert not Path(jail.path).exists()
+
+
+class _MarkerSandbox(DryRunSandbox):
+    """A dry-run sandbox that leaves a marker in every workspace it is handed.
+
+    The dry-run backend never touches the filesystem, which is exactly what
+    makes it useless for a test about files: a real step writes into its
+    workspace, so the double writes one marker file per run — the file a
+    later step of the same lineage must still find.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.workspaces: list[str] = []
+
+    async def run(self, spec: SandboxSpec) -> SandboxResult:
+        self.workspaces.append(str(spec.workspace_path))
+        (Path(spec.workspace_path) / "step-ran.txt").write_text("step\n", encoding="utf-8")
+        return await super().run(spec)
+
 
 class _RetainRecordingWorker(WorkerCell):
     """A ``WorkerCell`` that records the run door's scratch retain/release pair.
@@ -2364,9 +2450,9 @@ class _RetainRecordingWorker(WorkerCell):
         self.retained.append(correlation_id)
         super().retain_scratch(correlation_id)
 
-    def release_scratch(self, correlation_id: str) -> None:
+    def release_scratch(self, correlation_id: str, *, lineage_over: bool = True) -> None:
         self.released.append(correlation_id)
-        super().release_scratch(correlation_id)
+        super().release_scratch(correlation_id, lineage_over=lineage_over)
 
 
 class TestWorkerScratchRetainedForTheRunSDuration:
