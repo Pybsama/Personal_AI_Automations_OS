@@ -132,7 +132,6 @@ class ThreadMemorySource(Protocol):
 @dataclass(frozen=True, slots=True)
 class SegmentOutcome:
     """Everything one run segment produced, for the CLI to render."""
-
     thread: ThreadRecord
     segment: Segment
     packet: HandoffPacket
@@ -143,6 +142,7 @@ class SegmentOutcome:
     record_run_dir: Path | None
     stdout: str
     stderr: str
+    completion: Any = None
 
 
 def _now_iso() -> str:
@@ -1004,7 +1004,7 @@ class ThreadEngine:
         memory_mb: int = 512,
         quiet: bool = False,
         acknowledge_workspace: bool = False,
-        approve_for_me: bool = False,
+        approve_for_me: bool = False, contract: Any = None,
     ) -> SegmentOutcome:
         """Open a segment, hand off, run the harness, close the segment.
 
@@ -1142,6 +1142,11 @@ class ThreadEngine:
         finally:
             _INFLIGHT_SEGMENTS.discard(segment_id)
 
+        verification: Any = None
+        if contract is not None and not contract.is_empty:
+            from paa.thread.completion import verify_completion_contract_async
+
+            verification = await verify_completion_contract_async(contract, workspace)
         await journal.segment_ended(
             segment_id,
             harness=harness_name,
@@ -1150,6 +1155,8 @@ class ThreadEngine:
             timed_out=result.timed_out,
             duration_ms=result.duration_ms,
             record_run_dir=str(run_dir) if run_dir is not None else None,
+            task_completion=verification.status if verification is not None else None,
+            completion_summary=verification.summary if verification is not None else None,
         )
 
         # The two-process contract, kept honest at the write-back: the
@@ -1173,6 +1180,12 @@ class ThreadEngine:
                 timed_out=result.timed_out,
                 duration_ms=result.duration_ms,
                 record_run_dir=str(run_dir) if run_dir is not None else None,
+                task_completion=verification.status if verification is not None else None,
+                completion_checks=(
+                    [c.to_dict() for c in verification.checks]
+                    if verification is not None
+                    else None
+                ),
             )
             save_thread(self._home, thread)
         elif existing is not None:
@@ -1196,6 +1209,7 @@ class ThreadEngine:
             record_run_dir=run_dir,
             stdout=result.stdout,
             stderr=result.stderr,
+            completion=verification,
         )
 
     async def swap(
@@ -1209,6 +1223,7 @@ class ThreadEngine:
         quiet: bool = False,
         acknowledge_workspace: bool = False,
         approve_for_me: bool = False,
+        contract: Any = None,
     ) -> SegmentOutcome:
         """Sugar for the demo verb: record the transition, then run.
 
@@ -1260,6 +1275,7 @@ class ThreadEngine:
             quiet=quiet,
             acknowledge_workspace=acknowledge_workspace,
             approve_for_me=approve_for_me,
+            contract=contract,
         )
 
     # -- internals ----------------------------------------------------------
