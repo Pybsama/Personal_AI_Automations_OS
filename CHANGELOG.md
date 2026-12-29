@@ -118,6 +118,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   instead of leaving them pending forever, a ctx reply written to the dead child's stdin no longer
   crashes the host on EPIPE, and a child that cannot be spawned is reported the same way instead
   of killing the host with an unhandled `error` event (#351).
+- `paa_pipeline` (the Python pipeline child SDK): `serve()` no longer dies on a host frame that
+  `json.loads` refuses with something other than a `JSONDecodeError` — an integer past CPython's
+  int-string conversion limit (a plain `ValueError`) or nesting past the scanner's recursion guard
+  (a `RecursionError`). Such a frame is dropped with a one-line note on stderr (its type, never
+  its content) and the loop keeps serving, instead of cancelling the live run and failing every
+  pending ctx call (#352).
 
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
