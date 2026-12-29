@@ -1589,6 +1589,26 @@ class Runtime:
                 db, settings
             )
 
+            # The thread engine the orchestrator's delegation link runs over
+            # (#300) — the same construction the CLI's thread door builds
+            # (``paa.cli.thread._build_engine``: the ledger, the home, the
+            # sandbox), built here because this is the composition root: the
+            # one place the engine is handed in, so a run through the
+            # runtime's own door is a run whose delegated external children
+            # open or reuse a thread under the task lineage. The memory half
+            # is deliberately absent: it serves ``run_segment``'s context
+            # assembly, which the orchestrator never drives — it links
+            # threads, the CLI's door runs them — and the engine is
+            # stateless per call, so the engine a later ``paa thread run``
+            # builds over this same runtime loses nothing by the difference.
+            from paa.thread.engine import ThreadEngine
+
+            thread_engine = ThreadEngine(
+                ledger=ledger,
+                home=settings.home,
+                sandbox=sandbox,
+            )
+
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1607,6 +1627,7 @@ class Runtime:
                 tracer=tracer,
                 subagent_registry=specialist_rows,
                 package_trust_boundary=specialist_boundary,
+                thread_engine=thread_engine,
             )
 
             runtime = cls(
@@ -1629,7 +1650,7 @@ class Runtime:
                 specialist_registry=specialist_registry,
                 usage_recorder=usage_recorder,
             )
-
+            _bind_coding_specialist(runtime)
             if run_recovery:
                 await runtime.boot_recovery()
 
@@ -2079,3 +2100,43 @@ def _load_anti_goals(settings: Settings) -> list[str]:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     return [line for line in lines if line]
+
+
+def _bind_coding_specialist(runtime: Runtime) -> None:
+    """Attach runtime-owned coder tools and journals to the coding specialist (#305)."""
+    coding = runtime.agents.get("coding")
+    if not isinstance(coding, CodingSpecialist):
+        return
+
+    def _tools_factory(workspace: Path | None) -> dict[str, Any]:
+        from paa.coder.runtime_tools import build_runtime_tools
+
+        tools: dict[str, Any] = dict(build_runtime_tools(runtime))
+        if workspace is not None and workspace.is_dir():
+            # ``build_work_tools`` lives in ``paa.coder.agent`` (there is no
+            # ``paa.coder.work_tools`` module) and takes the runtime itself —
+            # it pulls the sandbox off the runtime internally and merges the
+            # filesystem/shell/git catalogues bound to this one workspace
+            # into the same single ``{name: Tool}`` dict the coder loop
+            # composes through.
+            from paa.coder.agent import build_work_tools
+            from paa.coder.workspace import Workspace
+
+            tools.update(build_work_tools(runtime, Workspace(workspace)))
+        return tools
+
+    coding.bind_runtime(
+        ledger=runtime.ledger,
+        # A real cold-lake store, not a field the Runtime never had: the
+        # classic coder loop wires ``get_blob_store(settings.storage)``
+        # exactly so an oversized journal payload (a >8 KB tool call —
+        # ordinary coding work) is journalled as a blob instead of raising
+        # out of ``facade.think`` and aborting the whole delegation. Same
+        # degrade-never-raise factory the recovery engine's wiring uses
+        # (``_try_blob_store``); a second CAS instance over the same root
+        # is the intended use.
+        blob_store=_try_blob_store(runtime.settings),
+        tools_factory=_tools_factory,
+        transcript_dir=runtime.settings.home / "coder" / "transcripts",
+        model_router=runtime.model_router,
+    )

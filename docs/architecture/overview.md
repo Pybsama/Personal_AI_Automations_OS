@@ -94,6 +94,7 @@ in-process fallback with a logged warning. The runtime must boot on a laptop
 with only core dependencies installed.
 
 `src/paa/runtime.py:1656`, `:1669`, `:1679`, `:1924`.
+`src/paa/runtime.py:1666`, `:1679`, `:1689`, `:1934`.
 
 ### 3. No generative reasoning in the control path
 

@@ -15,7 +15,7 @@ evidence:
 | Stable pipeline abstraction — Design-only | **Working** | `src/paa/pipelines/` ships the base vocabulary, the built-in strategy over the frozen facade, the call journal, tighten-only overlays, and the six-check conformance standard. |
 | Declarative stage composition — Design-only | **Working** | Declarations with slots/params/limits plus tighten-only overlays (ADR-0052); `paa pipeline inspect` renders what a declaration says. |
 | Marketplace pipeline package type — Unsupported | **Working** | `pipeline` is a valid package kind (`src/paa/marketplace/package.py:48`); `.paapkg` publish and install ship signed pipeline packages with a compatibility floor (`src/paa/pipelines/publish.py`, `src/paa/pipelines/packages.py`). |
-| Executable package loading — Unsupported | **Working** | Install runs gates → conformance → review → stage to `PAA_HOME/pipelines/installed/<name>/<version>/`, and the registry scans the staging as a registered pipeline (`src/paa/pipelines/packages.py:924`). |
+| Executable package loading — Unsupported | **Working** | Install runs gates → conformance → review → stage to `PAA_HOME/pipelines/installed/<name>/<version>/`, and the registry scans the staging as a registered pipeline (`src/paa/pipelines/packages.py:1007`). |
 | Smoke/conformance — incomplete | **Working** | The smoke gate stages the bytes and executes the entrypoint under the sandbox (`src/paa/marketplace/installer.py:272`), and since the 2026-11-28 review round every gate **fails closed** — a gate that cannot run refuses, it does not pass. |
 | Versioned runtime SDK — Unsupported | **Working** | `paa-pipeline/1` is frozen (ADR-0055), `requires_runtime` ranges and `requires_paa` floors are checked pre-gates, and the `paa_pipeline` SDK speaks the frozen protocol. |
 | Extensibility tests — Unsupported | **Working** | `tests/pipelines/` (conformance, composition, packages, scaffold, examples) register second pipelines, select per task, install executable pipeline code, and pin conformance; `tests/runtime/test_pipeline_selection.py` pins the core selection door. |
@@ -63,7 +63,7 @@ No tracked files were modified during this audit.
 | Runtime composition | **Working** | `src/paa/runtime.py:524-2070` wires the built-in runtime; since the 2026-11-28 round, the core runtime selects pipelines itself (`Runtime.submit(pipeline=...)`, `src/paa/runtime.py:703`) and `builtin.manager` composes registered workers through the shared host-runner table (`src/paa/pipelines/compose.py:924`). |
 | Planner/worker/policy/critic chain | **Working** | `src/paa/pipelines/builtin.py:802-1154`; tests in `tests/agents/test_orchestrator.py:105-1372` cover ordering, policy blocking, retry, gates, and resumed steps. |
 | Deterministic permissions and risk checks | **Working** | `src/paa/agents/policy.py:123-184`; policy is model-independent and covers permissions, lockdown/network, irreversible operations, protected paths, operator rules, and anti-goals. |
-| Worker sandbox and validation | **Working on the built-in path** | `src/paa/runtime.py:2007-2019` composes `CriticValidatorAdapter`, `DeterministicValidationEngine`, sandbox, and `WorkerCell`. |
+| Worker sandbox and validation | **Working on the built-in path** | `src/paa/runtime.py:2028-2040` composes `CriticValidatorAdapter`, `DeterministicValidationEngine`, sandbox, and `WorkerCell`. |
 | Append-only ledger | **Working** | `src/paa/ledger/store.py:102-166` performs idempotency, state versioning, hash chaining, event insertion, and head projection atomically. |
 | Replay and recovery | **Working for ledger-aware orchestrator tasks** | `src/paa/ledger/recovery.py:1068-1124` and `src/paa/ledger/recovery.py:1142-1342`; `tests/ledger/test_recovery.py:71-431` covers recovery, idempotence, gates, drift rollback, and process death. |
 | Delegation/recursion protection | **Working** | `src/paa/agents/base.py` and orchestrator delegation mediation around `src/paa/agents/orchestrator.py:577`. |
@@ -76,7 +76,7 @@ No tracked files were modified during this audit.
 | Declarative stage composition | **Working** (was Design-only) | Declarations carry params, slots, limits, capabilities, resume, and evidence tier; overlays tighten only (ADR-0052). |
 | Marketplace pipeline package type | **Working** (was Unsupported) | `pipeline` is a valid kind (`src/paa/marketplace/package.py:48`); the publish flow builds signed pipeline-kind `.paapkg` archives carrying the declaration's compatibility range and protocol. |
 | Marketplace install gates | **Working for metadata packages** | `src/paa/marketplace/installer.py:102-151` runs signature, hash, AST, permissions, and smoke gates; tests are in `tests/marketplace/test_marketplace.py:315-375`. |
-| Executable package loading | **Working** (was Unsupported) | `PipelinePackageInstaller` (`src/paa/pipelines/packages.py:889`) runs gates → conformance → review → stage: the bytes land in `PAA_HOME/pipelines/installed/<name>/<version>/` and the registry scans the staging as a live pipeline — `pack → sign → install → select → run` exists. |
+| Executable package loading | **Working** (was Unsupported) | `PipelinePackageInstaller` (`src/paa/pipelines/packages.py:957`) runs gates → conformance → review → stage: the bytes land in `PAA_HOME/pipelines/installed/<name>/<version>/` and the registry scans the staging as a live pipeline — `pack → sign → install → select → run` exists. |
 | Marketplace smoke/conformance | **Working** (was incomplete) | `_gate_smoke_test()` (`src/paa/marketplace/installer.py:272`) stages the package and executes its entrypoint under the sandbox with the skill contract's own pass bar; since the 2026-11-28 round the gate fails closed (no sandbox, unhealthy sandbox, no scanner — each refuses rather than passing), and `paa pipeline test` runs the six-check standard. |
 | Skill dispatch | **Working** | `src/paa/skills/usa.py:106-234` resolves contracts, validates input, authorizes before invocation, applies bounded secret access, validates output, and updates reliability. |
 | Skill marketplace path | **Partial** | Skill contracts and USA exist, but the audit found no complete installed-package-files → live adapter/skill path. |
@@ -117,7 +117,7 @@ The design document correctly identifies the need for a `RuntimeContext`, but th
 ### Critical: marketplace is metadata registration, not executable extension loading
 
 > Closed. `pipeline` is a package kind, and installation stages executable
-> bytes that the registry scans as a live pipeline (`src/paa/pipelines/packages.py:924`).
+> bytes that the registry scans as a live pipeline (`src/paa/pipelines/packages.py:1007`).
 > The original finding follows.
 
 `PackageManifest` rejects `pipeline`. Even supported package kinds are recorded as metadata; installation does not create a live import/entrypoint/registry path. Therefore the documented-looking flow `pack → sign → install → select → run` does not exist for loops or harnesses.

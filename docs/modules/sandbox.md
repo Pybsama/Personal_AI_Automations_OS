@@ -158,9 +158,13 @@ stronger backend answers its healthcheck, and that fallback is loud —
 `sandbox.weak_isolation_selected` names the caps that landed, states they are
 weaker than the WSL2/Docker backends and points here (`sandbox/__init__.py:240`) —
 but a warning is not a boundary, and nothing proves containment for a *hostile*
-workload: the policy layer should require
-`sandbox.isolation_level.is_real_containment` (`sandbox/base.py:99`) before
-routing high-risk skills.
+workload, so the third-party skill doors require
+`sandbox.isolation_level.is_real_containment` (`sandbox/base.py:99`) and refuse
+fail-closed below it (`REAL_CONTAINMENT_REQUIRED`): the installer's smoke gate
+(`marketplace/installer.py:272`), `UnifiedSkillAdapter.dispatch` and the chat
+`dispatch_skill` door, for every provider but `native` (#313). The weaker mode is
+an explicit operator opt-in (`--allow-weak-isolation`), taken with a structured
+`*.weak_isolation_opt_in` warning — never the silent result of `auto`.
 
 ### `sandbox/__init__.py` — factory
 `get_sandbox(settings)`: explicit backend returned without healthcheck
@@ -198,7 +202,7 @@ Pinned as measured in `tests/sandbox/test_auto_selection.py`: the probe
 *sequence* (not the constant alone), the degradation warning's fields, and
 the explicit-backend-returned-without-a-probe contract.
 
-### `_acquire_sandbox` (`runtime.py:1913`)
+### `_acquire_sandbox` (`runtime.py:1934`)
 A bounded probe (`asyncio.wait_for(..., timeout=_SANDBOX_PROBE_BOUND_SECONDS)`,
 30 s) then fallback to subprocess. The bound is deliberately **longer** than the
 Docker backend's own probe timeout (20 s), so the inner probe is what gives out
@@ -238,7 +242,7 @@ enforcement (ADR-0009); heartbeat liveness with miss tolerance
 |---|---|---|---|
 | `WorkerCell` → `Sandbox` | `run(spec)` | Execute step | `reasoning.py:502` |
 | `PytestRunner` → `Sandbox` | `run(spec)` | Run tests | `validation/test_runner.py` |
-| `Runtime._acquire_sandbox` → `get_sandbox` | select backend | Compose runtime | `runtime.py:1913` |
+| `Runtime._acquire_sandbox` → `get_sandbox` | select backend | Compose runtime | `runtime.py:1934` |
 | `ClawHubAdapter` → `Sandbox` | `run(SandboxSpec)` | Run skill entrypoint | `skills/adapters/claw_hub.py:457` |
 | `RecursionGuard` → `MODALITY_PROFILES` | read ceilings | Depth/node bounds | `recursion.py:153` |
 
@@ -280,7 +284,7 @@ enforcement (ADR-0009); heartbeat liveness with miss tolerance
   budget; that errs safe, but it must not read as a workload fault (ADR-0031).
 - `sample_rss_mb` returns `(None, ...)` when no tier works — memory ceiling
   not enforced, run proceeds (`watchdog.py`).
-- `_acquire_sandbox` probe timeout → subprocess fallback (`runtime.py:1913`).
+- `_acquire_sandbox` probe timeout → subprocess fallback (`runtime.py:1934`).
 
 ## Modification impact
 

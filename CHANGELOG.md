@@ -17,12 +17,40 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Security
 
+- The RPC pipeline host compares the run nonce with `secrets.compare_digest` over the
+  encoded bytes instead of `!=` (the contract module's own standard), and a non-string
+  token still refuses as the named capability error. The forged-token journaling
+  question #297 raised is decided and documented at the check: no `DENIED` row — the
+  journal's frozen vocabulary stays PROPOSED/COMPLETED/FAILED — and the call budget is
+  the flood defence, so the legacy path now increments `max_calls` *before* the token
+  check, the same order the reshaped path documents for its bearer (#297).
+
+- Attestation evidence verification (`paa attest`) now chain-checks a `paa-record/1` flight record in full before redacting it, refuses hostile record lines (an unhashable `kind`, lone surrogates) by name instead of raising, and refuses an extra-evidence file that declares an embedded observe blob under a second kind (#298, PR #478).
+- Third-party skills (every provider but `native`) now need a sandbox with real containment
+  (`NAMESPACE` or better) before any of their code runs: at the install-time smoke test
+  (`PackageInstaller`), at `UnifiedSkillAdapter.dispatch`, and at the chat `dispatch_skill` door,
+  which journals the denial as `TOOL_CALL_DENIED`. On a `PROCESS`/`NONE` sandbox each door refuses
+  fail-closed with `REAL_CONTAINMENT_REQUIRED` — `backend="auto"` degrading to the process backend is
+  never inherited silently. The weaker mode is an explicit operator opt-in — `paa skills install
+  --allow-weak-isolation`, `paa pipeline install --allow-weak-isolation`, or
+  `allow_weak_isolation=True` on the Python doors — taken with a structured
+  `*.weak_isolation_opt_in` warning. The Loop Console's install door and the unattended doors
+  (`paa serve`, `paa acp`, `paa mcp`) carry no opt-in and refuse (#313).
+
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied
   `deploy/docker/daemon.json`, remove that argument from `/etc/docker/daemon.json` and restart
   Docker. A `paa` daemon run under gVisor should use the new `runsc-uds` runtime (#84).
 
 - `paa tui`: command errors are shown in the error colour without literal `[red]` tags, and a failed
   `drive` now shows its error (#118).
+
+### Added
+
+- Thread records carry an optional `parent_task_correlation_id`, and a delegated external subagent
+  opens (or reuses, one per task lineage and harness) a thread linked under its parent task: the
+  link is journaled as `THREAD_LINKED_TO_TASK` on both the thread's and the task's lineage, and the
+  child's `SUBAGENT_CHILD_STARTED` and terminal rows carry its `thread_id` when one was linked
+  (#300).
 
 ### Changed
 

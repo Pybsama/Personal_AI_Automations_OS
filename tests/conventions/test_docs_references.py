@@ -242,15 +242,15 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # mcp_server arm builds, the TUI panel's registry read, the sandbox
     # open() the MCP spawn rides, and the docker stdin one-shot the second
     # finding names.
-    ("docs/MCP_AND_PLUGINS.md", "src/paa/chat/extensions.py:479", "SkillRegistry(db)"),
+    ("docs/MCP_AND_PLUGINS.md", "src/paa/chat/extensions.py:481", "SkillRegistry(db)"),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/chat/extensions.py:1092",
+        "src/paa/chat/extensions.py:1212",
         "adapter_for(contract.provider)(",
     ),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/chat/extensions.py:1108",
+        "src/paa/chat/extensions.py:1228",
         "return UnifiedSkillAdapter(",
     ),
     (

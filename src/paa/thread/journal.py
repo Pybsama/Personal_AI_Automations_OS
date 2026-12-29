@@ -51,6 +51,7 @@ THREAD_EVENT_TYPES = (
     EventType.THREAD_SEGMENT_STARTED,
     EventType.THREAD_SEGMENT_ENDED,
     EventType.THREAD_HARNESS_SWAPPED,
+    EventType.THREAD_LINKED_TO_TASK,
 )
 
 #: The reasons a segment can end, restated from the record module's own
@@ -111,7 +112,12 @@ class ThreadJournal:
     # -- lifecycle ----------------------------------------------------------
 
     async def created(
-        self, *, title: str, workspace: str, status: str
+        self,
+        *,
+        title: str,
+        workspace: str,
+        status: str,
+        parent_task_correlation_id: str | None = None,
     ) -> LedgerEvent:
         """Append ``THREAD_CREATED`` — the thread's birth record.
 
@@ -128,6 +134,8 @@ class ThreadJournal:
             "workspace": redact(workspace),
             "status": status,
         }
+        if parent_task_correlation_id is not None:
+            payload["parent_task_correlation_id"] = parent_task_correlation_id
         return await self._append(EventType.THREAD_CREATED, payload, "created")
 
     async def segment_started(
@@ -287,3 +295,28 @@ class ThreadJournal:
             payload,
             discriminator,
         )
+
+    async def linked_to_task(
+        self, task_correlation_id: uuid.UUID
+    ) -> tuple[LedgerEvent, LedgerEvent]:
+        """Append ``THREAD_LINKED_TO_TASK`` to both the thread and task lineages (#300)."""
+        payload: dict[str, Any] = {
+            "v": 1,
+            "thread_id": str(self._thread_id),
+            "task_correlation_id": str(task_correlation_id),
+        }
+        discriminator = f"link:{self._thread_id}:{task_correlation_id}"
+        thread_event = await self._append(
+            EventType.THREAD_LINKED_TO_TASK, payload, discriminator
+        )
+        task_event = await self._ledger.append(
+            LedgerEvent.create(
+                task_correlation_id,
+                EventType.THREAD_LINKED_TO_TASK,
+                session_id=None,
+                attempt=0,
+                discriminator=discriminator,
+                payload=payload,
+            )
+        )
+        return thread_event, task_event

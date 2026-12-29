@@ -32,10 +32,13 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from paa.config import ChatSettings, ContextSettings, MCPSettings, PolicySettings
 from paa.core.errors import PaaError
 from paa.ledger.events import canonical_json
 from paa.mcp.protocol import (
@@ -52,6 +55,8 @@ from paa.mcp.protocol import (
     read_frame,
     wire_code_for,
 )
+from paa.mcp.server import MCPServer
+from paa.memory.creator import MemoryCreator
 from tests.mcp_server.conftest import error_code, structured
 
 INITIALIZE = {
@@ -255,6 +260,75 @@ class TestTokenAuth:
         response = await h.call("ping")
         assert response["result"] == {}
         assert await h.refusal_lineages() == []
+
+    async def test_stdio_without_token_remains_allowed(self, mcp) -> None:
+        h = mcp(transport="stdio", expected_token=None)
+        await h.initialize()
+        response = await h.call("ping")
+        assert response["result"] == {}
+        assert await h.refusal_lineages() == []
+
+    @pytest.mark.parametrize("transport", ["tcp", "http", "sse", "HTTP", ""])
+    @pytest.mark.parametrize("token", [None, "", "   "])
+    def test_non_stdio_transport_without_token_fails_closed(
+        self, mcp, transport: str, token: str | None
+    ) -> None:
+        with pytest.raises(PaaError, match="requires an auth token"):
+            mcp(transport=transport, expected_token=token)
+
+    def test_the_refusal_names_the_configured_token_env_not_the_default(
+        self, mcp
+    ) -> None:
+        """The remediation hint names the env var THIS instance consults.
+
+        ``--token-env`` / ``MCPSettings.token_env`` is configurable, so a
+        deployment that renamed the variable must not be told to set the
+        default ``PAA_MCP_TOKEN`` — an env var nothing reads there.
+        """
+        with pytest.raises(PaaError, match="PAA_CUSTOM_MCP_TOKEN"):
+            mcp(
+                transport="tcp",
+                mcp_settings=MCPSettings(token_env="PAA_CUSTOM_MCP_TOKEN"),
+            )
+        # The default settings still name the default variable.
+        with pytest.raises(PaaError, match="PAA_MCP_TOKEN"):
+            mcp(transport="tcp", mcp_settings=MCPSettings())
+
+    @pytest.mark.parametrize("transport", ["tcp", "http", "sse"])
+    async def test_non_stdio_transport_with_token_passes_guard_and_enforces_auth(
+        self, mcp, transport: str
+    ) -> None:
+        h = mcp(transport=transport, expected_token="t-non-stdio")
+        refused = await h.call("initialize", INITIALIZE)
+        assert error_code(refused) == AUTH_REQUIRED
+        await h.initialize(token="t-non-stdio")
+        response = await h.call("ping")
+        assert response["result"] == {}
+
+    async def test_from_runtime_non_stdio_without_token_fails_closed(
+        self, db, ledger
+    ) -> None:
+        settings = SimpleNamespace(
+            chat=ChatSettings(),
+            context=ContextSettings(),
+            policy=PolicySettings(),
+            mcp=MCPSettings(),
+            storage=None,
+        )
+        fake_runtime: Any = SimpleNamespace(
+            db=db,
+            ledger=ledger,
+            memory_creator=MemoryCreator(db),
+            settings=settings,
+        )
+        with pytest.raises(PaaError, match="requires an auth token"):
+            await MCPServer.from_runtime(fake_runtime, transport="tcp")
+
+    def test_security_md_documents_mcp_trust_boundary(self) -> None:
+        text = (Path(__file__).resolve().parents[2] / "SECURITY.md").read_text(encoding="utf-8")
+        assert "stdio spawn pipe is the trust boundary" in text
+        assert "Non-stdio transports fail closed" in text
+        assert "PAA_MCP_TOKEN" in text
 
 
 class _Recorder:
