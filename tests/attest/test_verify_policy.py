@@ -108,11 +108,39 @@ def _write_policy(path: Path, text: str) -> Path:
     return path
 
 
-def _observed_row_blob(tmp_path: Path) -> tuple[Path, str]:
-    """A flight-record-shaped evidence blob plus its digest — the blob an
-    observed command row cites, the same shape the recorder embeds."""
+def _observed_row_blob(
+    tmp_path: Path,
+    rows: list[dict] | None = None,
+) -> tuple[Path, str]:
+    """A valid hash-chained paa-record/1 flight-record blob witnessing ``rows``."""
+    from paa.ledger.events import canonical_json
+
     blob = tmp_path / "flight.jsonl"
-    blob.write_text(json.dumps({"schema": "paa-record/1"}) + "\n", encoding="utf-8")
+    events_in = rows if rows is not None else [{"command": ["true"], "exit_code": 0}]
+    lines: list[str] = []
+    prev = "genesis"
+    for seq, r in enumerate(events_in):
+        exit_code = r.get("exit_code", 0)
+        ok = r.get("state") != "tool_failed" and exit_code == 0
+        env = {
+            "schema": "paa-record/1",
+            "seq": seq,
+            "at": "2026-12-28T00:00:00+00:00",
+            "kind": "tool_result",
+            "data": {
+                "tool": "bash",
+                "argv": list(r.get("command") or ["true"]),
+                "ok": ok,
+                "executed": True,
+                "exit_code": exit_code,
+            },
+            "prev": prev,
+        }
+        sha = hashlib.sha256(canonical_json(env).encode("utf-8")).hexdigest()
+        env["sha256"] = sha
+        prev = sha
+        lines.append(json.dumps(env))
+    blob.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return blob, hashlib.sha256(blob.read_bytes()).hexdigest()
 
 
@@ -126,7 +154,27 @@ def _build(
     observed_rows: list[dict] | None = None,
     asserted_commands: list[tuple[str, ...]] | None = None,
 ):
-    blob, digest = _observed_row_blob(out.parent)
+    blob, digest = _observed_row_blob(out.parent, observed_rows)
+    final_observed = (
+        [
+            {
+                **r,
+                "evidence_sha256": digest,
+                "state": r.get("state")
+                or ("tool_executed" if r.get("exit_code", 0) == 0 else "tool_failed"),
+            }
+            for r in observed_rows
+        ]
+        if observed_rows is not None
+        else [
+            {
+                "command": ["true"],
+                "evidence_sha256": digest,
+                "exit_code": 0,
+                "state": "tool_executed",
+            }
+        ]
+    )
     return build_bundle(
         out_dir=out,
         workspace=ws,
@@ -135,17 +183,7 @@ def _build(
             ("record", blob, {"kind": "paa-record/1", "run_id": "run-1"})
         ],
         asserted_commands=asserted_commands or (),
-        observed_command_rows=(
-            observed_rows
-            if observed_rows is not None
-            else [
-                {
-                    "command": ["true"],
-                    "evidence_sha256": digest,
-                    "exit_code": 0,
-                }
-            ]
-        ),
+        observed_command_rows=final_observed,
         repo_policy=repo_policy,
         manifest_exclude=manifest_exclude,
         key=load_or_generate_key(key_path),

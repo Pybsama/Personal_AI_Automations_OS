@@ -1410,8 +1410,16 @@ def mode(
     )
 
 
-@app.command()
-def tui(
+def _run_dashboard(theme: str | None) -> None:
+    """Resolve the palette and run the interactive terminal dashboard."""
+    from paa.tui.runner import run_tui
+
+    selected = resolve_theme_option(theme)
+    asyncio.run(run_tui(theme=selected))
+
+
+@app.command("dashboard")
+def dashboard(
     theme: str | None = typer.Option(
         None,
         "--theme",
@@ -1422,13 +1430,23 @@ def tui(
     ),
 ) -> None:
     """Run the interactive dashboard until you quit."""
-    from paa.tui.runner import run_tui
+    _run_dashboard(theme)
 
-    # The theme resolves before run_tui builds the runtime: a bad name is a
-    # named refusal (exit 1, the selectable list) that costs a lookup, not a
-    # boot — the shared --theme door helper owns the rule for both surfaces.
-    selected = resolve_theme_option(theme)
-    asyncio.run(run_tui(theme=selected))
+
+@app.command("tui", hidden=True)
+def tui_compat(
+    theme: str | None = typer.Option(
+        None,
+        "--theme",
+        help="Palette the dashboard renders through — a builtin (default, "
+        "high-contrast, light, dracula, paper, solarized-dark) or a "
+        "PAA_HOME/themes/<name>.toml override. A persisted "
+        "PAA_CHAT__THEME (the shared --theme door's key) also applies. "
+        "Compatibility alias for `paa dashboard`.",
+    ),
+) -> None:
+    """Compatibility alias for the renamed ``paa dashboard`` command."""
+    _run_dashboard(theme)
 
 
 def correlation_id_uuid(value: str) -> uuid.UUID:
@@ -1696,15 +1714,25 @@ memory_app.add_typer(memory_conflicts_app, name="conflicts")
 
 @memory_app.command("facts")
 def facts(
-    entity: str = typer.Argument(..., help="Entity name to list live facts for."),
+    entity: list[str] = typer.Argument(
+        ...,
+        help=(
+            "Entity name to list live facts for "
+            "(multi-word names may be unquoted; use '--' before a leading '-')."
+        ),
+    ),
 ) -> None:
     """List live facts for an entity, resolved by name then queried by id."""
+    entity_name = " ".join(" ".join(entity).split())
+    if not entity_name:
+        console.print("[dim]no facts[/dim]")
+        return
 
     async def _do(rt: Runtime) -> None:
         from paa.memory.facts import FactRepository
 
         repo = FactRepository(rt.db)
-        resolved = await repo.resolve_entity(entity)
+        resolved = await repo.resolve_entity(entity_name)
         if resolved is None:
             console.print("[dim]no facts[/dim]")
             return
@@ -1713,7 +1741,7 @@ def facts(
             console.print("[dim]no facts[/dim]")
             return
         await touch_recalled(rt.db, [f.id for f in rows])
-        _render_fact_table(rows, title=f"facts for {entity}")
+        _render_fact_table(rows, title=f"facts for {entity_name}")
 
     _run(_run_with_runtime(_do))
 
@@ -2078,14 +2106,14 @@ def pipeline_install(
         "publisher signature is checked before them.",
     ),
     allow_unverified: bool = typer.Option(
-        False,
-        "--allow-unverified",
-        help="A local directory or a git worktree is unsigned; this opt-in "
-        "is what the signature gate needs. For a hub source it also waives "
-        "the pre-gates check of the index entry's publisher signature. The "
-        "other four gates, the conformance run and the capability review "
-        "still run.",
+        False, "--allow-unverified",
+        help="Opt-in for unsigned local/git/hub sources; other gates still run.",
     ),
+    allow_weak_isolation: bool = typer.Option(
+        False, "--allow-weak-isolation",
+        help="Opt-in to run the smoke gate on process-level isolation (< NAMESPACE).",
+    ),
+    # (keep line count stable for docs references)
 ) -> None:
     """Install a pipeline package: gates, conformance, review, then stage.
 
@@ -2117,7 +2145,7 @@ def pipeline_install(
                 sandbox=runtime.sandbox,
                 scanner=AstSecurityScanner(),
                 permission_mode=runtime.settings.policy.mode,
-                allow_unverified=allow_unverified,
+                allow_unverified=allow_unverified, allow_weak_isolation=allow_weak_isolation,
                 approver=terminal_review_approver(who="cli"),
             )
         except PaaError as exc:

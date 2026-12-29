@@ -1774,6 +1774,49 @@ class TestBearerDelivery:
         assert host.child_name == _CHILD_NAME
 
 
+def test_require_token_checks_the_nonce_with_compare_digest(monkeypatch) -> None:
+    """The wire nonce is compared in constant time, not with != (issue #297).
+
+    The spy proves compare_digest is the comparison that runs. The non-ASCII
+    token proves a str compare_digest is not used: it raises TypeError on
+    non-ASCII input, and the refusal must stay a CapabilityNotGrantedError.
+    """
+    import secrets
+    from types import SimpleNamespace
+
+    from paa.pipelines.base import Capability, CapabilityNotGrantedError
+
+    class _Grants:
+        def __init__(self, nonce):
+            self._nonce = nonce
+
+        def token_for(self, capability):
+            return None if self._nonce is None else SimpleNamespace(nonce=self._nonce)
+
+        def __iter__(self):
+            return iter(())
+
+    seen: list[tuple[bytes, bytes]] = []
+    real = secrets.compare_digest
+
+    def spy(left, right):
+        seen.append((left, right))
+        return real(left, right)
+
+    monkeypatch.setattr(secrets, "compare_digest", spy)
+    capability = next(iter(Capability))
+    host = object.__new__(RpcPipelineHost)
+    host._grants = _Grants("run-nonce")
+    host._require_token(capability, "run-nonce")
+    assert seen == [(b"run-nonce", b"run-nonce")]
+    for bad in ["run-nonc", "run-nonce-x", "rün-nonce", None, 7]:
+        with pytest.raises(CapabilityNotGrantedError):
+            host._require_token(capability, bad)
+    host._grants = _Grants(None)
+    with pytest.raises(CapabilityNotGrantedError):
+        host._require_token(capability, "run-nonce")
+
+
 def test_dispatch_is_total_over_hostile_frames() -> None:
     """A malformed frame from a child must not end the read loop (issue #296).
 

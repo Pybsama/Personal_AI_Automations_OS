@@ -9,8 +9,9 @@ presentational only.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
+from rich.cells import cell_len, set_cell_size
 from rich.console import Group
 from rich.markup import escape
 from rich.panel import Panel
@@ -21,10 +22,12 @@ from paa.core.types import ComplexityModality
 from paa.improvement.reflection import format_reflection_health
 from paa.ledger.replay import TaskPhase
 from paa.sandbox.base import sandbox_report_rows
+from paa.tui.commands import dashboard_help_lines
 from paa.tui.snapshot import Snapshot
 from paa.tui.theme import DEFAULT_THEME, TOKEN_KINDS, Theme
 
 __all__ = [
+    "fmt_age",
     "render_dashboard",
     "render_doctor",
     "render_help",
@@ -49,35 +52,7 @@ def _phase_colour(phase: TaskPhase, theme: Theme) -> str:
 
 
 def render_help(theme: Theme = DEFAULT_THEME) -> Panel:
-    lines = [
-        "paa tui — command reference",
-        "",
-        "new <goal>          submit a task and let the agent work",
-        "drive <id>          drive a queued task to completion right now",
-        # #119: the cancel command and the Ctrl+C contract are commands a
-        # reader of help must see to discover the abort path at all — the
-        # same reason the quit spellings are all listed (see #145).
-        "cancel              abort the in-flight drive",
-        "Ctrl+C              aborts the in-flight drive; at the prompt it quits",
-        "status <id>         show the projection of a lineage",
-        "ledger <id>         walk the event chain for <id>",
-        "gate <id> [--approve|--reject]   clear or reject a human gate",
-        "doctor              show which backends are live",
-        "refresh / r         refresh this snapshot",
-        "help                this message",
-        "dashboard refreshes after each command; status/ledger accept historical IDs",
-        # Every spelling the dispatcher answers with QUIT is listed here
-        # (#145): a user who reads help must see the same set the input
-        # accepts — the test pins the two surfaces together. The next line
-        # states the input model the issue tripped over: `q` is prompt
-        # input that quits only once Enter submits it.
-        "q / :q / :quit / quit / exit / quit!   exit the dashboard",
-        "press Enter to submit a command; Ctrl+D also leaves",
-        "",
-        "Tip: ``ledger`` shows every event in chronological order — that's the "
-        "'explain why' view.",
-    ]
-    body = Text("\n".join(lines), style=theme.colour("dashboard.text"))
+    body = Text("\n".join(dashboard_help_lines()), style=theme.colour("dashboard.text"))
     return Panel(
         body, title="[bold]help[/bold]", border_style=theme.colour("dashboard.border")
     )
@@ -330,12 +305,18 @@ def _panel_autonomy(value: Any, theme: Theme) -> Panel:
     if isinstance(value, dict):
         mode = value.get("mode", "?")
         awaiting = value.get("awaiting_gates", 0)
-        ids = value.get("awaiting_ids") or []
+        rows = value.get("awaiting") or []
         chunks: list[Any] = [Text(f"mode: {mode}")]
         chunks.append(Text(f"awaiting gates: {awaiting}"))
+        if isinstance(rows, (list, tuple)) and rows:
+            for row in rows:
+                chunks.append(_gate_row_text(row))
+        # The pre-#307 shape named the waiting gates by id alone; the id is
+        # printed whole (#315) so the operator can copy it into ``gate <id>``.
+        ids = value.get("awaiting_ids") or []
         if isinstance(ids, (list, tuple)) and ids:
             for cid in ids:
-                chunks.append(Text(f"  {_short_id(cid)}"))
+                chunks.append(Text(f"  {cid}"))
         return Panel(Group(*chunks), title=name, border_style=theme.colour("dashboard.border"))
     return Panel(Text(str(value)), title=name, border_style=theme.colour("dashboard.border"))
 
@@ -364,6 +345,58 @@ def _panel_agents(value: Any, theme: Theme) -> Panel:
 def _short_id(cid: Any) -> str:
     s = str(cid)
     return s[:8] + "…" if len(s) > 11 else s
+
+
+#: How many display cells of a gate's question the autonomy panel shows — the
+#: question is the row's payload, not the panel's whole width (#307).
+_GATE_QUESTION_CELLS: Final = 48
+
+
+def fmt_age(seconds: float) -> str:
+    """A gate age in the compact form every surface prints (``3m``, ``2h``).
+
+    One helper, both chat surfaces and the dashboard panel — the age of a
+    waiting gate is one number and must read the same everywhere it is
+    shown (#307).
+    """
+    if seconds < 60:
+        return f"{seconds:.0f}s"
+    if seconds < 3_600:
+        return f"{seconds / 60:.0f}m"
+    if seconds < 86_400:
+        return f"{seconds / 3_600:.0f}h"
+    return f"{seconds / 86_400:.0f}d"
+
+
+def _clip_cells(value: str, width: int) -> str:
+    """Clip to ``width`` display cells, ending in an ellipsis when clipped."""
+    if cell_len(value) <= width:
+        return value
+    return set_cell_size(value, width - 1) + "…"
+
+
+def _gate_row_text(row: Any) -> Text:
+    """One autonomy-panel gate row: full id, role, question, waiting age.
+
+    The id is printed whole (#315), never shortened: the operator copies it
+    into ``gate <id> --approve|--reject`` verbatim. ``Text`` keeps a hostile
+    question literal (see ``render_dashboard``), and the question is clipped
+    to ``_GATE_QUESTION_CELLS`` display cells so a long one cannot crowd the
+    panel — the row says what is asked, not everything that was asked. A row
+    the model sent without the gate's question (an old shape, or a lineage
+    parked without an attestation event) still renders its id alone.
+    """
+    if not isinstance(row, dict):
+        return Text(f"  {row}")
+    cid = row.get("correlation_id")
+    role = str(row.get("role") or "")
+    question = _clip_cells(str(row.get("question") or ""), _GATE_QUESTION_CELLS)
+    age = fmt_age(float(row.get("age_seconds") or 0.0))
+    line = f"  {cid}"
+    if role or question:
+        line += f"  {role}: {question}"
+    line += f" · waiting {age}"
+    return Text(line)
 
 
 def render_status(
