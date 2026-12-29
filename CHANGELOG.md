@@ -109,6 +109,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   carries no lineage id), and on a database that already holds duplicate live rows the migration
   refuses to run at startup and names the offending `(stream, correlation_id)` pairs to resolve
   (#343).
+- `paa doctor` no longer hangs at exit when the process reading its output goes away (a `| head`,
+  a verification harness): teardown now reaches the relational substrate even when every log
+  write fails, a failed WAL checkpoint no longer skips the write connection's close, and a
+  connect or close report on a dead stream can no longer escape with the pool open — on the
+  PostgreSQL substrate too, where a pool whose `open()` failed is now closed (#379).
 
 ### Removed
 
