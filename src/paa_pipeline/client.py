@@ -719,7 +719,19 @@ async def serve(
                 continue
             try:
                 message: Any = json.loads(text)
-            except json.JSONDecodeError:
+            except Exception as exc:
+                # ``json.JSONDecodeError`` is a ``ValueError`` subclass; a plain
+                # ``ValueError`` fires on integers past Python's int-string limit
+                # (4300 digits by default), and ``RecursionError`` fires on
+                # deeply nested JSON. Skip the frame rather than killing serve().
+                if not isinstance(exc, json.JSONDecodeError):
+                    try:
+                        sys.stderr.write(
+                            f"paa_pipeline: dropping malformed frame ({type(exc).__name__})\n"
+                        )
+                        sys.stderr.flush()
+                    except OSError:
+                        pass
                 continue  # the protocol's frames are JSON; junk is not ours to answer
             if not isinstance(message, dict) or "id" not in message:
                 continue  # v1 defines no host->child notifications

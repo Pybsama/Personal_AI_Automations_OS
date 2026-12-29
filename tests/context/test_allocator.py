@@ -210,6 +210,28 @@ class TestAllocatorT08:
         assert ev.event_type is EventType.ATTENTION_ALLOCATED
         assert {"item_id", "score", "inputs"} <= set(ev.payload)
 
+    async def test_the_notify_carries_no_lineage_correlation_id(self) -> None:
+        """The notify's message metadata is ``correlation_id=None`` (#343).
+
+        ``uq_queue_live_correlation`` holds one live ``ready``/``claimed`` row
+        per ``(stream, correlation_id)``. The notified lineage's own task
+        message sits live on the same ``orchestrator:core`` stream, so a
+        notify tagged with that lineage id — the old
+        ``correlation_id=item.correlation_id`` — would fail its insert and
+        the notify would be lost. The lineage stays reachable through the
+        ledger event the payload names.
+        """
+        msg = _msg("m1", {"item_id": "item-9", "priority": 1.0, "density": 0.9, "risk": 0.0})
+        queue, store = FakeQueue([msg]), FakeStore()
+
+        result = await AttentionAllocator(queue, store, _enabled()).allocate_attention()
+
+        assert result.notified == 1
+        (notify,) = queue.enqueued
+        assert notify["correlation_id"] is None
+        assert "correlation_id" not in notify["payload"]
+        assert notify["payload"]["event_id"] and notify["payload"]["idempotency_key"]
+
     async def test_empty_queue_underfed_noop(self) -> None:
         queue, store = FakeQueue([]), FakeStore()
         with structlog.testing.capture_logs() as captured:

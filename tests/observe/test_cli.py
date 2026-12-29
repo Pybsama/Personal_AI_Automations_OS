@@ -125,7 +125,11 @@ class TestObserveCommand:
             "LD_PRELOAD=/tmp/evil.so",
             "HOME=/tmp/attacker",
             "PYTHONPATH=/tmp/attacker",
+            "PYTHONUSERBASE=/tmp/attacker",
             "PAA_RECURSION_DEPTH=0",
+            # A reserved name with whitespace around it is still that name.
+            " PATH=/tmp/attacker",
+            "ld_preload =/tmp/evil.so",
         ],
     )
     def test_reserved_child_env_keys_are_refused(self, assignment: str) -> None:
@@ -136,6 +140,25 @@ class TestObserveCommand:
         )
         assert result.exit_code == 2
         assert "reserved child key" in result.output
+
+    @pytest.mark.parametrize(
+        "assignment", [" =s3cret-v", "=s3cret-v", "my.key=s3cret-v", "9KEY=s3cret-v"]
+    )
+    def test_a_malformed_env_key_is_refused_as_a_usage_error(self, assignment: str) -> None:
+        """A blank or non-identifier key — the names ``build_child_env``
+        refuses as malformed at the boundary (#338) — is refused at the door
+        through the same predicate (``refused_child_env_key``), with the
+        malformed-KEY=VAL wording rather than the reserved one: it is not a
+        reserved name, it is not a name. Never reaches spawn, and the value
+        is never echoed — a malformed name may carry a credential."""
+        result = runner.invoke(
+            app,
+            ["observe", "--env", assignment, "--", sys.executable, "-c", "pass"],
+        )
+        assert result.exit_code == 2
+        assert "KEY=VAL" in result.output
+        assert "reserved child key" not in result.output
+        assert "s3cret-v" not in result.output
 
     def test_an_empty_command_is_refused(self) -> None:
         result = runner.invoke(app, ["observe", "--"])

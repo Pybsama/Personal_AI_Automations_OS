@@ -781,3 +781,45 @@ class TestPayloadV2EffectRide:
         rows = await ledger.read_correlation(cid)
         assert "workspace_manifest_ref" not in rows[0].payload
         assert "workspace_manifest_hash" not in rows[0].payload
+
+
+class TestArgsForDisplay:
+    """Issue #314: local approval prompts show full non-secret args."""
+
+    def test_shows_full_string_without_240_char_cap(self) -> None:
+        from paa.coder.journal import args_for_display
+
+        cmd = "echo " + "a" * 400
+        rendered = args_for_display("bash", {"command": cmd})
+        assert rendered == f"bash(command={cmd})"
+        assert "<str len=" not in rendered
+
+    def test_masks_top_level_and_nested_secret_keys(self) -> None:
+        from paa.coder.journal import args_for_display
+
+        rendered = args_for_display(
+            "bash",
+            {
+                "command": "echo hi",
+                "api_key": "top-secret",
+                "env": {"AUTH_TOKEN": "nested-secret", "DEBUG": "1"},
+            },
+        )
+        assert "echo hi" in rendered
+        assert "DEBUG=1" in rendered
+        assert "top-secret" not in rendered
+        assert "nested-secret" not in rendered
+        assert "api_key=***" in rendered
+        assert "AUTH_TOKEN=***" in rendered
+
+    def test_renders_scalars_and_sequences(self) -> None:
+        from paa.coder.journal import args_for_display
+
+        rendered = args_for_display(
+            "tool", {"a": None, "b": True, "c": False, "d": 42, "e": [1, "x"]}
+        )
+        assert "a=null" in rendered
+        assert "b=true" in rendered
+        assert "c=false" in rendered
+        assert "d=42" in rendered
+        assert "e=[1, x]" in rendered

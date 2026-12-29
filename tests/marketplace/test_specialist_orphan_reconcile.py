@@ -19,9 +19,11 @@ reason (no ``cryptography``, no trusted lane, no rows a gate produced).
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -31,18 +33,31 @@ pytest.importorskip(
     "(the attest extra)",
 )
 
+from paa.core.errors import PaaError
 from paa.marketplace.signing import generate_keypair
 from paa.marketplace.specialist_installer import (
     REVIEW_ARTIFACT_NAME,
     SpecialistInstaller,
+    SpecialistRefusal,
+    _release_package_lock,
+    _try_package_lock,
+    _tx_marker_path,
 )
-from paa.marketplace.specialist_registry import SpecialistInstallRegistry
+from paa.marketplace.specialist_registry import (
+    SpecialistInstallRegistry,
+    StagedTreeDigests,
+)
+from paa.marketplace.specialist_runtime import ARTIFACT_DRIFT
 from paa.sandbox.subprocess_backend import SubprocessSandbox
 from paa.storage.relational.database import Database
 from paa.validation.ast_scanner import AstSecurityScanner
 from tests.marketplace.test_specialist_installer import (
+    _NAME,
+    _VERSION,
     _human_approver,
     _package,
+    _row,
+    _row_count,
     _trust_key,
 )
 
@@ -255,3 +270,396 @@ class TestTheRealWindow:
         # The planted orphan used the layout's own shape, not the installer's
         # row: the sweep decided by the row, not by the bytes.
         assert (staged / "main.py").exists()
+
+
+class _SimulatedCrash(BaseException):
+    """Bypasses ``except Exception`` rollback like SIGKILL while releasing flock."""
+
+
+class TestCrashRecovery:
+    async def _install_incumbent(
+        self, tmp_path: Path, db: Database
+    ) -> tuple[Any, SpecialistInstaller, Path, dict[str, Any]]:
+        kp = generate_keypair()
+        await _trust_key(db, kp.public_b64)
+        installer = SpecialistInstaller(
+            db,
+            scanner=AstSecurityScanner(),
+            sandbox=SubprocessSandbox(),
+            home=tmp_path / "home",
+            approver=_human_approver(),
+        )
+        report = await installer.install(_package(kp.private_b64, kp.public_b64))
+        assert report.installed, report.reason
+        row = await _row(db)
+        assert report.staged is not None
+        return kp, installer, Path(report.staged), row
+
+    async def test_crash_after_target_to_backup_restores_incumbent(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        kp, installer, target, row = await self._install_incumbent(tmp_path, db)
+        original_replace = Path.replace
+
+        def crash_after_backup(self: Path, dest: Path | str) -> Path:
+            result = original_replace(self, dest)
+            if ".backup-" in Path(dest).name:
+                raise _SimulatedCrash("killed after target->backup")
+            return result
+
+        monkeypatch.setattr(Path, "replace", crash_after_backup)
+        with pytest.raises(_SimulatedCrash):
+            await installer.install(_package(kp.private_b64, kp.public_b64))
+        monkeypatch.setattr(Path, "replace", original_replace)
+
+        assert not target.exists()
+        with pytest.raises(PaaError) as exc_info:
+            StagedTreeDigests().implementation_digest(str(target), "")
+        assert exc_info.value.details["reason"] == ARTIFACT_DRIFT
+
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        assert marker.is_file()
+        assert json.loads(marker.read_text(encoding="utf-8"))["phase"] == "prepared"
+
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        assert registry.reconcile_staging() == 1
+        assert target.is_dir()
+        digest = StagedTreeDigests().implementation_digest(str(target), "")
+        assert digest == row["content_digest"]
+        siblings = list(target.parent.iterdir())
+        assert not any(".backup-" in p.name for p in siblings)
+        assert not any(".staging-" in p.name for p in siblings)
+        assert not marker.exists()
+        assert registry.reconcile_staging() == 0
+
+    async def test_crash_after_staging_to_target_restores_incumbent_backup(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        kp, installer, target, row = await self._install_incumbent(tmp_path, db)
+        original_execute = db.execute
+
+        async def crash_before_db_write(sql: str, params: Any = ()) -> int:
+            if "INSERT INTO marketplace_specialist_packages" in sql:
+                # Mutate the promoted target so recovery must actually restore
+                # the verified incumbent backup rather than leaving new bytes.
+                (target / "impl.py").write_bytes(b"# uncommitted replacement bytes\n")
+                raise _SimulatedCrash("killed after staging->target")
+            return await original_execute(sql, params)
+
+        monkeypatch.setattr(db, "execute", crash_before_db_write)
+        with pytest.raises(_SimulatedCrash):
+            await installer.install(_package(kp.private_b64, kp.public_b64))
+        monkeypatch.setattr(db, "execute", original_execute)
+
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        assert marker.is_file()
+        assert (
+            json.loads(marker.read_text(encoding="utf-8"))["phase"]
+            == "staging_promoted"
+        )
+        digest_before = StagedTreeDigests().implementation_digest(str(target), "")
+        assert digest_before != row["content_digest"]
+
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        assert registry.reconcile_staging() == 1
+        assert target.is_dir()
+        digest_after = StagedTreeDigests().implementation_digest(str(target), "")
+        assert digest_after == row["content_digest"]
+        siblings = list(target.parent.iterdir())
+        assert not any(".backup-" in p.name for p in siblings)
+        assert not any(".staging-" in p.name for p in siblings)
+        assert not marker.exists()
+        assert registry.reconcile_staging() == 0
+
+    async def test_crash_after_db_write_finalizes_and_removes_backup(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        kp, installer, target, row = await self._install_incumbent(tmp_path, db)
+        original_replace = Path.replace
+
+        def crash_after_db_commit(self: Path, dest: Path | str) -> Path:
+            result = original_replace(self, dest)
+            dest_path = Path(dest)
+            if dest_path.name.endswith(".tx.json"):
+                data = json.loads(dest_path.read_text(encoding="utf-8"))
+                if data.get("phase") == "db_committed":
+                    raise _SimulatedCrash("killed after db commit")
+            return result
+
+        monkeypatch.setattr(Path, "replace", crash_after_db_commit)
+        with pytest.raises(_SimulatedCrash):
+            await installer.install(_package(kp.private_b64, kp.public_b64))
+        monkeypatch.setattr(Path, "replace", original_replace)
+
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        assert marker.is_file()
+        assert (
+            json.loads(marker.read_text(encoding="utf-8"))["phase"] == "db_committed"
+        )
+        siblings_before = list(target.parent.iterdir())
+        assert any(".backup-" in p.name for p in siblings_before)
+
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        assert registry.reconcile_staging() == 1
+        assert target.is_dir()
+        digest = StagedTreeDigests().implementation_digest(str(target), "")
+        assert digest == row["content_digest"]
+        siblings_after = list(target.parent.iterdir())
+        assert not any(".backup-" in p.name for p in siblings_after)
+        assert not any(".staging-" in p.name for p in siblings_after)
+        assert not marker.exists()
+        assert registry.reconcile_staging() == 0
+
+    async def test_live_installer_lock_skips_recovery(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        kp, installer, target, row = await self._install_incumbent(tmp_path, db)
+        original_replace = Path.replace
+
+        def crash_after_backup(self: Path, dest: Path | str) -> Path:
+            result = original_replace(self, dest)
+            if ".backup-" in Path(dest).name:
+                raise _SimulatedCrash("killed after target->backup")
+            return result
+
+        monkeypatch.setattr(Path, "replace", crash_after_backup)
+        with pytest.raises(_SimulatedCrash):
+            await installer.install(_package(kp.private_b64, kp.public_b64))
+        monkeypatch.setattr(Path, "replace", original_replace)
+
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        lock_fd = _try_package_lock(installer.installed_root, _NAME, _VERSION)
+        assert lock_fd is not None
+        try:
+            assert registry.reconcile_staging() == 0
+            assert marker.is_file()
+            assert not target.exists()
+        finally:
+            _release_package_lock(lock_fd)
+
+        assert registry.reconcile_staging() == 1
+        assert target.is_dir()
+        assert StagedTreeDigests().implementation_digest(str(target), "") == (
+            row["content_digest"]
+        )
+        assert not marker.exists()
+
+    async def test_ambiguous_digests_fail_closed_without_promoting(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        _, installer, target, row = await self._install_incumbent(tmp_path, db)
+        tx_id = uuid.uuid4().hex
+        backup = target.with_name(f".{target.name}.backup-{tx_id}")
+        staging = target.with_name(f".{target.name}.staging-{tx_id}")
+        target.replace(backup)
+        (backup / "impl.py").write_bytes(b"# tampered backup\n")
+        staging.mkdir()
+        (staging / "impl.py").write_bytes(b"# tampered staging\n")
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        marker.write_text(
+            json.dumps(
+                {
+                    "schema": "specialist-install-tx/1",
+                    "package_name": _NAME,
+                    "version": _VERSION,
+                    "tx_id": tx_id,
+                    "phase": "backup_moved",
+                    "staging_dir": staging.name,
+                    "backup_dir": backup.name,
+                    "staged_content_digest": "0" * 64,
+                    "staged_manifest_digest": "0" * 64,
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert row["content_digest"] != "0" * 64
+
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        assert registry.reconcile_staging() == 0
+        assert not target.exists()
+        assert backup.is_dir()
+        assert staging.is_dir()
+        assert marker.is_file()
+
+    async def test_missing_target_with_committed_staging_promotes_staging(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        _, installer, target, row = await self._install_incumbent(tmp_path, db)
+        tx_id = uuid.uuid4().hex
+        backup = target.with_name(f".{target.name}.backup-{tx_id}")
+        staging = target.with_name(f".{target.name}.staging-{tx_id}")
+        # Move the verified tree to staging and leave a drifted/missing backup
+        # and missing target so recovery must take the staging_promoted arm.
+        target.replace(staging)
+        backup.mkdir()
+        (backup / "impl.py").write_bytes(b"# stale backup bytes\n")
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        marker.write_text(
+            json.dumps(
+                {
+                    "schema": "specialist-install-tx/1",
+                    "package_name": _NAME,
+                    "version": _VERSION,
+                    "tx_id": tx_id,
+                    "phase": "backup_moved",
+                    "staging_dir": staging.name,
+                    "backup_dir": backup.name,
+                    "staged_content_digest": row["content_digest"],
+                    "staged_manifest_digest": row["manifest_digest"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        assert registry.reconcile_staging() == 1
+        assert target.is_dir()
+        assert StagedTreeDigests().implementation_digest(str(target), "") == (
+            row["content_digest"]
+        )
+        siblings = list(target.parent.iterdir())
+        assert not any(".backup-" in p.name for p in siblings)
+        assert not any(".staging-" in p.name for p in siblings)
+        assert not marker.exists()
+        assert registry.reconcile_staging() == 0
+
+
+class TestPostCommitFailures:
+    """An ordinary exception after the registry row committed is not a rollback.
+
+    The rollback handler exists to keep the row and the tree aligned; once
+    ``Database.execute`` has committed the row, the promoted target is the
+    tree the row attests, so a failed post-commit marker write must leave it
+    in place (and must never delete the marker boot recovery would read).
+    """
+
+    @staticmethod
+    def _installer(tmp_path: Path, db: Database) -> SpecialistInstaller:
+        return SpecialistInstaller(
+            db,
+            scanner=AstSecurityScanner(),
+            sandbox=SubprocessSandbox(),
+            home=tmp_path / "home",
+            approver=_human_approver(),
+        )
+
+    async def test_marker_failure_after_commit_keeps_the_committed_tree(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        import errno
+
+        import paa.marketplace.specialist_installer as installer_module
+
+        original_write = installer_module._write_tx_marker
+
+        def fail_on_db_committed(path: Path, payload: Any) -> None:
+            if payload.get("phase") == "db_committed":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            original_write(path, payload)
+
+        monkeypatch.setattr(installer_module, "_write_tx_marker", fail_on_db_committed)
+        kp = generate_keypair()
+        await _trust_key(db, kp.public_b64)
+        installer = self._installer(tmp_path, db)
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+
+        # First install: no incumbent to restore, so a rollback here would
+        # strand a committed row over a deleted tree with no marker left.
+        first = await installer.install(_package(kp.private_b64, kp.public_b64))
+        assert first.installed, first.reason
+        assert first.refusal_code is None
+        target = Path(first.staged)
+        row = await _row(db)
+        assert row is not None
+        assert (
+            StagedTreeDigests().implementation_digest(str(target), "")
+            == row["content_digest"]
+        )
+        assert not marker.exists()
+        assert not any(p.name.startswith(f".{_VERSION}.") for p in target.parent.iterdir())
+
+        # Replacement: the new tree stays and the incumbent backup goes.
+        second = await installer.install(_package(kp.private_b64, kp.public_b64))
+        assert second.installed, second.reason
+        assert Path(second.staged) == target
+        assert (
+            StagedTreeDigests().implementation_digest(str(target), "")
+            == row["content_digest"]
+        )
+        assert not marker.exists()
+        assert not any(p.name.startswith(f".{_VERSION}.") for p in target.parent.iterdir())
+        # Nothing is left for the boot sweep to repair.
+        assert _registry(tmp_path / "test.db", tmp_path / "home").reconcile_staging() == 0
+
+    async def test_a_failed_marker_removal_leaves_the_marker_for_the_boot_sweep(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        import errno
+
+        import paa.marketplace.specialist_installer as installer_module
+
+        original_write = installer_module._write_tx_marker
+
+        def fail_on_db_committed(path: Path, payload: Any) -> None:
+            if payload.get("phase") == "db_committed":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            original_write(path, payload)
+
+        original_remove = installer_module._remove_tx_marker
+        removals: list[str] = []
+
+        def refuse_first_removal(path: Path) -> None:
+            # The real helper logs an OSError and returns; model the first
+            # attempt failing that way and every later one succeeding.
+            removals.append(path.name)
+            if len(removals) == 1:
+                return
+            original_remove(path)
+
+        monkeypatch.setattr(installer_module, "_write_tx_marker", fail_on_db_committed)
+        monkeypatch.setattr(installer_module, "_remove_tx_marker", refuse_first_removal)
+        kp = generate_keypair()
+        await _trust_key(db, kp.public_b64)
+        installer = self._installer(tmp_path, db)
+        report = await installer.install(_package(kp.private_b64, kp.public_b64))
+        assert report.installed, report.reason
+        target = Path(report.staged)
+        marker = _tx_marker_path(installer.installed_root, _NAME, _VERSION)
+        assert marker.is_file()
+        assert json.loads(marker.read_text(encoding="utf-8"))["phase"] == "staging_promoted"
+
+        # The sweep finalizes against the row's digest: the committed tree
+        # stays, the stale marker goes, nothing is restored over it.
+        registry = _registry(tmp_path / "test.db", tmp_path / "home")
+        assert registry.reconcile_staging() == 1
+        assert target.is_dir()
+        row = await _row(db)
+        assert (
+            StagedTreeDigests().implementation_digest(str(target), "")
+            == row["content_digest"]
+        )
+        assert not marker.exists()
+        assert registry.reconcile_staging() == 0
+
+    async def test_a_lock_acquisition_failure_is_a_refusal_not_a_raise(
+        self, tmp_path: Path, db: Database, monkeypatch: Any
+    ) -> None:
+        import errno
+
+        import paa.marketplace.specialist_installer as installer_module
+
+        def unwritable_root(*args: Any, **kwargs: Any) -> int | None:
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        monkeypatch.setattr(installer_module, "_try_package_lock", unwritable_root)
+        kp = generate_keypair()
+        await _trust_key(db, kp.public_b64)
+        installer = self._installer(tmp_path, db)
+        report = await installer.install(_package(kp.private_b64, kp.public_b64))
+        assert not report.installed
+        assert report.refusal_code is SpecialistRefusal.STAGE_FAILED
+        assert report.reason.startswith("registration failed (PermissionError)")
+        assert "could not be acquired" in report.reason
+        assert await _row_count(db) == 0
+        assert not installer.staged_dir(_NAME, _VERSION).exists()
