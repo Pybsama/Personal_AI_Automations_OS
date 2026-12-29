@@ -29,7 +29,11 @@ from paa.pipelines.acp_client import AcpExchangeFacade
 class _RecordingAcpClient:
     """Minimal AcpClient double that records timeout arguments."""
 
-    def __init__(self, command: Any, *, policy: Any, ledger: Any = None) -> None:
+    def __init__(
+        self, command: Any, *, policy: Any, ledger: Any = None, **kwargs: Any
+    ) -> None:
+        # #380's factory binds a correlation id onto the client; the recording
+        # double ignores whatever the factory passes beyond the pieces it pins.
         self.command = command
         self.policy = policy
         self.ledger = ledger

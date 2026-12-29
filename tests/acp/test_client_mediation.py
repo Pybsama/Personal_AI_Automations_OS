@@ -875,10 +875,10 @@ class TestJournalLineageCorrelation:
             async def start(self, *args: Any, **kwargs: Any) -> None:
                 return None
 
-            async def initialize(self) -> None:
+            async def initialize(self, **kwargs: Any) -> None:
                 return None
 
-            async def new_session(self) -> str:
+            async def new_session(self, **kwargs: Any) -> str:
                 return "sess-1"
 
             async def prompt(self, *args: Any, **kwargs: Any) -> str:
