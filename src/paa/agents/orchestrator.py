@@ -700,10 +700,10 @@ class ChiefOrchestrator:
             # answer: fail open rather than refusing the submit over a
             # classifier.
             modality = heuristic
+        raw = value.get("sub_requests") or ()  # a bare str is not a list: iterating yields chars
         sub_requests = [
             part
-            for part in (value.get("sub_requests") or [])
-            if isinstance(part, str) and part.strip()
+            for part in raw if isinstance(raw, list) and isinstance(part, str) and part.strip()
         ]
         routing: dict[str, Any] = {}
         source = value.get("source")
