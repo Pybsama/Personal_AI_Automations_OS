@@ -90,13 +90,15 @@ async def test_close_reports_a_failed_close_of_one_reader_and_continues(
     try:
         await database.close()
     finally:
-        # The stub is restored and the reader really closed. An aiosqlite
+        # The stub is removed and the reader really closed. An aiosqlite
         # connection nobody closed is stopped only by its own ``__del__``,
         # which warns first — so the test leaked a worker thread and a
         # ResourceWarning, and with that warning promoted to an error the
         # ``__del__`` aborts before ``stop()`` and the thread outlives the
-        # run, blocking the runner at ``threading._shutdown``.
-        reader.close = original_close  # type: ignore[method-assign]
+        # run, blocking the runner at ``threading._shutdown``. ``del`` rather
+        # than a re-assignment: the stub shadows the class method, and only
+        # removing it restores the method exactly.
+        del reader.close
         await original_close()
 
     assert database._all_reads == []

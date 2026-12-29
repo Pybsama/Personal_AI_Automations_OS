@@ -1063,12 +1063,12 @@ async def _release_failed_pool(db: PostgresDatabase) -> None:
 
     A pool whose ``open()`` failed is still a pool this object opened, so
     it is this object's to close before the error is raised — the same rule
-    the schema-failure path in ``_connect()`` follows. On the locked psycopg_pool a
-    ``PoolTimeout`` has closed the pool itself and this close is a no-op;
-    any other failure out of ``open()`` leaves it open with its connection
-    tasks running, and nothing else would ever close it. The close is
-    best-effort and bounded by the pool's own timeout — the failure being
-    reported is the open's, never the close's — and the attribute is
+    the schema-failure path in ``_connect()`` follows. On the locked
+    psycopg_pool a ``PoolTimeout`` has closed the pool itself and this close
+    is a no-op; any other failure out of ``open()`` leaves it open with its
+    connection tasks running, and nothing else would ever close it. The
+    close is best-effort and bounded by the pool's own timeout — the failure
+    being reported is the open's, never the close's — and the attribute is
     cleared here, in the same step, so the raise that follows cannot find
     the pool still attached.
     """
