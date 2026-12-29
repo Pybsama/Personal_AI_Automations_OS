@@ -49,14 +49,14 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 
 ## Execution paths traced
 
-1. **Turn drive (TUI)**: ChatScreen.on_composer_submitted (screens.py:223-243) -> ChatApp.handle_input/send_turn (src/paa/tui/chat/app.py:1003-1048: streaming guard, breaker guard, user+assistant blocks, `asyncio.create_task(_drive_turn)`) -> ChatService.send (service.py:326-402: resume fold, per-turn facade mint, extensions snapshot) -> ChatLoop.run (src/paa/chat/loop.py:1222-1431: PROPOSED -> recall -> episodic -> bundle -> think -> skill rounds -> remember x2 -> COMPLETED; CancelledError -> shielded CANCELLED; Exception -> turn_failed + FAILED result) -> UI finalize/system lines (src/paa/tui/chat/app.py:1111-1196).
+1. **Turn drive (TUI)**: ChatScreen.on_composer_submitted (screens.py:215-215) -> ChatApp.handle_input/send_turn (src/paa/tui/chat/app.py:1003-1048: streaming guard, breaker guard, user+assistant blocks, `asyncio.create_task(_drive_turn)`) -> ChatService.send (service.py:326-402: resume fold, per-turn facade mint, extensions snapshot) -> ChatLoop.run (src/paa/chat/loop.py:1222-1431: PROPOSED -> recall -> episodic -> bundle -> think -> skill rounds -> remember x2 -> COMPLETED; CancelledError -> shielded CANCELLED; Exception -> turn_failed + FAILED result) -> UI finalize/system lines (src/paa/tui/chat/app.py:1111-1196).
 2. **Streaming sink**: src/paa/chat/loop.py:1267-1270 (collected deltas only when `facade.streaming and user_delta`) -> src/paa/tui/chat/app.py:1201-1216 throttled sink (~30 ms; the per-turn sanitizer and suffix-only flush are #125's) -> MessageStream.append_streaming (widgets.py:418-441, the sanitized-suffix append; update_streaming at widgets.py:400-416 keeps the full-replace compat path) -> finalize_streaming/mark_cancelled (widgets.py:443-470, no-op when no live block).
 3. **Cancellation**: Esc (src/paa/tui/chat/app.py:2200-2213) -> task.cancel() -> src/paa/chat/loop.py:1449-1458 shielded `turn_cancelled` -> re-raise -> src/paa/tui/chat/app.py:1123-1133 mark_cancelled + "stopped" microcopy. Plain-mode equivalent: plain.py:261-277 (Ctrl+C cancels the concurrent future, awaits the shielded write to completion).
 4. **Persistence/continuity**: session.py fold/list (211-289, 534-573); resume transcript from cold lake (src/paa/tui/chat/app.py:882-928, channel-wide scan bounded by session matches, not rows); plain mode deliberately does not replay (plain.py:257-261).
 5. **Memory integration call sites**: facade.recall (src/paa/chat/loop.py:1284-1294, MEMORY_RECALL_CONSULTED), episodic_turns fence (718-747), remember (637-716, user extracted / assistant episodic-only), _consult_semantic probes (796-825), quarantine exclusion (807-814; context_bundle.py:423-424).
 6. **Skill feedback loop**: parse_skill_directive (src/paa/chat/loop.py:338-362) -> bounded rounds (1117-1139) -> dispatch_skill (extensions.py:953-1059: TOOL_CALL_PROPOSED -> USA dispatch -> TOOL_CALL_DENIED/FAILED/after) -> render_skill_result (344-363, bounded 4000 chars).
 7. **Console install/activate**: screens.py:1354-1475 (discover -> install) and screens.py:1588-1605 (activate) -> ConsoleService.install (console.py:448-465) -> ChatExtensionSurface.install (extensions.py:565-645, five gates, zero-trace refusal).
-8. **Dashboard TUI (`paa tui`)**: run_tui loop (src/paa/tui/runner.py:850-966) -> dispatch (dispatcher.py:54-186) -> _execute gate/new/drive (672-778) -> clear_human_gate (orchestrator.py:1182-1253).
+8. **Dashboard TUI (`paa tui`)**: run_tui loop (src/paa/tui/runner.py:850-966) -> dispatch (dispatcher.py:54-54) -> _execute gate/new/drive (672-778) -> clear_human_gate (orchestrator.py:1189-1260).
 9. **Edge traces**: 10k-turn resume (bounded transcript window, widgets virtualization, full-lineage fold per send); huge paste (render bounded at 100k chars, prompt unbounded — src/paa/chat/loop.py:1075-1081); multibyte/CJK (render.py sanitize + Text.wrap display cells); rapid Enter (screens.py:208-228 clears input, sync guard in send_turn); tool output echo (sanitize at every block boundary — except plain deltas, see F-18-04).
 
 ## Findings
@@ -66,7 +66,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Confidence: confirmed
 - Category: correctness / security
 - Component: paa.tui (dashboard runner + dispatcher)
-- Location: src/paa/tui/runner.py:753-756 (`decision = args.get("approved", "")`; `approved: bool | None = decision == "y"`), src/paa/tui/dispatcher.py:174-177 (approved may be `""` when no flag given), src/paa/agents/orchestrator.py:1306 (`approved=False` emits `HUMAN_GATE_REJECTED`)
+- Location: src/paa/tui/runner.py:753-756 (`decision = args.get("approved", "")`; `approved: bool | None = decision == "y"`), src/paa/tui/dispatcher.py:174-177 (approved may be `""` when no flag given), src/paa/agents/orchestrator.py:1445 (`approved=False` emits `HUMAN_GATE_REJECTED`)
 - Root cause: The dispatcher intentionally permits `gate <id>` with neither `--approve` nor `--reject` (usage string at dispatcher.py:135-137 shows the flags as optional; `approved` stays `None` -> `args["approved"]=""`). The runner collapses that third state into `False` because it only tests `== "y"`.
 - Trigger: Operator types `gate <correlation-id>` to inspect/clear a parked task without remembering the flag.
 - Expected: Refuse with the usage message, or treat flag-less as a display command.
@@ -212,7 +212,7 @@ Supporting files read for dependency context: src/paa/config.py (ChatSettings, l
 - Location: src/paa/tui/dispatcher.py:132-173 (`--note=`/`--note ` tokens are parsed into `args["note"]`; the comment notes the rationale rides clear_human_gate into the ledger record), src/paa/tui/runner.py:756-758 (reads `args.get("note")` — the dispatcher now sets the key)
 - Root cause: The note never enters `CommandResult.args`; the runner-side consumer is dead code.
 - Trigger: `gate <id> --approve --note=reason`.
-- Expected: Note persisted on the `HUMAN_GATE_*` payload (`note` field, orchestrator.py:1265-1271 accepts it).
+- Expected: Note persisted on the `HUMAN_GATE_*` payload (`note` field, orchestrator.py:1272-1278 accepts it).
 - Actual: `note=None` written; the attestation loses the human's stated reason.
 - Impact: Weakens the audit value of gate decisions; a comment asserts behavior the code does not have.
 - Recommended fix: Parse the note into args (handling both `--note=v` and `--note v`) and pass it through.

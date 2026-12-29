@@ -93,12 +93,13 @@ Each is attempted inside `_try_vector` / `_try_graph` / `_try_queue` /
 in-process fallback with a logged warning. The runtime must boot on a laptop
 with only core dependencies installed.
 
-`src/paa/runtime.py:1719`, `:1743`, `:1753`, `:1987`.
+`src/paa/runtime.py:1652`, `:1665`, `:1675`, `:1920`.
 
 ### 3. No generative reasoning in the control path
 
-Routing and gating decisions are made by Python, never by a model. A model
-deciding "should this task proceed?" can be prompt-injected into proceeding.
+Routing and gating decisions are made by Python, never by a model. The one
+bounded exception is classification at intake, which cannot gate or refuse. A
+model deciding "should this task proceed?" can be prompt-injected into proceeding.
 LLMs are used for *content* (planning, critique) and never for *control*.
 
 `src/paa/agents/orchestrator.py:9`, `src/paa/agents/policy.py:7`.

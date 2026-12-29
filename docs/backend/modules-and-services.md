@@ -131,7 +131,7 @@ boots recovery (`boot`).
   (`src/paa/agents/orchestrator.py:577`, `delegation.py:87`).
 
 **Failure behavior:** `PaaError` during execution → `EXECUTION_FAILED` event,
-then re-project (`src/paa/agents/orchestrator.py:467`).
+then re-project (`src/paa/agents/orchestrator.py:477`).
 
 ### `reasoning.py` — planner, critic, router, worker
 **Responsibility:** `StrategicPlanner` compiles goals into steps (model or

@@ -138,7 +138,7 @@ class Daemon:
             asyncio.create_task(self._supervise("allocation", self._allocation_loop)),
             asyncio.create_task(self._supervise("ambient", self._ambient_loop)),
         ]
-        log.info("daemon.started", loops=len(self._tasks))
+        log.info("daemon.started", loops=len(self._tasks), cleanup=_SCRATCH_CLEANUP_NOTE)
 
     async def stop(self) -> None:
         """Signal shutdown and wait for the loops to drain."""
@@ -940,3 +940,21 @@ def _default_telegram_adapter(settings: Any) -> TelegramAdapter:
         else None
     )
     return TelegramAdapter(tg, transport=transport)
+#: The scratch-cleanup posture the daemon states once, at every startup
+#: (issue #412): undeclared-workspace tasks run in per-lineage scratch
+#: dirs, each removed when its lineage's run ends (the worker's
+#: ``release_scratch``, called from the orchestrator's lineage discard)
+#: and LRU-capped inside the worker — so platform /tmp cleanup is the
+#: *fallback*, for a dir leaked by a crash between allocation and
+#: release, not the owner of the lifecycle. It rides the ``started`` event
+#: as a field rather than a second log line — one line swapped for one
+#: line shifts nothing — and it is defined here, at the file's tail,
+#: beside nothing a doc cites, because daemon.py is cited by line number
+#: over a hundred times and an insertion above this point silently
+#: renumbers those citations — the same discipline the orchestrator's
+#: dispatch tail follows.
+_SCRATCH_CLEANUP_NOTE = (
+    "per-task scratch dirs are removed when their lineage's run ends and "
+    "LRU-capped in the worker; platform /tmp cleanup is the fallback for "
+    "a dir leaked by a crash between allocation and release"
+)

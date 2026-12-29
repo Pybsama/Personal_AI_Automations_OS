@@ -130,7 +130,7 @@ their text too.
 updated task status.
 
 Only an external caller reaches this; nothing in the automated path can clear
-its own gate (`src/paa/agents/orchestrator.py:707`).
+its own gate (`src/paa/agents/orchestrator.py:714`).
 
 ### `POST /tasks/{correlation_id}/correction`
 **Handler:** `api/app.py:298`
