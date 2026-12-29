@@ -562,7 +562,7 @@ _NO_PHASE_CHANGE = frozenset(
         EventType.PIPELINE_PACKAGE_INSTALLED,
         EventType.PIPELINE_PACKAGE_REFUSED,
         EventType.SUBAGENT_DISPATCH_ASSIGNED,
-        EventType.SUBAGENT_DISPATCH_REFUSED,
+        EventType.SUBAGENT_DISPATCH_REFUSED, EventType.ACP_TOOL_CALL_OBSERVED,
         # W2 (interop spec §5.4) — the five delegated-child events live here
         # for the same reason the dispatch pair above does: a delegated
         # child runs on its parent's correlation, moves no task phase,
