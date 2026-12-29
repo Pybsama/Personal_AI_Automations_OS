@@ -71,12 +71,12 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 2. **Critic consumption** (`reasoning.py:310-321 _deterministic`): catches any engine exception
    and fails closed (`FAIL_REJECT_RETRY`); model verdict can only downgrade (order verified at
    `reasoning.py:225-237`).
-3. **Execute → critique → commit ordering** (`pipelines/builtin.py:926-1034`): the worker applies
+3. **Execute → critique → commit ordering** (`pipelines/builtin.py:992-1100`): the worker applies
    patches to the real workspace *during* execution via the coder write tools
    (`src/paa/coder/fs_write_tools.py:723-774 _execute`: dry_run → jail → apply); the critic validates the
-   output dict **after** those bytes landed; `VALIDATION_FAILED` (builtin.py:970-983) triggers
+   output dict **after** those bytes landed; `VALIDATION_FAILED` (builtin.py:1036-1049) triggers
    a retry whose attempts run against the already-mutated tree; `MUTATION_COMMITTED`
-   (builtin.py:832-851) closes the loop. `FsWriteSession.rollback_all`
+   (builtin.py:898-917) closes the loop. `FsWriteSession.rollback_all`
    (`src/paa/coder/fs_write_tools.py:140-147`) has no caller in `src/`.
 4. **Patch lifecycle**: `parse` (patch.py:338-463) → `dry_run`/`_plan_file` (467-622) →
    `_apply_hunks`/`_locate` (624-678) → `PatchApplier.apply` (693-759, TOCTOU re-verify via
@@ -365,7 +365,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: correctness
 - Component: validation/engine + coder/fs_write_tools + pipelines/builtin
-- Location: src/paa/pipelines/builtin.py:1134-1215 (retry loop re-executes against the mutated
+- Location: src/paa/pipelines/builtin.py:1200-1319 (retry loop re-executes against the mutated
   tree; `VALIDATION_FAILED` at :1057-1082 carries no revert), src/paa/coder/fs_write_tools.py:723-774
   (tools apply immediately), :138-145 (`FsWriteSession.rollback_all` — no caller in `src/`)
 - Root cause: the coder write tools commit bytes to the workspace during execution, but the

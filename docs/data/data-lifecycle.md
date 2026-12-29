@@ -198,7 +198,7 @@ rename) with in-memory rollback journal (`src/paa/validation/patch.py:707`).
 
 ### Commit
 On `CRITIQUE_CONCLUDED` verdict `PASS`, orchestrator emits `EXECUTION_COMPLETED`;
-after all steps, `MUTATION_COMMITTED` (`src/paa/pipelines/builtin.py:832`). The worker never
+after all steps, `MUTATION_COMMITTED` (`src/paa/pipelines/builtin.py:898`). The worker never
 applies its own patch — the host validates and commits (`reasoning.py` docstring,
 RFC §14.3).
 

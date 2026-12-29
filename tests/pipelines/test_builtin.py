@@ -35,6 +35,7 @@ from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
 from paa.chat.loop import ChatTurnFacade
 from paa.chat.session import ChatSessionJournal
 from paa.config import ChatSettings, ContextSettings
+from paa.core.errors import PaaError
 from paa.core.types import AgentRole, EventType, PermissionMode, new_correlation_id
 from paa.ledger.replay import TaskPhase, TaskProjection
 from paa.ledger.store import LedgerStore
@@ -1155,3 +1156,224 @@ class _NeverConsulted:
 
     async def reply(self, prompt: str, *, on_delta: Any = None) -> Any:
         raise AssertionError("the chat door's recall never consults the model")
+
+
+class _MediatingHost:
+    """A host whose sole service is mediation (issue #403's step door).
+
+    Every delegation is recorded and answered by name; nothing else the
+    built-in pipeline calls from ``_execute_steps`` is more than a stub
+    that satisfies the call sites (emit/message/project).
+    """
+
+    name = "builtin"
+
+    def __init__(self, answer: AgentResult[Any] | None = None) -> None:
+        self.answer = answer or AgentResult.success({"delegated": True})
+        self.mediations: list[dict[str, Any]] = []
+        self.emits: list[EventType] = []
+
+    async def mediate_delegation(
+        self,
+        *,
+        sender: str,
+        target: str,
+        intent: MessageType,
+        payload: dict[str, Any],
+        ctx: AgentContext,
+    ) -> AgentResult[Any]:
+        self.mediations.append(
+            {
+                "sender": sender,
+                "target": target,
+                "intent": intent,
+                "payload": dict(payload),
+                "ctx": ctx,
+            }
+        )
+        return self.answer
+
+    async def emit(self, correlation_id: uuid.UUID, event_type: EventType, **kw: Any) -> None:
+        self.emits.append(event_type)
+
+    def message(
+        self, state: TaskProjection, ctx: AgentContext, intent: MessageType, payload: dict[str, Any]
+    ) -> AgentMessage:
+        return AgentMessage(
+            task_id=ctx.task_id,
+            correlation_id=ctx.correlation_id,
+            sender=self.name,
+            recipient=intent.value,
+            intent=intent,
+            payload=payload,
+        )
+
+    async def project(self, correlation_id: uuid.UUID) -> TaskProjection:
+        return TaskProjection(correlation_id=str(correlation_id))
+
+
+class _RecordingWorker(Agent):
+    """A worker stage that records its steps instead of answering canned."""
+
+    def __init__(self) -> None:
+        super().__init__(name=AgentRole.WORKER.value)
+        self.role = AgentRole.WORKER
+        self.steps: list[dict[str, Any]] = []
+
+    async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
+        self.steps.append(dict(message.payload.get("step", {})))
+        return AgentResult.success({"patch": "", "step_index": message.payload.get("index")})
+
+
+def _step_facade(
+    host: _MediatingHost, worker: Agent
+) -> tuple[BuiltinPipelineFacade, AgentContext]:
+    ctx = AgentContext(
+        correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+    )
+    facade = BuiltinPipelineFacade(
+        host,
+        StageAgents(worker=worker),
+        ctx,
+        capabilities=frozenset({Capability.CALL_AGENT}),
+    )
+    return facade, ctx
+
+
+def _execution_message(ctx: AgentContext, step: dict[str, Any]) -> AgentMessage:
+    return AgentMessage(
+        task_id=ctx.task_id,
+        correlation_id=ctx.correlation_id,
+        sender="pipeline",
+        recipient="worker",
+        intent=MessageType.EXECUTION_REQUEST,
+        payload={"step": step, "index": 0},
+    )
+
+
+class TestStepAgentRouting:
+    """A plan step executes on the agent it names (issue #403).
+
+    ``_execute_steps`` used to call ``ctx.call_agent(AgentRole.WORKER, ...)``
+    for every step, so a step that said ``agent: "coding"`` ran on WorkerCell
+    and the manifest registry's per-agent capability checks never ran. The
+    facade's step door keeps WORKER the default and routes every other name
+    through the host's mediation — the sole agent→agent path — so a step's
+    named agent actually executes it, and an unresolvable name is the step's
+    own named failure, never a silent worker substitution.
+    """
+
+    async def test_a_step_name_dispatches_through_mediation_not_the_worker(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        facade, ctx = _step_facade(host, worker)
+
+        result = await facade.call_step_agent(
+            "coding", _execution_message(ctx, {"index": 0, "action": "fix it"}), ctx
+        )
+
+        assert result.ok, result.error
+        assert [m["target"] for m in host.mediations] == ["coding"]
+        assert worker.steps == [], "the worker stage must not run a named agent's step"
+
+    async def test_the_default_and_worker_names_stay_on_the_worker_stage(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        facade, ctx = _step_facade(host, worker)
+        step = {"index": 0, "action": "a"}
+
+        for name in ("", "worker"):
+            await facade.call_step_agent(name, _execution_message(ctx, step), ctx)
+
+        assert host.mediations == [], "a default step never pays a mediation"
+        assert len(worker.steps) == 2, "every default step runs on the worker stage"
+
+    async def test_the_step_action_rides_the_delegation_goal(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        facade, ctx = _step_facade(host, _RecordingWorker())
+
+        await facade.call_step_agent(
+            "coding",
+            _execution_message(ctx, {"index": 0, "action": "fix the login bug"}),
+            ctx,
+        )
+
+        payload = host.mediations[0]["payload"]
+        assert payload["goal"] == "fix the login bug"
+
+    async def test_a_mediation_refusal_is_the_steps_failure_never_a_fallback(
+        self,
+    ) -> None:
+        host = _MediatingHost(
+            AgentResult.failure("no agent 'ghost' is resolvable from this host")
+        )
+        worker = _RecordingWorker()
+        facade, ctx = _step_facade(host, worker)
+
+        result = await facade.call_step_agent(
+            "ghost", _execution_message(ctx, {"index": 0, "action": "a"}), ctx
+        )
+
+        assert result.ok is False
+        assert "ghost" in str(result.error)
+        assert worker.steps == [], "a refused name must not silently fall back to WORKER"
+
+    async def test_execute_steps_routes_a_step_that_names_an_agent(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host, stages=StageAgents(worker=worker), max_step_retries=0
+        )
+        facade, ctx = _step_facade(host, worker)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[
+                {"index": 0, "action": "first", "agent": "coding"},
+                {"index": 1, "action": "second"},
+            ],
+        )
+
+        await pipeline._execute_steps(state, facade)
+
+        assert [m["target"] for m in host.mediations] == ["coding"]
+        assert worker.steps == [{"index": 1, "action": "second"}]
+
+    async def test_execute_steps_names_a_non_string_agent_field(self) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host, stages=StageAgents(worker=worker), max_step_retries=0
+        )
+        facade, ctx = _step_facade(host, worker)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "a", "agent": 7}],
+        )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(state, facade)
+        assert "must name an agent" in str(raised.value)
+
+    async def test_execute_steps_names_a_foreign_facade(self) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host, stages=StageAgents(worker=worker), max_step_retries=0
+        )
+
+        class _ForeignFacade:
+            agent_ctx = AgentContext(
+                correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+            )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(TaskProjection(correlation_id="x"), _ForeignFacade())
+        assert "host-minted" in str(raised.value)

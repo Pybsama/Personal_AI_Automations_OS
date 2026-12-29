@@ -51,7 +51,7 @@ Emitter sites read (with 40–90 lines of context each):
 - src/paa/runtime.py:360-410 (`_refuse_mandate`)
 - src/paa/agents/orchestrator.py:254-767, 574–903 (central `emit`, submit,
   run/failure, delegation block, gates, gate discriminator, boot)
-- src/paa/pipelines/builtin.py:657-857, 1012–1273 (policy, commit, hydrate,
+- src/paa/pipelines/builtin.py:723-923, 1012–1273 (policy, commit, hydrate,
   `_execute_steps`, critique)
 - src/paa/context/allocator.py:270-360 (ATTENTION_ALLOCATED → notify)
 - src/paa/models/router.py:778-889 (MODEL_ESCALATED)
@@ -126,7 +126,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
      (grant + THREAD_CREATED before file write, src/paa/thread/engine.py:798-825), coder
      journal `before` (PROPOSED before permission decision and execution,
      src/paa/pipelines/journal.py:434-468), MCP `tools/call` (PROPOSED → gate → execute →
-     builtin `EXECUTION_STARTED` before the worker call (builtin.py:1135-1149).
+     builtin `EXECUTION_STARTED` before the worker call (builtin.py:1201-1226).
      outcome, src/paa/mcp/server.py:745-802), pipeline `call_proposed` (src/paa/pipelines/journal.py:338-349),
    - `EXECUTION_COMPLETED` / `MUTATION_COMMITTED` / outcome rows are records
      of completed effects — after-the-fact by design, correct.
@@ -198,7 +198,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Confidence: likely (full mental trace of emitter + key + fold + sweep; not executed)
 - Category: consistency / reliability
 - Component: paa.pipelines.builtin ↔ paa.ledger.store / paa.ledger.replay / paa.ledger.recovery
-- Location: src/paa/pipelines/builtin.py:1134-1144 (`for attempt in range(self._max_step_retries + 1)` with `attempt=attempt`, `discriminator=f"step-{index}"`), src/paa/ledger/events.py:99-102 (key), src/paa/ledger/store.py:165-173 (suppression), src/paa/ledger/replay.py:219-220 (`attempts` increments only on an emitted EXECUTION_STARTED), src/paa/ledger/recovery.py:1431-1439 (`projection.attempts >= self._max_attempts` → abandon)
+- Location: src/paa/pipelines/builtin.py:1200-1210 (`for attempt in range(self._max_step_retries + 1)` with `attempt=attempt`, `discriminator=f"step-{index}"`), src/paa/ledger/events.py:99-102 (key), src/paa/ledger/store.py:165-173 (suppression), src/paa/ledger/replay.py:219-220 (`attempts` increments only on an emitted EXECUTION_STARTED), src/paa/ledger/recovery.py:1431-1439 (`projection.attempts >= self._max_attempts` → abandon)
 - Root cause: ADR-0008's contract is "attempt — incremented by the caller on each genuine retry", but `builtin._execute_steps` passes the *loop-local* retry index, not a lineage-global attempt. A crash mid-step ends the process; the resumed run re-enters the loop at `attempt=0` with the same `discriminator=f"step-{index}"` on the same correlation — identical idempotency key to the pre-crash `EXECUTION_STARTED` — so the store returns the incumbent and nothing is appended. `attempts` therefore never grows across crash-resume cycles of the same step, and the recovery ceiling that keys abandonment off `projection.attempts` can never fire.
 - Trigger: a task that deterministically crashes during step execution (OOM, sandbox kill). Each boot: sweep resumes → `EXECUTION_STARTED(attempt=0, step-N)` deduped → worker crashes again → requeue → repeat, indefinitely, with the ceiling never reached. The resumed run's `VALIDATION_FAILED(attempt=0, step-N)` is likewise suppressed, so a repeated critique failure also vanishes from the record.
 - Expected: each genuine re-execution is a distinct ledger event and the retry ceiling eventually abandons a poison task (recovery.py:1431).
@@ -213,7 +213,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Category: consistency
 - Component: paa.ledger.store, paa.ledger.events
 - Location: src/paa/ledger/events.py:266-271 (`BLOB_THRESHOLD_BYTES` stated as the payload rule: "A payload whose canonical form is larger than this is stored as a cold-lake blob"), src/paa/ledger/store.py:145-203 and :247–265 (no size check anywhere in `append`/`_insert_params`); enforced only at src/paa/coder/journal.py:413-432 and src/paa/pipelines/journal.py:233-242; chat journal opts out by construction (src/paa/chat/session.py:308-314)
-- Root cause: the blob threshold is applied by two callers, not by the choke point. Task-lineage emitters pass unbounded payloads directly to `store.append`: `CONTEXT_HYDRATED` carries the whole context packet (builtin.py:842-849), `PLAN_COMPILED` the whole step list, `TASK_REQUESTED` the goal text plus free-form metadata (orchestrator.py:358-372). An oversized payload is written inline with no blob and no refusal.
+- Root cause: the blob threshold is applied by two callers, not by the choke point. Task-lineage emitters pass unbounded payloads directly to `store.append`: `CONTEXT_HYDRATED` carries the whole context packet (builtin.py:908-915), `PLAN_COMPILED` the whole step list, `TASK_REQUESTED` the goal text plus free-form metadata (orchestrator.py:358-372). An oversized payload is written inline with no blob and no refusal.
 - Trigger: a large context packet, plan or goal (or unbounded `request.metadata`).
 - Expected: per the N2.6 contract in events.py, >8 KB payloads blob; the ledger row keeps a descriptor.
 - Actual: inline rows of arbitrary size; the invariant the docstring states holds only for the two journals that happen to check.

@@ -97,7 +97,7 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 - Task status = replayed `TaskProjection.phase` (`TaskPhase`, `ledger/replay.py:35`).
 - `attempts` incremented on each `EXECUTION_STARTED` (`ledger/replay.py:220`).
 - Per-step retry budget `max_step_retries` (default 2) in
-  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:926`).
+  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:992`).
 - Queue `max_delivery_attempts` (default 3) governs message redelivery
   (`config.py:716`).
 - Recovery `max_attempts` (default 3, from `QueueSettings.max_delivery_attempts`)
@@ -119,7 +119,7 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 |---|---|
 | Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:164`) |
 | Task run exception | Logged, message nacked (redelivery) (`daemon.py:232`) |
-| Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:933`) |
+| Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:999`) |
 | Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:487`) |
 | Recovery single lineage failure | Logged as `UNRECOVERABLE`; sweep continues (`recovery.py:1426-1437`) |
 | Hash-chain problem | Reported in `RecoveryReport.chain_problems`, never repaired (`recovery.py:1363-1373`) |

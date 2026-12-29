@@ -57,7 +57,7 @@ Pre-existing documents retained and linked: `coder-agent.md`, `EXTENSIBILITY_PIP
 These were traced against actual source (file:line cited in the documents):
 
 1. **CLI/API → Runtime → ChiefOrchestrator → LedgerStore** (`cli/main.py:160` → `src/paa/runtime.py:569` → `src/paa/agents/orchestrator.py:449` → `ledger/store.py:143`).
-2. **Orchestrator phases** hydrate→plan→policy→execute→commit (`src/paa/pipelines/builtin.py:776`–`862`), each emitting its ledger event before the side effect.
+2. **Orchestrator phases** hydrate→plan→policy→execute→commit (`src/paa/pipelines/builtin.py:842`–`862`), each emitting its ledger event before the side effect.
 3. **Model call with escalation** (`reasoning.py:101` → `src/paa/runtime.py:171` → `router.py:737` → `MODEL_ESCALATED` before frontier call at `src/paa/models/router.py:703`).
 4. **Signal ingestion → memory creation** (`api/app.py:327` → `signals.py:173` → `daemon.py:239` → `creator.py` → `facts.py:461`).
 5. **Crash recovery** (`daemon.py:71` → `src/paa/agents/orchestrator.py:1619` → `recovery.py:1297` → `ledger/replay.py:550` → workspace reconcile `recovery.py:1818`).
