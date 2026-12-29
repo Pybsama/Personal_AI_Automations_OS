@@ -181,7 +181,6 @@ which `WorkerCell.handle` carries into the sandbox step as the
 
 ### Creation
 `WorkerCell.handle()` runs a sandboxed command; `SandboxResult.stdout` becomes
-the `patch` in the step output (`reasoning.py:610`).
 the `patch` in the step output (`reasoning.py:678`).
 
 ### Validation
@@ -242,7 +241,7 @@ provided by ledger idempotency, not the queue.
 
 `Settings` is built once (`get_settings()`, `lru_cache`d, `config.py:527`).
 `.env` is read from CWD at construction; provider API keys resolved via
-`dotenv_value` without touching `os.environ` (`config.py:1653`). `PAA_HOME`
+`dotenv_value` without touching `os.environ` (`config.py:1767`). `PAA_HOME`
 changes require `reset_settings_cache()`. `ensure_directories()` creates all
 state directories (`config.py:1571-1575`).
 `dotenv_value` without touching `os.environ` (`config.py:1677`). `PAA_HOME`
