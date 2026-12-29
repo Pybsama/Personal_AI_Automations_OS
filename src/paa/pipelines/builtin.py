@@ -475,12 +475,15 @@ class BuiltinPipelineFacade:
     #: the host-wired executor, and the mint site (``pipelines/compose.py``'s
     #: composition driver) wires the executor whenever it grants
     #: ``SUB_RUN`` — the class serves the door, the wiring is the mint's.
-    #: ``recall``/``remember`` (#407) carry the same nuance: served when the
-    #: host wired a :class:`MemoryHub` into the mint, which the
-    #: orchestrator's default mint does whenever the runtime composed one.
-    #: A facade minted without one refuses them as unserved at the door —
-    #: the backstop rather than a registration refusal, because the registry
-    #: cannot know at load which substrate a run's host will wire. This
+    #: ``recall``/``remember`` (#407) carry the same shape: served when the
+    #: host wired a :class:`MemoryHub` into the mint — the orchestrator's
+    #: default mint does whenever the runtime composed one; the composition
+    #: driver's mint wires none today. A facade minted without one refuses
+    #: them as unserved at the door — the backstop rather than a
+    #: registration refusal, because the registry cannot know at load which
+    #: substrate a run's host will wire (a local manifest is not run
+    #: in-process today; the day it is, that mint wires the hub or the
+    #: backstop says so). This
     #: table is the mechanism, not a list to keep in step by hand: a
     #: capability implementation that lands on this facade widens the table
     #: in the same commit.

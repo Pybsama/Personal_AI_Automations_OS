@@ -254,9 +254,11 @@ class CodingSpecialist(Agent):
         proposing turn by name (``no_executor``, see :meth:`handle`) rather
         than returning proposals nobody runs; the gate itself is never the
         missing piece — it is built per delegation, or injected as
-        ``permissions``.
+        ``permissions``. An injected empty dict is no executor (the loop
+        would refuse every proposal by name); a bound factory counts as
+        wired here, since what it yields is known only at dispatch.
         """
-        return self._tools is not None or self._tools_factory is not None
+        return bool(self._tools) or self._tools_factory is not None
 
     def bind_runtime(
         self,

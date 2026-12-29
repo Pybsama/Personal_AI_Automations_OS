@@ -76,8 +76,9 @@ You are a greeter. Say hello to the named person.
 """
 
 # A local manifest the fork seed has to survive: quoted keys, a str param,
-# concrete limits, a served capability ask plus a falsy (narrowed) one, and
-# a T2 evidence tier.
+# concrete limits, a served memory ask (the facade serves ``remember`` when
+# a hub is wired, #407/#411) plus a falsy (narrowed) one, and a T2
+# evidence tier.
 _LOCAL_MANIFEST = """\
 [pipeline]
 name = "local.quoted-demo"
@@ -88,7 +89,7 @@ description = "a local manifest with keys that are not bare words"
 
 [capabilities]
 recall = false
-commit = true
+remember = true
 
 [limits]
 max_tokens = 1000
@@ -205,7 +206,7 @@ class TestForkOverlaySeed:
         assert row is not None
         overlay = load_overlay(render_fork_overlay(row), row.declaration)
         assert _plain(dict(overlay.params)) == {"top p": "quoted key", "turns": 3}
-        assert _plain(dict(overlay.capabilities)) == {"recall": False, "commit": True}
+        assert _plain(dict(overlay.capabilities)) == {"recall": False, "remember": True}
         assert dict(overlay.limits) == {
             "max_tokens": 1000,
             "max_wall_s": 60,
