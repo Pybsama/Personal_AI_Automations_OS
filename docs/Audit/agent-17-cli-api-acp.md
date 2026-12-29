@@ -232,11 +232,11 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: likely
 - Category: correctness / reliability
 - Component: acp/server.py
-- Location: src/paa/acp/server.py:380-417 (`on_delta` runs inside the turn's try; a `BrokenPipeError` from `_send` is caught by `except Exception` at :400, whose handler calls `_answer`→`_send` again — re-raising out of the task); :448–472 (`quiesce()` awaits tasks unguarded; `_shutdown` runs `quiesce` before the `end_session` loop, so a raising task aborts teardown mid-way and the remaining sessions never get `CHAT_SESSION_ENDED acp-eof` rows).
+- Location: src/paa/acp/server.py:395-425 (`on_delta` runs inside the turn's try; a `BrokenPipeError` from `_send` is caught by `except Exception` at :400, whose handler calls `_answer`→`_send` again — re-raising out of the task); :448–472 (`quiesce()` awaits tasks unguarded; `_shutdown` runs `quiesce` before the `end_session` loop, so a raising task aborts teardown mid-way and the remaining sessions never get `CHAT_SESSION_ENDED acp-eof` rows).
 - Trigger: the editor closes the pipe while a turn is streaming (the skill's "client vanishes mid-task").
 - Expected: best-effort, total teardown — cancel turns, end every session, then die quietly.
 - Actual: cleanup is best-effort *up to the first write failure*; subsequent sessions' end rows are skipped and the CLI exits with a traceback (runtime.close() still runs via cli/acp.py:116-117).
-- Impact: ledger says sessions are live after the client is gone; recovery tolerates it, but the "EOF … so the ledger says what the wire did" contract (src/paa/acp/server.py:58-61) leaks.
+- Impact: ledger says sessions are live after the client is gone; recovery tolerates it, but the "EOF … so the ledger says what the wire did" contract (src/paa/acp/server.py:62-65) leaks.
 - Recommended fix: guard `quiesce` per-task and the `end_session` loop per-session (it already wraps `end_session` in try/except — the hole is `quiesce` itself and the double-`_send` in the handler).
 - Missing test: a fake client that closes stdout mid-stream while a turn is in flight, asserting the exit path completes session-end rows.
 
