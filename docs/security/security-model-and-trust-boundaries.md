@@ -28,11 +28,11 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 
 ### 2. Loopback-only ingestion
 
-- `Settings.api_host` validator (`_enforce_loopback`, `config.py:446`) refuses
+- `Settings.api_host` validator (`_enforce_loopback`, `config.py:1553`) refuses
   non-loopback binds unless `PAA_ALLOW_NON_LOOPBACK=1`. This is a **startup
   check**, not a deployment note (`api/app.py:11`).
 - Docker publishes no host ports for Postgres/Redis/Qdrant/the object store; only the
-  ingestion API on `127.0.0.1:8787` (`AGENTS.md:132`).
+  ingestion API on `127.0.0.1:8787` (`AGENTS.md:241`).
 
 ### 3. Tamper-evident ledger
 
@@ -78,8 +78,8 @@ follow symlinks) and confine writes to one directory (`sandbox/base.py:611`,
 `build_child_env` builds the child environment from empty; it never inherits
 `os.environ` by copy-and-delete. Only minimal OS bootstrap keys (`PATH`,
 `SystemRoot`, ...) plus the caller's explicit `spec.env` allowlist
-(`sandbox/base.py:661`). `SandboxSpec._reject_ambient_env_smell` trips on
-`env=dict(os.environ)` (`sandbox/base.py:339`).
+(`sandbox/base.py:730`). `SandboxSpec._reject_ambient_env_smell` trips on
+`env=dict(os.environ)` (`sandbox/base.py:346`).
 
 ### 8. AST pre-scan (deny-by-default)
 
@@ -162,10 +162,10 @@ backend.py` `_read_capped`).
 | Host ↔ sandbox | Workspace jail, env allowlist, AST scan, memory/timeout caps | Yes (sandbox/) |
 | Agent ↔ model | `ModelLike` protocol; router mediates escalation | Yes (models/) |
 | Runtime ↔ external network | Default-deny network (`allow_network=False`); LOCKDOWN severance | Partially (subprocess cannot enforce network; policy + AST scan cover it) |
-| User ↔ API | Loopback bind enforced at startup | Yes (config.py:446) |
+| User ↔ API | Loopback bind enforced at startup | Yes (config.py:1553) |
 | Ledger ↔ tampering | Hash chain, verify_chain | Yes (ledger/) |
 | Skill ↔ secrets | Bound SecretProxy; PERM_SECRET_READ check | Yes (skills/secrets.py) |
-| Operator ↔ policy rules | Regex rules in DB; malformed rules skipped | Yes (policy.py:234) |
+| Operator ↔ policy rules | Regex rules in DB; malformed rules skipped | Yes (policy.py:471-508) |
 
 ## Known limitations (not vulnerabilities — candid disclosure)
 
@@ -181,10 +181,13 @@ backend.py` `_read_capped`).
   process on the loopback can call the API; there is no user model
   (`README.md:254`).
 - **No TLS on the ingestion API.** Loopback only; no transport security
-  configured (`AGENTS.md:132`).
-- **Observability is untested.** Metrics/tracing code exists but is never
-  validated (`AGENTS.md:97`); security-relevant events are logged via structlog
-  but not verified to be emitted in all paths.
+  configured (`AGENTS.md:241`).
+- **Security-event emission is not verified in all paths.** The observability
+  machinery itself is tested — metrics, tracing, runs, and logging have a
+  dedicated suite (`tests/observability`), the SPAN-to-EVENT correspondence is
+  asserted against the ledger's own rows, and the OTLP bridge is exercised
+  over a real wire (`README.md:266`) — but security-relevant events are logged
+  via structlog and not verified to be emitted in all paths.
 - **Provider API keys in `.env`** are read by `dotenv_value` without
   `os.environ`, but the process environment may still contain them if exported
   by the user (`config.py:1604`).
@@ -200,6 +203,25 @@ backend.py` `_read_capped`).
 - `marketplace_packages.signature_state` and signing exist (`marketplace/
   signing.py`), but end-to-end signed-package installation through the runtime
   was not traced beyond the installer module.
+
+## Credentials in child environments
+
+The rule depends on the kind of child.
+
+- **MCP servers and skills** never receive credentials through their environment. The
+  environment is readable by all code in the process and inherited by its children.
+- **Agent CLI children** (the ACP and command adapters) do receive the environment named by
+  their manifest's allowlist, forwarded from `ctx.env_release`. Vendor CLIs commonly need an
+  API key this way. Treat every allowlisted variable as fully disclosed to that agent and
+  anything it spawns, and allowlist only what it needs.
+- **Pipeline package children** do receive credentials through their environment — the
+  one kind where the environment *is* the delivery channel: `RpcPipelineHost._launch`
+  builds the sandboxed child env with the capability nonces in `PAA_PIPELINE_TOKENS`
+  and the run-scoped bearer in `PAA_RUN_BEARER`
+  (`src/paa/pipelines/rpc_host.py:1385-1388`). Both are host-minted, run-scoped
+  tokens rather than ambient secrets, and those two reserved variables are the whole
+  credential surface — the rest of the child env is the empty-built sandbox allowlist
+  (§7).
 
 ## Related documents
 
