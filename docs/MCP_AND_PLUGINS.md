@@ -76,12 +76,12 @@ Everything else in this document is plumbing around those two.
 | MCP server → `SkillContract` mapping | **works** | `src/paa/skills/adapters/mcp.py:831-885` |
 | MCP server process launch | **via `SandboxSession` — fixed in C5.3 (Wave 5)** | `src/paa/skills/adapters/mcp.py:317` — `sandbox.open(spec)` with the `SandboxSpec` env allowlist, workspace-jail cwd, memory ceiling and whole-tree kill on close; the ad-hoc `create_subprocess_exec` this row used to describe is gone, and a dispatch with no sandbox is refused. Only `SubprocessSandbox` implements `open()` today (`PROCESS`, not gVisor); Docker/WSL/dry-run refuse. |
 | The claim that this is contained | **was false; the false claim was deleted in C5.3** | the containment story is now stated honestly with the backend's own `IsolationLevel` label — `src/paa/skills/adapters/mcp.py:8-38` — and refusals at the boundary are `TOOL_CALL_DENIED` ledger rows (`manifest ∩ mandate ∩ policy`) |
-| Sandbox contract | **two contracts: `run` for one-shots, `open` for long-lived duplex children (`SandboxSession`)** | `src/paa/sandbox/base.py:895` — `Sandbox.run(spec) -> SandboxResult` — alongside `Sandbox.open(spec) -> SandboxSession` at `src/paa/sandbox/base.py:906` |
+| Sandbox contract | **two contracts: `run` for one-shots, `open` for long-lived duplex children (`SandboxSession`)** | `src/paa/sandbox/base.py:976` — `Sandbox.run(spec) -> SandboxResult` — alongside `Sandbox.open(spec) -> SandboxSession` at `src/paa/sandbox/base.py:987` |
 | Docker + gVisor backend | **one-shot `run()` implemented, honest; `open()` refused for now** | `src/paa/sandbox/docker_backend.py` — `run()` adds `--runtime runsc` only when the daemon reports it and reports `IsolationLevel.VM` only then, else `NAMESPACE`; `DockerSandbox.open()` raises `SandboxError` until a daemon-backed duplex session can be tested. |
 | gVisor container hardening | **already good** | `--read-only`, `--tmpfs /tmp`, `--memory`+`--memory-swap`, `--cpus`, `--pids-limit`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--network none` |
 | `runsc` on this host | **installed and registered** | `/usr/local/bin/runsc` → `runsc version release-20261012.0` (official release, checksum-verified); `/etc/docker/daemon.json` registers `runsc` for the worker containers with no `--host-uds` flag, and `runsc-uds` (`--host-uds=open`) for a daemon put back under gVisor (see §3.14.1). |
 | Docker daemon | **works, `runsc` and `runc`** | `docker info --format '{{json .Runtimes}}'` lists `runsc`; the runtime reports `VM` only when it is confirmed present, else `NAMESPACE`. |
-| The worker image `paa/base_worker:v4.1` | **built in Phase 0** | `deploy/worker/Dockerfile` — the image `DockerSandbox` launches for a plan step. It never existed before: it was a *string* in `src/paa/sandbox/docker_backend.py:96`, `src/paa/ledger/events.py:224` and the two SQL schemas, with no Dockerfile behind it. |
+| The worker image `paa/base_worker:v4.1` | **built in Phase 0** | `deploy/worker/Dockerfile` — the image `DockerSandbox` launches for a plan step. It never existed before: it was a *string* in `src/paa/sandbox/docker_backend.py:104`, `src/paa/ledger/events.py:224` and the two SQL schemas, with no Dockerfile behind it. |
 | The toolbox image `paa/toolbox:v1` | **built in Phase 0** | `deploy/toolbox/Dockerfile` — the image MCP servers and plugin commands run in. Carries Node 24, because most published MCP servers are npm packages started with `npx`. |
 | The `paa` daemon image | **can launch containers as of Phase 0** | the Docker client is installed (Docker's official static build, pinned by SHA-256), `/var/run/docker.sock` is mounted, and the socket's GID is added to the container user via `group_add` + `DOCKER_GID`. |
 | Skill registry (DB-backed, reliability, permissions) | **implemented and wired** | `src/paa/skills/{registry,usa}.py` — constructed by the chat extension surface (`src/paa/chat/extensions.py:481`) and read by the chat TUI's skill panel (`src/paa/tui/chat/console.py:359`); every dispatch goes through `UnifiedSkillAdapter` (`src/paa/chat/extensions.py:1228`), whose `mcp_server` arm builds `McpServerAdapter` through the adapter registry (`src/paa/chat/extensions.py:1212`) |
@@ -107,7 +107,7 @@ Everything else in this document is plumbing around those two.
    implements `open()` (`PROCESS`), and Docker/WSL/dry-run refuse.
 2. **The `Sandbox` ABC could not express a conversation.** `run()` returns a *total* outcome
    (`SandboxResult`) and closes stdin (`stdin=asyncio.subprocess.DEVNULL` in the Docker
-   backend, `src/paa/sandbox/docker_backend.py:1540`). An MCP stdio server is a duplex pipe held open for the
+   backend, `src/paa/sandbox/docker_backend.py:1568`). An MCP stdio server is a duplex pipe held open for the
    life of a session. This was the single hardest blocker and the reason the plan led
    with a sandbox refactor rather than with a tool registry; `open()` now supplies the
    duplex contract in the ABC (implemented today only by `SubprocessSandbox`, with Docker
@@ -231,7 +231,7 @@ between the runtime and the tool.
 
 ### L5 — Environment & secrets
 
-`build_child_env` (`src/paa/sandbox/base.py:661-732`) builds the child env **from empty**. The host
+`build_child_env` (`src/paa/sandbox/base.py:799-909`) builds the child env **from empty**. The host
 env is never inherited. The plugin manifest declares env vars **by name**
 (`token_env = "ACME_API_KEY"`); the host resolves the *value* at spawn time from
 `os.environ` / `config.dotenv_value` and passes only the named ones.

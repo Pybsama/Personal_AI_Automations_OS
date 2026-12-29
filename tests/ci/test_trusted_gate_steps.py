@@ -40,7 +40,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.ci.test_workflow_shape import TRUSTED_WF
+from tests.ci.test_workflow_shape import TRUSTED_WF, WORKFLOW
 
 STEP_PROBE = "probe the delivery (artifact present? run honest?)"
 STEP_POST = "post the verdict as a check run on the PR head"
@@ -405,3 +405,53 @@ class TestTheJobVerdictStep:
 
     def test_an_honest_absence_stays_green(self, tmp_path):
         assert self._fail_step(tmp_path, "absent-honest", "skipped").returncode == 0
+
+
+class TestBundleVerifyTrustedCheckoutRef:
+    """Issue #366: bundle-verify's trusted checkout resolves the live head
+    of the base repository's default branch rather than the stale event-time
+    ``pull_request.base.sha``, and never checks out a PR-controlled ref.
+    """
+
+    STEP = "check out the trusted gate checkout (R-W4-002)"
+    EXPECTED_REF = (
+        "ref: ${{ github.event_name == 'pull_request' "
+        "&& github.event.repository.default_branch || github.sha }}"
+    )
+
+    def _checkout_step_code(self) -> str:
+        lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+        anchors = [i for i, ln in enumerate(lines) if ln.strip() == f"- name: {self.STEP}"]
+        assert len(anchors) == 1, f"step {self.STEP!r} must appear exactly once"
+        start = anchors[0]
+        step_lines: list[str] = []
+        for ln in lines[start + 1:]:
+            if ln.strip().startswith("- name:"):
+                break
+            if not ln.lstrip().startswith("#"):
+                step_lines.append(ln)
+        return "\n".join(step_lines)
+
+    def test_resolves_live_default_branch_head_on_pull_request(self):
+        step = self._checkout_step_code()
+        assert self.EXPECTED_REF in step
+        assert "path: paa-verify-trusted" in step
+        assert "persist-credentials: false" in step
+
+    def test_never_checks_out_stale_or_pr_controlled_ref(self):
+        step = self._checkout_step_code()
+        for forbidden in (
+            "repository:",
+            "github.event.pull_request",
+            "github.head_ref",
+            "github.base_ref",
+            "pull_request.base.sha",
+            "pull_request.base.ref",
+            "pull_request.head.sha",
+            "pull_request.head.ref",
+            "inputs.",
+        ):
+            assert forbidden not in step, (
+                f"trusted checkout step must not reference {forbidden!r}"
+            )
+

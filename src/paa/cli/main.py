@@ -1714,15 +1714,25 @@ memory_app.add_typer(memory_conflicts_app, name="conflicts")
 
 @memory_app.command("facts")
 def facts(
-    entity: str = typer.Argument(..., help="Entity name to list live facts for."),
+    entity: list[str] = typer.Argument(
+        ...,
+        help=(
+            "Entity name to list live facts for "
+            "(multi-word names may be unquoted; use '--' before a leading '-')."
+        ),
+    ),
 ) -> None:
     """List live facts for an entity, resolved by name then queried by id."""
+    entity_name = " ".join(" ".join(entity).split())
+    if not entity_name:
+        console.print("[dim]no facts[/dim]")
+        return
 
     async def _do(rt: Runtime) -> None:
         from paa.memory.facts import FactRepository
 
         repo = FactRepository(rt.db)
-        resolved = await repo.resolve_entity(entity)
+        resolved = await repo.resolve_entity(entity_name)
         if resolved is None:
             console.print("[dim]no facts[/dim]")
             return
@@ -1731,7 +1741,7 @@ def facts(
             console.print("[dim]no facts[/dim]")
             return
         await touch_recalled(rt.db, [f.id for f in rows])
-        _render_fact_table(rows, title=f"facts for {entity}")
+        _render_fact_table(rows, title=f"facts for {entity_name}")
 
     _run(_run_with_runtime(_do))
 

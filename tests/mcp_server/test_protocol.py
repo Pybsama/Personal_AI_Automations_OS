@@ -329,6 +329,53 @@ class TestTokenAuth:
         assert "stdio spawn pipe is the trust boundary" in text
         assert "Non-stdio transports fail closed" in text
         assert "PAA_MCP_TOKEN" in text
+    async def test_repeated_initialize_probes_journal_only_once(self, mcp) -> None:
+        """Token probing loop returns AUTH_REQUIRED every time but writes 1 row (#346)."""
+        h = mcp(expected_token="t-opaque")
+        for attempt in range(25):
+            response = await h.call("initialize", {**INITIALIZE, "token": f"guess-{attempt}"})
+            assert error_code(response) == AUTH_REQUIRED
+        refusals = await h.refusal_lineages()
+        assert len(refusals) == 1
+        assert refusals[0].payload["method"] == "initialize"
+        assert refusals[0].payload["reason"] == "token missing or invalid"
+        assert h.server._auth_refusals_journaled[("initialize", "token missing or invalid")] == 24
+
+    async def test_repeated_pre_handshake_method_calls_journal_only_once(self, mcp) -> None:
+        """Looping the same unauthenticated method writes 1 POLICY_BLOCKED row (#346)."""
+        h = mcp()
+        for _ in range(10):
+            response = await h.call("tools/list")
+            assert error_code(response) == AUTH_REQUIRED
+        refusals = await h.refusal_lineages()
+        assert len(refusals) == 1
+        assert refusals[0].payload["method"] == "tools/list"
+        key = ("tools/list", "request before the initialize handshake")
+        assert h.server._auth_refusals_journaled[key] == 9
+
+    async def test_distinct_method_spray_is_capped_per_connection(self, mcp) -> None:
+        """Arbitrary unknown method names before initialize cannot flood the ledger (#346)."""
+        from paa.mcp.server import _MAX_AUTH_REFUSALS_PER_CONNECTION
+
+        h = mcp()
+        total = _MAX_AUTH_REFUSALS_PER_CONNECTION + 15
+        for idx in range(total):
+            response = await h.call(f"probe/{idx}")
+            assert error_code(response) == AUTH_REQUIRED
+        refusals = await h.refusal_lineages()
+        assert len(refusals) == _MAX_AUTH_REFUSALS_PER_CONNECTION
+        assert len(h.server._auth_refusals_journaled) == _MAX_AUTH_REFUSALS_PER_CONNECTION
+        assert h.server._auth_refusal_overflow_suppressed == 15
+
+    async def test_same_method_distinct_reasons_each_journaled(self, mcp) -> None:
+        """Dedup key is ``(method, reason)``: distinct reasons on one method both land (#346)."""
+        h = mcp()
+        await h.server._journal_auth_refusal("tools/call", "reason A")
+        await h.server._journal_auth_refusal("tools/call", "reason A")
+        await h.server._journal_auth_refusal("tools/call", "reason B")
+        refusals = await h.refusal_lineages()
+        assert len(refusals) == 2
+        assert {r.payload["reason"] for r in refusals} == {"reason A", "reason B"}
 
 
 class _Recorder:
