@@ -482,9 +482,14 @@ class _OneRouteOrchestrator:
     def __init__(self, model: Any) -> None:
         self._model = model
 
+    # The keyword contract of the real door: ``Runtime.submit`` hands the
+    # orchestrator both ``correlation_id`` and ``pending_approval``, and a stub
+    # whose signature lags the real one fails every test in this class with a
+    # ``TypeError`` from the door, not from the subject under test.
     async def submit(
-        self, request: Any, *, pending_approval: bool = False, correlation_id: Any = None
+        self, request: Any, *, correlation_id: Any = None, pending_approval: bool = False
     ) -> Any:
+        assert pending_approval is False, "the stub parks nothing; it only mirrors the door"
         await self._model.complete_structured(
             "route", {"type": "object"}, correlation_id=correlation_id
         )
@@ -578,7 +583,7 @@ class TestSubmitDoorFeeder:
 
         class _DyingOrchestrator(_OneRouteOrchestrator):
             async def submit(
-                self, request: Any, *, pending_approval: bool = False, correlation_id: Any = None
+                self, request: Any, *, correlation_id: Any = None, pending_approval: bool = False
             ) -> Any:
                 await self._model.complete_structured(
                     "route", {"type": "object"}, correlation_id=correlation_id

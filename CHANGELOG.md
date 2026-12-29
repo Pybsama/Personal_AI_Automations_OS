@@ -180,6 +180,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `Runtime.close()` releases the sandbox backend: a backend exposing `aclose`/`close` (sync or
   async) is closed before the database, contained to a `runtime.close_error` warning so it can
   never block the rest of teardown (#349).
+- The `TaskRouter` is consulted at task intake instead of being registered and never invoked:
+  when a submit names no target agent and no modality and enough agents are registered for
+  routing to be a real choice, the router classifies the request before the first event, and its
+  modality and decomposition are journaled as `routing` on the `TASK_REQUESTED` record (caller
+  metadata cannot forge one). A named target, an explicit modality, a router that declines or
+  one that cannot answer all fall back to the deterministic keyword heuristic and journal no
+  routing record, so a submit still always succeeds; a placeholder model answer (an echo or
+  offline stand-in's minimal schema instance) is treated as degraded, never as a classification.
+  The submit door opens its own usage window (`runtime.submit_usage`) so the intake consult's
+  spend is priced at the lineage that burned it (#404).
 - `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
   `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
   ignored there (#353).

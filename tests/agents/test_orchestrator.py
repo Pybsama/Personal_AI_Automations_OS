@@ -2133,6 +2133,34 @@ class TestRouterIntake:
         assert requested.execution_mode is ComplexityModality.COMPLEX
         assert requested.payload["request"]["routing"] == {"source": "deterministic_degraded"}
 
+    async def test_a_string_is_not_a_decomposition(
+        self, ledger: LedgerStore
+    ) -> None:
+        """A ``sub_requests`` that is not a list journals no fan-out.
+
+        The intake defends the ledger against a ``ModelLike`` that bypasses
+        the provider's validate-and-repair loop, and it filtered non-string
+        *items* — but iterating a bare string yields its characters, so an
+        answer of ``"ab"`` was journaled as the decomposition ``["a", "b"]``.
+        The classification (``source: model``) still lands; the string is
+        not a list of parts and is dropped.
+        """
+
+        class _StringDecompositionModel:
+            async def complete_structured(
+                self, prompt: str, schema: dict[str, Any], **kwargs: Any
+            ) -> dict[str, Any]:
+                return {"modality": "STANDARD", "sub_requests": "ab"}
+
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=_StringDecompositionModel(), min_agents=3)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="do a thing"))
+
+        requested = await self._requested(ledger, cid)
+        assert requested.payload["request"]["routing"] == {"source": "model"}
+
     async def test_a_broken_router_fails_open_and_journals_nothing(
         self, ledger: LedgerStore
     ) -> None:
