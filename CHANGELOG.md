@@ -125,6 +125,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   its content) and the loop keeps serving, instead of cancelling the live run and failing every
   pending ctx call (#352).
 
+- `paa memory facts <entity>` now distinguishes an unknown entity from an entity with no facts:
+  an unresolvable name prints `unknown entity: <name>` and exits 1, while a resolved entity with
+  zero facts still prints `no facts` and exits 0. Previously both cases printed `no facts` and
+  exited 0, so a typo could not be told apart from an empty result without inspecting output.
+  Scripts that relied on exit 0 for an unknown entity must handle the new exit 1 (#325).
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).

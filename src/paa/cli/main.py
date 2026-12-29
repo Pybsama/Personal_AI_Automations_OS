@@ -1734,8 +1734,8 @@ def facts(
         repo = FactRepository(rt.db)
         resolved = await repo.resolve_entity(entity_name)
         if resolved is None:
-            console.print("[dim]no facts[/dim]")
-            return
+            console.print(f"unknown entity: {entity_name}", style="red", markup=False)
+            raise typer.Exit(1)
         rows = await repo.query_facts(entity_id=resolved.id)
         if not rows:
             console.print("[dim]no facts[/dim]")
