@@ -17,6 +17,7 @@ import asyncio
 import json
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from paa.config import ModelSettings
 from paa.core.types import PermissionMode
@@ -24,13 +25,11 @@ from paa.models.base import CompletionRequest, Message, ModelUnavailableError
 from paa.models.echo_provider import EchoProvider
 from paa.models.router import ComplexityModality, EscalatingModelRouter
 
+REPO = Path(__file__).resolve().parents[1]
 LOCAL = "echo-local"
 FRONTIER = "echo-frontier"
-REPORT_MD = (
-    "/home/z/my-project/Personal_AI_Automations_OS/"
-    "docs/agent-ops/reports/routing-eval-20261221.md"
-)
-REPORT_JSON = REPORT_MD.replace(".md", ".json")
+REPORT_MD = str(REPO / "docs/agent-ops/reports/routing-eval-20261221.md")
+REPORT_JSON = str(REPO / "docs/agent-ops/reports/routing-eval-20261221.json")
 
 
 @dataclass(frozen=True)
