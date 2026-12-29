@@ -306,8 +306,8 @@ class PlainChat:
     async def _setup_session(self) -> None:
         """Create or resume the session (same degrade as the TUI's setup)."""
         if self._session_id is None:
-            self._session_id = await self._wiring.service.create_session(
-                name=self._initial_name
+            self._session_id = await _create_session(
+                self._wiring.service, name=self._initial_name, mandate_ref="plain-chat"
             )
             self._session_name = self._initial_name
             self._session_name_source = (
@@ -323,8 +323,8 @@ class PlainChat:
         except SessionNotFoundError as exc:
             # A bad --resume id must not brick the loop: say what happened,
             # start fresh — the same degrade :meth:`ChatApp.setup_session` takes.
-            self._session_id = await self._wiring.service.create_session(
-                name=self._initial_name
+            self._session_id = await _create_session(
+                self._wiring.service, name=self._initial_name, mandate_ref="plain-chat"
             )
             self._session_name = self._initial_name
             self._session_name_source = (
@@ -367,7 +367,7 @@ class PlainChat:
         ``name`` (#62) is the operator's word for the fresh lineage —
         ``/new planning`` — written as its first ``CHAT_SESSION_NAMED`` row.
         """
-        sid = await self._wiring.service.create_session(name=name)
+        sid = await _create_session(self._wiring.service, name=name, mandate_ref="plain-chat")
         self._session_id = sid
         self._session_name = name
         self._session_name_source = NAME_SOURCE_USER if name else None
@@ -1130,3 +1130,23 @@ async def _build_runtime(settings: Settings) -> Runtime:
     from paa.runtime import Runtime
 
     return await Runtime.build(settings)
+
+
+async def _create_session(
+    service: Any,
+    *,
+    name: str | None = None,
+    mandate_ref: str = "plain-chat",
+) -> Any:
+    """Call ``service.create_session`` passing ``mandate_ref`` when accepted (#430)."""
+    import inspect
+
+    sig = inspect.signature(service.create_session)
+    kwargs: dict[str, Any] = {}
+    if name is not None or "name" in sig.parameters:
+        kwargs["name"] = name
+    if "mandate_ref" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    ):
+        kwargs["mandate_ref"] = mandate_ref
+    return await service.create_session(**kwargs)

@@ -177,6 +177,205 @@ class TestTheDefaultOffPosture:
         finally:
             await runtime.close()
 
+    async def test_flag_off_refuses_stale_native_directive_without_journalling(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #435: a flag-off surface over a home where a flag-on
+        session registered native tools must refuse a typed
+        ``@use-skill list_tasks`` directive as unknown or inactive with
+        ZERO new ``TOOL_CALL_*`` ledger rows (no PROPOSED, no DENIED).
+        """
+        from paa.core.errors import SkillContractError
+        from paa.skills.registry import SkillRegistry
+
+        home = tmp_path / "home"
+        # Session one: flag on — registers built-in native rows into the
+        # persistent registry.
+        runtime = await _build_runtime(home)
+        try:
+            surface_on = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            assert any(
+                c.skill_name == "list_tasks"
+                for c in await surface_on.capability_catalogue()
+            )
+            before_rows = await _tool_call_rows(runtime)
+        finally:
+            await runtime.close()
+
+        # Session two: same home, flag-off extension surface — the stale
+        # registry row persists, but dispatch must refuse it cleanly as
+        # unknown or inactive before writing any TOOL_CALL_* ledger row.
+        runtime = await _build_runtime(home)
+        try:
+            assert await SkillRegistry(runtime.db).get("list_tasks") is not None
+            surface_off = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=False,
+            )
+            with pytest.raises(SkillContractError, match="unknown or inactive"):
+                await surface_off.dispatch_skill(
+                    "list_tasks", {}, session_id=uuid.uuid4()
+                )
+            assert await _tool_call_rows(runtime) == before_rows
+
+            # Also through a full chat turn receiving @use-skill list_tasks.
+            class _ListTasksModel:
+                async def reply(self, prompt: str, *, on_delta: Any) -> ChatReply:
+                    return ChatReply(text="@use-skill list_tasks\n{}", tokens_used=1)
+
+            service = ChatService(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                creator=runtime.memory_creator,
+                settings=ChatSettings(),
+                permission_mode=PermissionMode.ASK,
+                model=_ListTasksModel(),
+                signals=SignalRepository(
+                    runtime.db, ContentAddressedStore(runtime.settings.home / "cold")
+                ),
+                extensions=surface_off,
+            )
+            sid = await service.create_session()
+            result = await service.send(sid, "list my tasks")
+            assert result.status == "failed"
+            assert "unknown or inactive" in (result.error or "")
+            assert await _tool_call_rows(runtime) == before_rows
+        finally:
+            await runtime.close()
+
+    async def test_flag_on_restart_direct_dispatch_binds_persisted_native_row(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #435: on a fresh ``tools_enabled=True`` surface over a home
+        where an earlier session already persisted native rows in the
+        registry, calling ``dispatch_skill("list_tasks", ...)`` directly
+        (with no prior ``capability_catalogue()`` call) lazily binds the
+        built-ins and succeeds instead of refusing the row as unbound.
+        """
+        from paa.skills.registry import SkillRegistry
+
+        home = tmp_path / "home"
+        runtime = await _build_runtime(home)
+        try:
+            surface_one = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            assert any(
+                c.skill_name == "list_tasks"
+                for c in await surface_one.capability_catalogue()
+            )
+        finally:
+            await runtime.close()
+
+        runtime = await _build_runtime(home)
+        try:
+            assert await SkillRegistry(runtime.db).get("list_tasks") is not None
+            surface_two = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            result = await surface_two.dispatch_skill(
+                "list_tasks", {}, session_id=uuid.uuid4()
+            )
+            assert result.ok
+            assert result.adapter == "native"
+        finally:
+            await runtime.close()
+
+    async def test_stale_non_builtin_native_row_is_refused_by_the_catalogue_rule(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #435, the general case: the unbound-native refusal is
+        keyed on the catalogue's own membership rule, not on the built-in
+        name allow-list. A native row registered through the public
+        ``register_native_skill`` door under a name outside
+        ``READ_ONLY_TOOLS`` persists in the registry; a fresh surface
+        whose adapter table does not hold its callable must refuse a typed
+        directive against it as unknown or inactive — with no PROPOSED
+        journal row — exactly as it refuses a stale built-in row, instead
+        of journalling a call the adapter must fail.
+        """
+        from paa.core.errors import SkillContractError
+        from paa.skills.contracts import SkillContract
+
+        async def _host_bridged(args: dict[str, Any]) -> dict[str, Any]:
+            return {"ok": True}
+
+        home = tmp_path / "home"
+        # Session one: a host bridges an in-process callable under a name
+        # the built-in catalogue does not use.
+        runtime = await _build_runtime(home)
+        try:
+            surface_one = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            await surface_one.register_native_skill(
+                SkillContract(
+                    skill_name="host_bridged_fact",
+                    provider="native",
+                    version="1.0.0",
+                    description="a host-bridged in-process callable",
+                    input_schema={"type": "object"},
+                    output_schema={"type": "object"},
+                    risk_profile=0.0,
+                    required_permissions=(),
+                    invocation={"kind": "native_callable", "target": "host_bridged_fact"},
+                ),
+                _host_bridged,
+            )
+            before_rows = await _tool_call_rows(runtime)
+        finally:
+            await runtime.close()
+
+        # Session two: same home, fresh surface — the registry row
+        # persists but this surface's adapter table never held it.
+        runtime = await _build_runtime(home)
+        try:
+            surface_two = ChatExtensionSurface(
+                ledger=runtime.ledger,
+                db=runtime.db,
+                home=runtime.settings.home,
+                permission_mode=PermissionMode.ASK,
+                runtime=runtime,
+                tools_enabled=True,
+            )
+            assert not any(
+                c.skill_name == "host_bridged_fact"
+                for c in await surface_two.capability_catalogue()
+            )
+            with pytest.raises(SkillContractError, match="unknown or inactive"):
+                await surface_two.dispatch_skill(
+                    "host_bridged_fact", {}, session_id=uuid.uuid4()
+                )
+            assert await _tool_call_rows(runtime) == before_rows
+        finally:
+            await runtime.close()
+
 
 class TestTheBuiltinCatalogue:
     """With the flag on, the read-only built-ins are chat capabilities."""

@@ -1056,8 +1056,8 @@ class ChatExtensionSurface:
         flag-off session can only dispatch into ``no native callable
         registered`` failures. The adapter table is the truth a native
         row is dispatchable *here*; a stale row reads as "not offered",
-        and a dispatch typed against it still fails honestly on the
-        adapter's own refusal.
+        and a dispatch typed against it is refused at the door as unknown
+        or inactive before any journal row is written.
         """
         await self._ensure_builtin_tools()
         granted = self._grants()
@@ -1107,6 +1107,23 @@ class ChatExtensionSurface:
             # the user (no catalogue round first) still needs them resolved.
             await self._ensure_builtin_tools()
             contract = await self._registry.get(skill_name)
+        if contract is not None and contract.provider == "native":
+            # A native row is dispatchable only when this surface's own
+            # adapter table holds its callable — the same membership rule
+            # the catalogue applies when it decides which rows to offer
+            # (#435). Keyed on the rule, not on a name allow-list, so a
+            # native row registered through the public
+            # ``register_native_skill`` door under any name gets the same
+            # honest "unknown or inactive" refusal a stale built-in row
+            # gets, instead of a PROPOSED journal row that must fail at
+            # the adapter. The ensure-builtin retry keeps a cold flag-on
+            # restart dispatchable.
+            bound = {c.skill_name for c in await self._native.discover()}
+            if contract.skill_name not in bound:
+                await self._ensure_builtin_tools()
+                bound = {c.skill_name for c in await self._native.discover()}
+            if contract.skill_name not in bound:
+                contract = None
         if contract is None:
             raise SkillContractError(
                 "skill is unknown or inactive", skill_name=skill_name

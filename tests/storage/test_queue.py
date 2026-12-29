@@ -1418,3 +1418,243 @@ async def test_null_correlation_notifications_coexist_with_live_row(
         correlation_id=None,
     )
     assert notify_two.id != notify.id
+
+
+# ---------------------------------------------------------------------------
+# Guarded nack / reclaim_expired — Issue #345
+# ---------------------------------------------------------------------------
+
+
+def test_nack_and_reclaim_sql_guard_on_status() -> None:
+    """Every mutating queue transition must carry an explicit status predicate."""
+    from paa.storage.queue.sqlite_backend import (
+        _NACK_SQL,
+        _RECLAIM_TO_DEAD_SQL,
+        _RECLAIM_TO_READY_SQL,
+    )
+
+    assert "AND status IN ('ready', 'claimed')" in _NACK_SQL
+    assert "AND attempts = ?" in _NACK_SQL
+    assert "AND status = 'claimed'" in _RECLAIM_TO_READY_SQL
+    assert "AND attempts = ?" in _RECLAIM_TO_READY_SQL
+    assert "AND visible_after <= ?" in _RECLAIM_TO_READY_SQL
+    assert "AND status = 'claimed'" in _RECLAIM_TO_DEAD_SQL
+    assert "AND attempts = ?" in _RECLAIM_TO_DEAD_SQL
+    assert "AND visible_after <= ?" in _RECLAIM_TO_DEAD_SQL
+
+
+class _InterleavingConnection:
+    """Proxy connection that runs a hook right after the first SELECT completes."""
+
+    def __init__(self, real_conn: Any, on_after_select: Any) -> None:
+        self._conn = real_conn
+        self._on_after_select = on_after_select
+        self._fired = False
+
+    def execute(self, sql: str, params: Any = ()) -> Any:
+        is_select = sql.lstrip().upper().startswith("SELECT")
+        real_ctx = self._conn.execute(sql, params)
+        if not is_select or self._fired:
+            return real_ctx
+
+        self._fired = True
+
+        @asynccontextmanager
+        async def _intercept() -> AsyncIterator[Any]:
+            async with real_ctx as cur:
+                yield cur
+            await self._on_after_select(self._conn)
+
+        return _intercept()
+
+
+class _InterleavingBackend:
+    """Wraps a real Database to simulate a concurrent commit between SELECT and UPDATE."""
+
+    def __init__(self, db: Database, on_after_select: Any) -> None:
+        self._db = db
+        self._on_after_select = on_after_select
+
+    def transaction(self) -> Any:
+        @asynccontextmanager
+        async def _tx() -> AsyncIterator[_InterleavingConnection]:
+            async with self._db.transaction() as conn:
+                yield _InterleavingConnection(conn, self._on_after_select)
+
+        return _tx()
+
+
+@pytest.mark.parametrize("winner_status", ["done", "dead"])
+async def test_nack_loses_race_when_row_moved_to_terminal_status(
+    db: Database, settings: QueueSettings, winner_status: str
+) -> None:
+    """A nack whose UPDATE sees 0 rows must return None without resurrecting the row."""
+    queue = SqliteMessageQueue(db, settings)
+    msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=3)
+    await queue.claim(WORKERS, "worker-1")
+
+    async def _concurrent_transition(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET status = ?, completed_at = ? WHERE id = ?",
+            (winner_status, to_iso(utc_now()), msg.id),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_transition),  # type: ignore[arg-type]
+        settings,
+    )
+    result = await racing_queue.nack(msg.id, RuntimeError("late failure"))
+    assert result is None
+
+    row = await db.fetch_one(
+        "SELECT status, attempts, last_error FROM queue_messages WHERE id = ?", (msg.id,)
+    )
+    assert row is not None
+    assert row["status"] == winner_status
+    assert int(row["attempts"]) == 0
+    assert row["last_error"] is None
+
+
+@pytest.mark.parametrize("winner_status", ["done", "dead"])
+@pytest.mark.parametrize("max_attempts", [1, 3])
+async def test_reclaim_expired_skips_row_moved_to_terminal_status(
+    db: Database, settings: QueueSettings, winner_status: str, max_attempts: int
+) -> None:
+    """reclaim_expired must not overwrite or count a row already moved to done/dead."""
+    from structlog.testing import capture_logs
+
+    queue = SqliteMessageQueue(db, settings)
+    msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=max_attempts)
+    await queue.claim(WORKERS, "worker-1", visibility_timeout=0.05)
+    await asyncio.sleep(0.1)
+
+    async def _concurrent_transition(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET status = ?, completed_at = ? WHERE id = ?",
+            (winner_status, to_iso(utc_now()), msg.id),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_transition),  # type: ignore[arg-type]
+        settings,
+    )
+    with capture_logs() as logs:
+        reclaimed = await racing_queue.reclaim_expired()
+    assert reclaimed == 0
+    assert not any(entry.get("event") == "queue.reclaimed_expired" for entry in logs)
+
+    row = await db.fetch_one(
+        "SELECT status, attempts, last_error FROM queue_messages WHERE id = ?", (msg.id,)
+    )
+    assert row is not None
+    assert row["status"] == winner_status
+    assert int(row["attempts"]) == 0
+    assert row["last_error"] is None
+
+
+async def test_nack_loses_race_when_attempts_already_incremented(
+    db: Database, settings: QueueSettings
+) -> None:
+    """Concurrent nack must not overwrite a winner's incremented attempts count."""
+    queue = SqliteMessageQueue(db, settings)
+    msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=3)
+    await queue.claim(WORKERS, "worker-1")
+
+    async def _concurrent_nack(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET attempts = 1, last_error = 'first failure' WHERE id = ?",
+            (msg.id,),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_nack),  # type: ignore[arg-type]
+        settings,
+    )
+    result = await racing_queue.nack(msg.id, RuntimeError("stale failure"))
+    assert result is None
+
+    row = await db.fetch_one(
+        "SELECT status, attempts, last_error FROM queue_messages WHERE id = ?", (msg.id,)
+    )
+    assert row is not None
+    assert row["status"] == "claimed"
+    assert int(row["attempts"]) == 1
+    assert row["last_error"] == "first failure"
+
+
+async def test_reclaim_expired_skips_row_reclaimed_and_reclaimed_by_another_worker(
+    db: Database, settings: QueueSettings
+) -> None:
+    """A row reclaimed and re-claimed before our UPDATE must not be overwritten."""
+    from structlog.testing import capture_logs
+
+    queue = SqliteMessageQueue(db, settings)
+    msg = await queue.enqueue(WORKERS, {"task": "race"}, max_attempts=3)
+    await queue.claim(WORKERS, "worker-1", visibility_timeout=0.05)
+    await asyncio.sleep(0.1)
+
+    new_deadline = to_iso(utc_now() + timedelta(seconds=300))
+
+    async def _concurrent_reclaim_and_claim(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET attempts = 1, claimed_by = 'worker-2', "
+            "visible_after = ? WHERE id = ?",
+            (new_deadline, msg.id),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_reclaim_and_claim),  # type: ignore[arg-type]
+        settings,
+    )
+    with capture_logs() as logs:
+        reclaimed = await racing_queue.reclaim_expired()
+    assert reclaimed == 0
+    assert not any(entry.get("event") == "queue.reclaimed_expired" for entry in logs)
+
+    row = await db.fetch_one(
+        "SELECT status, attempts, claimed_by, visible_after FROM queue_messages WHERE id = ?",
+        (msg.id,),
+    )
+    assert row is not None
+    assert row["status"] == "claimed"
+    assert int(row["attempts"]) == 1
+    assert row["claimed_by"] == "worker-2"
+    assert row["visible_after"] == new_deadline
+
+
+async def test_reclaim_expired_counts_only_rows_it_actually_updated(
+    db: Database, settings: QueueSettings
+) -> None:
+    """When one expired row loses the race and another is still claimed, return 1."""
+    queue = SqliteMessageQueue(db, settings)
+    loser_msg = await queue.enqueue(WORKERS, {"task": "acked-during-sweep"}, max_attempts=3)
+    winner_msg = await queue.enqueue(WORKERS, {"task": "still-expired"}, max_attempts=3)
+    await queue.claim(WORKERS, "worker-1", limit=2, visibility_timeout=0.05)
+    await asyncio.sleep(0.1)
+
+    async def _concurrent_ack(conn: Any) -> None:
+        await conn.execute(
+            "UPDATE queue_messages SET status = 'done', completed_at = ? WHERE id = ?",
+            (to_iso(utc_now()), loser_msg.id),
+        )
+
+    racing_queue = SqliteMessageQueue(
+        _InterleavingBackend(db, _concurrent_ack),  # type: ignore[arg-type]
+        settings,
+    )
+    reclaimed = await racing_queue.reclaim_expired()
+    assert reclaimed == 1
+
+    loser_row = await db.fetch_one(
+        "SELECT status, attempts FROM queue_messages WHERE id = ?", (loser_msg.id,)
+    )
+    winner_row = await db.fetch_one(
+        "SELECT status, attempts FROM queue_messages WHERE id = ?", (winner_msg.id,)
+    )
+    assert loser_row is not None
+    assert loser_row["status"] == "done"
+    assert int(loser_row["attempts"]) == 0
+    assert winner_row is not None
+    assert winner_row["status"] == "ready"
+    assert int(winner_row["attempts"]) == 1
+
