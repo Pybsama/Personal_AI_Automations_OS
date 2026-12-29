@@ -127,7 +127,7 @@ Docs read: `docs/adr/0025-postgres-dialect-seam.md`, `docs/adr/0023-like-pattern
 - Confidence: confirmed (psycopg returns `datetime` for `timestamptz`)
 - Category: correctness / consistency
 - Component: storage.queue (SqliteDistributedLock over RelationalBackend)
-- Location: src/paa/storage/queue/sqlite_backend.py:457 (`row["expires_at"] > now_iso`) and :501 (`row["expires_at"] <= to_iso(utc_now())`)
+- Location: src/paa/storage/queue/sqlite_backend.py:725 (`from_iso(row["expires_at"]) > now`) and :773 (`from_iso(row["expires_at"]) <= utc_now()`)
 - Root cause: on PostgreSQL `queue_locks.expires_at` is `TIMESTAMPTZ` (schema_postgres.sql:558) and psycopg returns a `datetime`; `now_iso` is a `str`. `datetime > str` raises `TypeError`. Server-side SQL comparisons (`refresh` :491, the `_ACQUIRE_LOCK_SQL` upsert) are fine — the break is in Python, after the row is read.
 - Trigger: first `acquire()` of the durable lock on the server substrate (same supported configuration as F-09-02).
 - Expected: lock acquire returns a bool on both substrates.
