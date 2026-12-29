@@ -112,7 +112,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: consistency / correctness
 - Component: cli/main.py, cli/pipeline.py
-- Location: src/paa/cli/main.py:181-188 (submit prints yellow `phase:` + error, raises nothing), main.py:195-200 (run), src/paa/cli/pipeline.py:428-432 (task pipeline door); contrast src/paa/cli/record.py:263-264, observe.py:197-198, thread.py:199-201 (`0` only for a clean subject), and `TaskOutcome.ok` = `phase is COMMITTED` (src/paa/agents/orchestrator.py:214-215).
+- Location: src/paa/cli/main.py:181-188 (submit prints yellow `phase:` + error, raises nothing), main.py:195-200 (run), src/paa/cli/pipeline.py:440-445 (task pipeline door); contrast src/paa/cli/record.py:266-267, observe.py:201-202, thread.py:210-212 (`0` only for a clean subject), and `TaskOutcome.ok` = `phase is COMMITTED` (src/paa/agents/orchestrator.py:215-216).
 - Root cause: the task door treats "drove the task to a terminal state" as success; every evidence surface (observe/record/eval/thread) explicitly takes the opposite, documented rule — "exit 0 only for a clean exit; a crashed subject is a successful observation".
 - Trigger: `paa submit "…" && next-step` in a script, where the task ends FAILED/BLOCKED/AWAITING_HUMAN.
 - Expected: one convention. Either submit exits 1 on `not outcome.ok` (like record/observe/thread, whose docstrings state the rule) or the task door documents why its exit is the command's fate, not the subject's.

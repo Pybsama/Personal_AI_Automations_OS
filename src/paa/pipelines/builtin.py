@@ -58,6 +58,7 @@ from paa.pipelines.base import (
     CapabilityNotGrantedError,
     CapabilitySet,
     GateQuestion,
+    InvalidCallParamsError,
     PipelineError,
     PipelineResult,
     PipelineStatus,
@@ -71,6 +72,7 @@ __all__ = [
     "BuiltinPipelineFacade",
     "BuiltinPlanExecuteCritique",
     "CapabilityNotServedError",
+    "MemoryHub",
     "PipelineHost",
     "StageAgents",
     "SubRunExecutor",
@@ -191,9 +193,13 @@ def _profile_evidence_keys(agent_ctx: AgentContext) -> dict[str, Any]:
     }
 
 
-#: What the built-in pipeline asks for. ``think``/``use_skill``/``recall``/
-#: ``remember``/``sub_run`` are absent on purpose: its agents own their models,
-#: its memory writes are the agents' own, and it never composes. The manager
+#: What the built-in pipeline asks for. ``think``/``use_skill``/``sub_run``
+#: are absent on purpose: its agents own their models, and it never composes —
+#: every ask here is one the facade grants and the stages exercise. ``recall``/
+#: ``remember`` (#407) are granted iff the memory substrate is wired: the
+#: default mint below adds them when the host threaded a :class:`MemoryHub`
+#: through, so planner/worker/critic stages and any dispatched sub-agent share
+#: the memory hub rather than only the chat door. The manager
 #: (``builtin.manager``, C8.2) mints its facade with a *different* grant set
 #: through the same class's ``capabilities``/``sub_runs`` parameters, so
 #: composition reuses this door instead of growing a second one.
@@ -206,6 +212,16 @@ _BUILTIN_CAPABILITIES = frozenset(
         Capability.COMMIT,
     }
 )
+
+#: The memory capabilities the default mint adds when the hub is wired
+#: (#407) — a constant, not inline literals, so the grant the facade mints
+#: and the doors it serves are one list, stated once.
+_MEMORY_CAPABILITIES = frozenset({Capability.RECALL, Capability.REMEMBER})
+
+#: The recall bound the door honours, mirroring the coder ``recall_facts``
+#: schema's ``limit`` (1..50): a typed ``k`` the door clamps into the quota
+#: rather than passing to the substrate unbounded.
+_RECALL_K_MAX = 50
 
 #: The roles that dispatch to a stage agent. Everything else is a refusal, so
 #: a mis-stated role cannot silently reach an arbitrary registered agent.
@@ -307,6 +323,39 @@ class SubRunExecutor(Protocol):
         ...
 
 
+class MemoryHub(Protocol):
+    """What a host provides to serve the facade's memory doors (#407).
+
+    The seam is deliberately as narrow as ``SubRunExecutor``: the facade types
+    its ``memory`` parameter against it and delegates, the same way
+    ``sub_runs`` is typed against the executor, so the pipeline package's
+    dependency stays one-way — builtin does not import the memory layer, and
+    the shipped implementation (:class:`paa.memory.hub.MemoryHub`, composed by
+    ``Runtime.build`` over the FactRepository/MemoryCreator doors the coder
+    tools use) satisfies it structurally. A host that mints a facade without
+    one leaves it unset: the default ask then omits ``recall``/``remember``
+    and both doors refuse with the grant error, which is the same discipline
+    ``sub_run`` follows. A declaration that asks for either capability anyway
+    is granted it and refused at the door with
+    :class:`CapabilityNotServedError` — granted-but-unserved is the honest
+    word for a grant without a substrate behind it.
+
+    The behaviours are the coder tools' semantics (see
+    :mod:`paa.memory.hub`): ``recall`` is the entity-resolution → keyword →
+    vector ladder over the fact repository; ``remember`` is the ADR-0022
+    cold-lake-first write through the memory creator. The facade validates
+    the call's parameters; the hub behind the contract may assume them valid.
+    """
+
+    async def recall(self, query: str, *, k: int = 10) -> list[dict[str, Any]]:
+        """A bounded memory read over the fact store (the coder ``recall_facts`` ladder)."""
+        ...
+
+    async def remember(self, fact: Mapping[str, Any]) -> None:
+        """A memory write through the cold lake and the memory creator."""
+        ...
+
+
 @dataclass(slots=True)
 class StageAgents:
     """The built-in's stage slots: who plays each stage.
@@ -329,11 +378,12 @@ class StageAgents:
 class CapabilityNotServedError(PipelineError):
     """A capability the grant set covers but this facade does not serve (-32017).
 
-    The facade's stub doors (``think``/``use_skill``/``recall``/
-    ``remember``) raise this after :meth:`CapabilitySet.require` passes:
-    a host may mint a facade whose declaration legitimately asks for a
-    capability this facade carries no implementation for, and that
-    refusal has to say *unserved* — not impersonate
+    The facade's stub doors (``think``/``use_skill``) raise this after
+    :meth:`CapabilitySet.require` passes, and so do the memory doors when the
+    declaration asked for ``recall``/``remember`` on a facade whose host wired
+    no :class:`MemoryHub`: a host may mint a facade whose declaration
+    legitimately asks for a capability this facade carries no implementation
+    for, and that refusal has to say *unserved* — not impersonate
     :class:`CapabilityNotGrantedError` (-32006), which would misreport a
     granted capability as an absent one. The refusal names the capability
     and the full granted set, the same shape -32006 carries, so the
@@ -362,7 +412,10 @@ class BuiltinPipelineFacade:
     ``MUTATION_COMMITTED`` emission. Ungranted capabilities refuse with
     :class:`CapabilityNotGrantedError` — the built-in asks for exactly the
     five it uses, so a stage that grew a new reach would fail loudly rather
-    than silently widening.
+    than silently widening. The memory doors (#407) are the exception that
+    proves the discipline: they join the default ask only when the host
+    threaded a :class:`MemoryHub` in, so a facade that serves them is a
+    facade whose substrate is really there.
 
     In-process, the grant is correlation, not containment (ADR-0051): the
     built-in is first-party trusted code, which is also why its
@@ -379,6 +432,7 @@ class BuiltinPipelineFacade:
         *,
         capabilities: frozenset[Capability] | None = None,
         sub_runs: SubRunExecutor | None = None,
+        memory: MemoryHub | None = None,
     ) -> None:
         self._host = host
         self._stages = stages
@@ -386,7 +440,13 @@ class BuiltinPipelineFacade:
         # The default ask is the built-in's five; a composing run (the
         # manager, C8.2) passes its own set — ``sub_run`` plus whatever
         # else its declaration asked for — because the grant set is the
-        # pipeline's declaration, never the host's generosity.
+        # pipeline's declaration, never the host's generosity. The memory
+        # doors (#407) ride the *default* ask only, and only when the
+        # substrate is wired: an explicit ``capabilities`` set is a
+        # declaration and is honoured exactly as given (a declared
+        # ``recall`` over a facade with no hub is granted and then refused
+        # as unserved at the door — the honest word, not a silently widened
+        # or narrowed ask).
         # The profile leg of the intersection (T-005, ADR-0056 D1.8): a
         # ci_verify_only run's ceiling is the empty set, so every require()
         # below fails closed (tighten-only — the ceiling can only shrink).
@@ -398,9 +458,12 @@ class BuiltinPipelineFacade:
             if agent_ctx.policy_profile is not None
             else None
         )
+        default_ask = _BUILTIN_CAPABILITIES
+        if memory is not None:
+            default_ask = default_ask | _MEMORY_CAPABILITIES
         self._grants = CapabilitySet.mint(
             compute_grants(
-                capabilities if capabilities is not None else _BUILTIN_CAPABILITIES,
+                capabilities if capabilities is not None else default_ask,
                 profile_ceiling,
             )
         )
@@ -408,6 +471,12 @@ class BuiltinPipelineFacade:
         # composing facade. Absent, sub_run refuses by grant first (the
         # default path) — the door and the key are separate disciplines.
         self._sub_runs = sub_runs
+        # The memory substrate (#407): present exactly when the host wired
+        # the runtime's memory hub into this facade. The same discipline as
+        # the executor — the door (the grant) and the substrate behind it
+        # are separate facts, and a grant without a substrate refuses as
+        # unserved rather than pretending to serve.
+        self._memory = memory
         # Seeded from the run's correlation id (not a fresh uuid4, which
         # would make every minted facade — including the shim's — a different
         # "run"): a re-run of the same lineage replays the same values, which
@@ -476,16 +545,67 @@ class BuiltinPipelineFacade:
         )
 
     async def recall(self, query: str, *, k: int = 10) -> list[dict[str, Any]]:
+        """Read the memory hub — the coder ``recall_facts`` ladder, served (#407).
+
+        The grant is the door; the hub behind it is the runtime's
+        FactRepository over the same substrate the coder tool reads.
+        Parameters are validated here (the typed-door convention): a blank
+        query or one carrying a NUL — which would truncate the LIKE pattern
+        the keyword tier builds into a pattern that matches every row — is
+        refused as a bad call, exactly as the coder tool refuses it; ``k``
+        is clamped into the quota that tool's schema declares (1..50)
+        rather than passed to the substrate unbounded; and a non-int ``k``
+        — the float a JSON hand-off produces — is refused as a bad call
+        here rather than slicing the repository with a ``TypeError``, the
+        way the coder tool's ``_clamp_int`` meets the same hazard by
+        int-coercing before the repository sees the value.
+        """
         self._grants.require(Capability.RECALL)
-        raise CapabilityNotServedError(
-            Capability.RECALL.value, (capability.value for capability in self._grants)
-        )
+        if self._memory is None:
+            raise CapabilityNotServedError(
+                Capability.RECALL.value, (capability.value for capability in self._grants)
+            )
+        if not isinstance(query, str) or not query.strip():
+            raise InvalidCallParamsError("recall requires a non-empty 'query' string")
+        if "\x00" in query:
+            # The coder tool's half of the NUL rule (AGENTS.md's split): a
+            # model-supplied argument is refused, not dropped — the query
+            # reaches this door from stage or sub-agent code, the same way
+            # the tool's reaches it from the model.
+            raise InvalidCallParamsError("query must not contain a NUL byte")
+        if isinstance(k, bool) or not isinstance(k, int):
+            # The typed-door convention's half for ``k``: the value classes
+            # JSON deserialization produces (float, and bool, which Python
+            # counts as an int) must fail as a bad call at the door — not
+            # as a slice ``TypeError`` deep inside FactRepository, whose
+            # keyword tiers slice ``facts[: max(0, limit)]``. The coder
+            # ``recall_facts`` tool this door mirrors meets the same hazard
+            # with ``_clamp_int``'s int coercion; this door is typed, so a
+            # non-int ``k`` is refused outright.
+            raise InvalidCallParamsError("recall 'k' must be an integer")
+        return await self._memory.recall(query, k=max(1, min(_RECALL_K_MAX, k)))
 
     async def remember(self, fact: Mapping[str, Any]) -> None:
+        """Write one assertion into the memory hub — ADR-0022's path, served (#407).
+
+        The mapping is the coder ``remember_fact`` shape: a required
+        non-empty ``"text"`` string, extracted by deterministic rules — no
+        model call — and quarantined for a human rather than overwriting when
+        it contradicts an incumbent belief. ``None`` is the protocol's shape;
+        the outcome is the durable record the substrate keeps (the
+        cold-lake row and, when the rules extracted, the facts), and a
+        quarantined or ignored assertion is a value the hub logs, not an
+        exception this door raises.
+        """
         self._grants.require(Capability.REMEMBER)
-        raise CapabilityNotServedError(
-            Capability.REMEMBER.value, (capability.value for capability in self._grants)
-        )
+        if self._memory is None:
+            raise CapabilityNotServedError(
+                Capability.REMEMBER.value, (capability.value for capability in self._grants)
+            )
+        text = fact.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise InvalidCallParamsError("remember requires a non-empty 'text' string")
+        await self._memory.remember(fact)
 
     async def gate(self, role: AgentRole, payload: Mapping[str, Any]) -> TaskProjection:
         """Ask a human; parks the run and returns the parked projection."""
