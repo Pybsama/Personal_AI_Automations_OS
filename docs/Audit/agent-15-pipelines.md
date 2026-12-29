@@ -211,7 +211,6 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / wire parity
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:2591-2595 (returns `{"status", "summary", "metrics"}` only); contrast src/paa/pipelines/compose.py:594-604 (`_result_payload` includes `artifacts`) and src/paa/pipelines/rpc_host.py:1077-1155 (`_fold_run_result` keeps them for `pipeline.run`)
 - Location: src/paa/pipelines/rpc_host.py:2530-2541 (returns `{"status", "summary", "metrics"}` only); contrast src/paa/pipelines/compose.py:594-604 (`_result_payload` includes `artifacts`) and src/paa/pipelines/rpc_host.py:1078-1137 (`_fold_run_result` keeps them for `pipeline.run`)
 - Root cause: the wire fold of a sub_run result omits the `[{kind, sha256}]` artifacts ADR-0055 §5 names part of the frozen result vocabulary.
 - Trigger: an out-of-process child calls `ctx.sub_run`; the composed child produces artifacts.
@@ -290,7 +289,7 @@ The module is unusually disciplined for its size: the ADR-0050 journal/replay ma
 ## Unresolved concerns
 
 1. **Wire transport wiring (dormancy scope)**: `RpcPipelineHost` has no production caller (verified by grep across src/tests/scripts). Who mints the facade behind it, and with which grant/journal policies, determines the real severity of F-15-02/F-15-07/F-15-08/F-15-12. Owned by whoever lands the P3 run door.
-2. **`requires_runtime` enforcement at run time for installed rows**: checked at install (`compatibility_refusal`) and at wire-run (`_range_satisfied`, rpc_host.py:467-502), but a facade upgrade after install leaves staged packages un-rechecked; the future installed-run door must re-check. Cross-module (registry + future door).
+2. **`requires_runtime` enforcement at run time for installed rows**: checked at install (`compatibility_refusal`) and at wire-run (`_range_satisfied`, rpc_host.py:468-502), but a facade upgrade after install leaves staged packages un-rechecked; the future installed-run door must re-check. Cross-module (registry + future door).
 3. **Mandate-scope recording for Runtime dispatch**: `Runtime._dispatch` reads the pipeline name from the recorded request without re-validating it against any scope (not only for manager); whether submit-time validation suffices is the runtime/mandate owner's call.
 4. **`ServedToolResults` transcript dependence** (src/paa/pipelines/replay.py:276-337): tool replay is position-indexed against a session transcript; truncation or loss would silently shorten the serve queue and re-execute the tail. The in-code doc admits the transcript is "the only place the answer text lives" — the failure mode if transcripts are garbage-collected deserves an owner (coder/recovery side).
 5. **`ManagerPipeline.run` delegation-input merge** (compose.py:724): `child_input = {"goal": …, **entry["input"]}` lets a delegation's `input.goal` silently override the declared goal — trivial today, worth a refusal when the decomposition grows real consumers.

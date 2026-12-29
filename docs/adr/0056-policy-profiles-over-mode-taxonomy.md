@@ -74,7 +74,7 @@ table at `src/paa/ledger/profiles.py:125`.
    | `ci_verify_only` | LOCKDOWN (backstop only) | none | nothing runs anyway; the tightest posture if a context ever exists |
 
 2. **`read_only` joins the grant matrix.** A new `PermissionMode.READ_ONLY`
-   member (`src/paa/core/types.py:801`) with the row
+   member (`src/paa/core/types.py:748`) with the row
    {SANDBOX_RUN, SECRET_READ} (`src/paa/core/types.py:841`): sandbox
    inspection plus vault reads; every write, egress, delete, DDL,
    escalation and cross-session permission denied. SECRET_READ cannot

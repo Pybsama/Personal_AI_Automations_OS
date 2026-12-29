@@ -54,7 +54,6 @@ Docs read as required: ADR-0022, ADR-0029, ADR-0038, ADR-0044, docs/memory-polis
 
 ## Execution paths traced
 
-1. **Write-through-cold-lake order**: `api/app.py:207-226` → `SignalRepository.record` (idempotent on `(channel, external_id)`, JSON-validated pre-insert, CAS offload >64 KB) → daemon `_ingestion_loop` (`daemon.py:239-257`) → `MemoryCreator.run_batch` → `_claim` (SELECT+UPDATE in one tx) → extract → resolve → conflict check → `_commit` (entities + facts + `sync_status='processed'` in **one** transaction) → `_enqueue_embeddings` (pending = durable queue). Order is enforced; the coder tool path (`runtime_tools.py:540-646`) additionally takes a single-row claim, releases on failure, and waits out a lost race — matches ADR-0022 exactly.
 1. **Write-through-cold-lake order**: `api/app.py:215-234` → `SignalRepository.record` (idempotent on `(channel, external_id)`, JSON-validated pre-insert, CAS offload >64 KB) → daemon `_ingestion_loop` (`daemon.py:239-257`) → `MemoryCreator.run_batch` → `_claim` (SELECT+UPDATE in one tx) → extract → resolve → conflict check → `_commit` (entities + facts + `sync_status='processed'` in **one** transaction) → `_enqueue_embeddings` (pending = durable queue). Order is enforced; the coder tool path (`runtime_tools.py:540-646`) additionally takes a single-row claim, releases on failure, and waits out a lost race — matches ADR-0022 exactly.
 2. **Chat remember**: `chat/loop.py:749-828` — lake row per turn; assistant turns episodic-only (marked processed without extraction); degrade path when the signal repo is absent (see F-07-02).
 3. **MCP memory_remember**: `mcp/server.py:938-987` — same shape, same degrade path.
@@ -75,7 +74,6 @@ Docs read as required: ADR-0022, ADR-0029, ADR-0038, ADR-0044, docs/memory-polis
 - Component: memory/facts.py
 - Location: src/paa/memory/facts.py:1406-1411 (statement arm), with DDL src/paa/storage/relational/schema_postgres.sql:257-258 (id UUID, entity_id UUID, canonical_name TEXT)
 - Root cause: the third LIKE arm renders the fact statement as `COALESCE(e.canonical_name, f.entity_id) || ' ' || ...`. On SQLite both are TEXT so it works; on PostgreSQL `COALESCE` cannot match TEXT and UUID (only explicit casts are allowed between them), so the server raises a type-resolution error (SQLSTATE 42804) before the query runs. 42804 is in none of `postgres.py`'s classification sets (`postgres.py:141-193`), so it surfaces as an unclassified `StorageError`, not even a fail-closed `QueryRejected`. (Since the audit: the re-pinned arm at `facts.py:1406-1411` now renders `COALESCE(e.canonical_name_norm, e.canonical_name, CAST(f.entity_id AS TEXT)) || ' ' || ...` — the CAST fix and migration v8's stored folds landed after the snapshot, so the quote above is the audited revision's shape.)
-- Trigger: any keyword fact search on the server substrate: CLI `paa memory search` (cli/main.py:1666-1690), API `GET /memory/search` (api/app.py:419-420), coder `recall_facts` tier 2 (runtime_tools.py:855), chat `_consult_semantic` (chat/loop.py:796), MCP memory search (mcp/server.py:928).
 - Trigger: any keyword fact search on the server substrate: CLI `paa memory search` (cli/main.py:1666-1690), API `GET /memory/search` (api/app.py:409-410), coder `recall_facts` tier 2 (runtime_tools.py:855), chat `_consult_semantic` (chat/loop.py:796), MCP memory search (mcp/server.py:928).
 - Trigger: any keyword fact search on the server substrate: CLI `paa memory search` (cli/main.py:1666-1690), API `GET /memory/search` (api/app.py:397-398), coder `recall_facts` tier 2 (runtime_tools.py:855), chat `_consult_semantic` (chat/loop.py:796), MCP memory search (mcp/server.py:950).
 - Expected: keyword recall answers on both substrates (ADR-0029's core promise: same answer on both).
@@ -203,7 +201,6 @@ Docs read as required: ADR-0022, ADR-0029, ADR-0038, ADR-0044, docs/memory-polis
 - Confidence: confirmed
 - Category: ux / correctness
 - Component: api/app.py
-- Location: src/paa/api/app.py:238-274 (`query_facts(entity_id=entity)`, no resolution); contrast cli/main.py:1632-1642 (resolve then query); Plan1.md's success criterion "GET /memory/facts?entity=..." implies a name
 - Location: src/paa/api/app.py:246-264 (`query_facts(entity_id=entity)`, no resolution); contrast cli/main.py:1632-1642 (resolve then query); Plan1.md's success criterion "GET /memory/facts?entity=..." implies a name
 - Root cause: the query parameter is bound straight into `f.entity_id = ?`. Entity ids are UUIDs; an entity *name* matches nothing, and the route returns `[]` rather than an error.
 - Trigger: any API caller passing a name (the natural reading, and what the CLI teaches).

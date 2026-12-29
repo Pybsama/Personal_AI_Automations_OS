@@ -666,7 +666,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
   is absent from the index (verify.py:991-998). A re-signed bundle with a fresh self-asserted
   key verifies intact with the "self-asserted key" wording (verify.py:1041-1049), and
   `hmac-dev-fallback` bundles fail signature outright (format.py:147-158 — correct fail-closed
-  behavior, with the forgeability warning at verify.py:602-606).
+  behavior, with the forgeability warning at verify.py:883-887).
 - Expected: the acceptance question — "does offline verification detect a fabricated or
   altered result?" — is answered *partially*: alteration yes (bytes/chain/signature);
   fabrication yes at the row-citation level; but "the tests passed" as a claim is not a

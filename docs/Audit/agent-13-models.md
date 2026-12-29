@@ -42,7 +42,6 @@ Supporting context read (partial, to trace callers/consumers): `src/paa/runtime.
 6. **Key resolution**: openai-kind rows resolve value at build time via `spec.resolved_api_key` (env then `.env`, `src/paa/models/registry.py:105-119`); anthropic/gemini rows pass only the *name* and the provider reads `os.environ` at call time (`anthropic_provider.py:124-132`, `gemini_provider.py:131-147`) — asymmetry verified, see F-13-03.
 7. **Usage accounting**: `_invoke` (`router.py:690-723`) increments per-provider `ProviderUsage`; traced every consumer — there are none outside `paa/models/` (see F-13-05).
 8. **Healthcheck**: router probes frontier only when permitted (`router.py:285-326`); OpenAI-compatible does a GET (no retry, 5 s); Anthropic/Gemini are credential-presence only.
-9. **Chat bypass**: `build_chat_model` (`chat/loop.py:402-414`) builds a bare registry provider, never a router — cross-module note.
 9. **Chat bypass**: `build_chat_model` (`chat/loop.py:506-518`) builds a bare registry provider, never a router — cross-module note.
 10. **Timeouts/cancellation**: `asyncio.sleep` and `client.post` are cancellable; `CancelledError` (BaseException) is not swallowed by `except Exception` in `_invoke` or `_post_json`'s `except httpx.*` clauses.
 

@@ -23,7 +23,6 @@ Caution: `[FACT]` W2-IMPR-01 edited `src/paa/daemon.py` live (+4 lines at 63-66)
 | 7 | request-lifecycle.md:15 | `daemon.py:116` | `daemon.py:127` | `async def _claim_and_run(self) -> int:` |
 | 8 | workflow-03-crash-recovery.md:138 | `daemon.py:116` | `daemon.py:127` | same |
 | 9 | deployment-and-runtime.md:54 | `daemon.py:116` | `daemon.py:127` | same |
-| 10 | background-jobs-and-events.md:18 | `daemon.py:116` | `daemon.py:127` | same |
 | 11 | background-jobs-and-events.md:33 | `daemon.py:116` | `daemon.py:127` | same |
 | 12 | modules/daemon.md:77 | `daemon.py:165` | `daemon.py:181` | `log.error("daemon.maintenance_failed", …)` |
 | 13 | data-lifecycle.md:126 | `README.md:354` | `README.md:216` | `Additional defects found through tests included OFFSET pagination skipping rows during deletion, …` |

@@ -140,8 +140,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: correctness / ux
 - Component: api/app.py
-- Location: src/paa/api/app.py:74-108 (`status="ok"` hardcoded at :83); src/paa/daemon.py:133-135 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
-- Location: src/paa/api/app.py:82-116 (`status="ok"` hardcoded at :83); src/paa/daemon.py:133-135 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
+- Location: src/paa/api/app.py:86-120 (`status="ok"` hardcoded at :83); src/paa/daemon.py:133-135 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
 - Root cause: health reports static backend type names and panel data; there is no channel from the daemon's supervision state into the response.
 - Trigger: dispatch loop crash-looping (e.g. queue backend down); queued tasks pile up while `/health` returns 200 ok with a rising `open_tasks`.
 - Expected: at minimum a `degraded` status or a `daemon` field when a supervised loop is failing.
@@ -246,7 +245,6 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: consistency
 - Component: api/app.py
-- Location: src/paa/api/app.py:111-116 (`submit_task` passes `essential=False`), :354–372 (`_admit`'s docstring: "Essential control-plane traffic is always admitted").
 - Location: src/paa/api/app.py:121-124 (`submit_task` passes `essential=False`), :354–372 (`_admit`'s docstring: "Essential control-plane traffic is always admitted").
 - Trigger: deep queue; a client tries to submit work that would drain it.
 - Expected per the docstring's own vocabulary: submissions (control plane) admitted; only signals/memory shed.

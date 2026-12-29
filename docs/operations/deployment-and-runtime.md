@@ -104,7 +104,6 @@ deleted fact, re-run the creator over its persisted signal: facts carry
 and `MemoryCreator.run_batch` claims `unprocessed` signals
 (`src/paa/memory/creator.py:1442`). The operator steps are: set the affected
 signal(s) back to `unprocessed`, then `paa memory drain` (or
-`POST /memory/drain`, `src/paa/api/app.py:296`). The creator is
 `POST /memory/drain`, `src/paa/api/app.py:280`). The creator is
 deterministic and replay-stable (`src/paa/memory/creator.py:196`), so the
 fact is recreated from the same payload; contradiction and quarantine rules
@@ -147,7 +146,6 @@ All state under `PAA_HOME` (default `~/.paa`, outside the repo):
 - `paa doctor` reports live backends and sandbox isolation level
   (`cli/main.py:354`).
 - `GET /health` returns backend type names and open task count
-  (`api/app.py:75`).
   (`api/app.py:77`).
 - `src/paa/observability/` (logging, metrics, tracing, runs) is wired into
   the runtime's run door (`runtime.py:1568` builds the tracer), queryable with

@@ -6,7 +6,6 @@ holds no application state, makes no model calls, and writes directly to neither
 operational tables nor the ledger; a request becomes either a ledger event (via
 the orchestrator) or a cold-lake row (via the signal repository) (`api/app.py:8`).
 
-The app is built by `create_app(runtime)` (`src/paa/api/app.py:58`) and imported
 The app is built by `create_app(runtime)` (`src/paa/api/app.py:60`) and imported
 lazily (FastAPI is imported inside the function) so the package imports on a
 minimal install.
@@ -25,8 +24,8 @@ minimal install.
 ### `GET /health`
 **Handler:** `api/app.py:151`
 **Response:** `HealthResponse` (`api/schemas.py:181`)
-**Handler:** `api/app.py:166`
-**Response:** `HealthResponse` (`api/schemas.py:171`)
+**Handler:** `api/app.py:176`
+**Response:** `HealthResponse` (`api/schemas.py:187`)
 ```json
 {
   "status": "ok",
@@ -45,7 +44,7 @@ minimal install.
 ### `POST /tasks`
 **Handler:** `api/app.py:111`
 **Request:** `TaskRequestBody` (`api/schemas.py:53`)
-**Handler:** `api/app.py:208`
+**Handler:** `api/app.py:226`
 **Request:** `TaskRequestBody` (`api/schemas.py:52`)
 ```json
 {
@@ -61,7 +60,6 @@ minimal install.
 **Behavior:**
 1. Calls `_admit(runtime, essential=False)`; if the queue is deep (SHEDDING),
    returns **HTTP 429** "runtime under backpressure; retry shortly"
-   (`api/app.py:533`).
    (`api/app.py:538`).
 2. `runtime.submit(goal, modality, required_slots, workspace_path,
    target_agent)` → writes `TASK_REQUESTED` + `TASK_QUEUED`, enqueues to the
@@ -85,8 +83,7 @@ minimal install.
 
 ### `GET /tasks/{correlation_id}`
 **Handler:** `api/app.py:259`
-**Response:** `TaskStatusResponse` (`api/schemas.py:83`)
-**Response:** `TaskStatusResponse` (`api/schemas.py:88`)
+**Response:** `TaskStatusResponse` (`api/schemas.py:95`)
 ```json
 {
   "correlation_id": "uuid",
@@ -136,7 +133,6 @@ Only an external caller reaches this; nothing in the automated path can clear
 its own gate (`src/paa/agents/orchestrator.py:707`).
 
 ### `POST /tasks/{correlation_id}/correction`
-**Handler:** `api/app.py:181`
 **Handler:** `api/app.py:298`
 **Body:** `{ "correction": "string" }` (arbitrary dict; reads `.get("correction", "")`)
 **Behavior:** `runtime.orchestrator.record_correction(cid, correction)` → writes
@@ -153,7 +149,7 @@ slot, so every message lands as its own row). Deliberately **not**
 and steering guidance is not friction. Returns 200 with `recorded: true`; the row is the whole effect — nothing injects it into a live prompt. A suppressed append answers 409, never a false `recorded: true`.
 
 ### `POST /threads/{thread_id}/swap`
-**Handler:** `api/app.py:623`
+**Handler:** `api/app.py:669`
 **Body:** `{ "to_harness": "string (max 100)", "reason": "string|null (max 500; journalled on the swap row)" }`
 **Behavior:** swaps the thread's `default_harness`, journaling one
 `THREAD_HARNESS_SWAPPED` row per swap (a per-swap ordinal keeps repeat swaps
@@ -162,8 +158,8 @@ thread and a thread with no segments — the same refusals the engine's swap
 verb makes. Returns `{thread_id, from_harness, to_harness}`.
 
 ### `GET /ledger/{correlation_id}`
-**Handler:** `api/app.py:323`
-**Response:** list of `LedgerEventView` (`api/schemas.py:170`)
+**Handler:** `api/app.py:368`
+**Response:** list of `LedgerEventView` (`api/schemas.py:192`)
 **Handler:** `api/app.py:321`
 **Response:** list of `LedgerEventView` (`api/schemas.py:160`)
 ```json
@@ -177,11 +173,11 @@ explainability endpoint — walk the causal chain backwards via `causation_id`.
 
 ### `POST /signals`
 **Handler:** `api/app.py:349`
-**Request:** `SignalRequest` (`api/schemas.py:128`)
+**Request:** `SignalRequest` (`api/schemas.py:144`)
 ```json
 { "channel": "string (min 1)", "payload": {...}, "external_id": "string|null" }
 ```
-**Response:** `SignalResponse` (`api/schemas.py:136`)
+**Response:** `SignalResponse` (`api/schemas.py:152`)
 **Request:** `SignalRequest` (`api/schemas.py:118`)
 ```json
 { "channel": "string (min 1)", "payload": {...}, "external_id": "string|null" }
@@ -214,27 +210,27 @@ FastAPI):
 | `TaskSummaryView` | correlation_id, phase, goal, requester? | `schemas.py:105` |
 | `OpenGateView` | correlation_id, role, question, asked_at, age_seconds | `schemas.py:112` |
 | `GateRequest` | approved, note? | `schemas.py:90` |
-| `SignalRequest` | channel, payload, external_id? | `schemas.py:128` |
-| `SignalResponse` | signal_id, channel, duplicate | `schemas.py:128` |
-| `LedgerEventView` | sequence_id?, state_version?, event_type, agent_role?, recorded_at, payload | `schemas.py:170` |
+| `SignalRequest` | channel, payload, external_id? | `schemas.py:144` |
+| `SignalResponse` | signal_id, channel, duplicate | `schemas.py:144` |
+| `LedgerEventView` | sequence_id?, state_version?, event_type, agent_role?, recorded_at, payload | `schemas.py:192` |
 | `HealthResponse` | status, version, backends{}, open_tasks | `schemas.py:181` |
 | `TaskRequestBody` | goal, modality?, required_slots?, workspace_path?, target_agent?, run (bool, default false), pending_approval (bool, default false) | `schemas.py:52` |
 | `TaskSubmitResponse` | correlation_id, phase, queued | `schemas.py:68` |
-| `TaskStatusResponse` | correlation_id, phase, modality, plan_steps, completed_steps, current_step_index, attempts, tokens_consumed, awaiting_reason?, policy_reason?, errors[], is_terminal | `schemas.py:88` |
+| `TaskStatusResponse` | correlation_id, phase, modality, plan_steps, completed_steps, current_step_index, attempts, tokens_consumed, awaiting_reason?, policy_reason?, errors[], is_terminal | `schemas.py:95` |
 | `GateRequest` | approved, note? | `schemas.py:95` |
 | `SignalRequest` | channel, payload, external_id? | `schemas.py:118` |
 | `SignalResponse` | signal_id, channel, duplicate | `schemas.py:118` |
-| `ThreadSwapRequest` / `ThreadSwapResponse` | to_harness (+reason?); thread_id, from_harness, to_harness (#306) | `schemas.py:194` |
+| `ThreadSwapRequest` / `ThreadSwapResponse` | to_harness (+reason?); thread_id, from_harness, to_harness (#306) | `schemas.py:216` |
 | `TaskMessageRequest` / `TaskMessageResponse` | target (planner\|executor), content; correlation_id, target, recorded (#306) | `schemas.py:215` |
 | `LedgerEventView` | sequence_id?, state_version?, event_type, agent_role?, recorded_at, payload | `schemas.py:160` |
-| `HealthResponse` | status, version, backends{}, open_tasks | `schemas.py:171` |
+| `HealthResponse` | status, version, backends{}, open_tasks | `schemas.py:187` |
 
 ## Error responses
 
 | Status | Condition | Source |
 |---|---|---|
 | 400 | Invalid correlation_id UUID | `_parse_uuid` (`api/app.py:579`) |
-| 404 | No such task (head is None / no events) | `task_status` (`api/app.py:259`), `ledger` (`api/app.py:323`) |
+| 404 | No such task (head is None / no events) | `task_status` (`api/app.py:259`), `ledger` (`api/app.py:368`) |
 | 409 | Task not awaiting human gate | `clear_gate` (`api/app.py:282`) |
 | 429 | Queue under backpressure (SHEDDING) | `_admit` (`api/app.py:533`) |
 | 503 | Cold lake not configured | `ingest_signal` (`api/app.py:443`) |
@@ -244,7 +240,7 @@ discretionary ingestion (`/tasks` without `run`? actually all task submission an
 is shed when depth ≥ `shed_load_depth` (`api/app.py:533`, `backpressure.py:115`).
 | 400 | Invalid correlation_id UUID | `_parse_uuid` (`api/app.py:584`) |
 | 404 | No such task (head is None / no events) | `task_status` (`api/app.py:259`), `ledger` (`api/app.py:321`) |
-| 409 | Task not awaiting human gate; closed/segmentless thread swap | `clear_gate` (`api/app.py:280`), `swap_thread_harness` (`api/app.py:646`) |
+| 409 | Task not awaiting human gate; closed/segmentless thread swap | `clear_gate` (`api/app.py:280`), `swap_thread_harness` (`api/app.py:346`) |
 | 429 | Queue under backpressure (SHEDDING) | `_admit` (`api/app.py:538`) |
 | 503 | Cold lake not configured | `ingest_signal` (`api/app.py:357`) |
 
