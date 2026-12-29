@@ -255,6 +255,7 @@ Gaps recorded as findings: no Anthropic body-temperature/repair-turn tests (F-13
 
 ## Unresolved concerns (for the orchestrator)
 
+2. **`build_provider(settings.model)` in chat passes `settings=None`** (`chat/loop.py:516-518`), so timeout/retry knobs silently default (120 s / 2 / 2) instead of reading `ModelSettings` — worth the chat owner's attention.
 1. **Chat bypasses the router entirely** (`src/paa/chat/loop.py:506-518`): `ChatSettings.model` resolves to a bare registry provider with no escalation policy, no `MODEL_ESCALATED` audit, and no tier disclosure; a hosted chat model sends the conversation off-machine with no locality record. The chat facade carries a `permission_mode` (`chat/loop.py:573-587`) but never consults it for the model call. Cross-module (chat owner + models); possibly deliberate for the chat product, but it is the one remaining inference path with no privacy audit trail.
 2. **`build_provider(settings.model)` in chat passes `settings=None`** (`chat/loop.py:387`), so timeout/retry knobs silently default (120 s / 2 / 2) instead of reading `ModelSettings` — worth the chat owner's attention.
 3. **200-with-error-body edge case**: providers treat a 200 lacking `choices`/`message`/`candidates` as `ModelUnavailableError` (verified per provider), which escalates; a *content-filter* block (Gemini `promptFeedback.blockReason`) is therefore indistinguishable from an outage in the audit trail. Judged acceptable; flagging for the ledger/events owner.

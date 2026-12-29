@@ -129,6 +129,7 @@ needed no such adjustment (verified each first line non-blank, §7).
 | C9 | 424-436 | 428-440 | PAA redefinitions + non-claims [VERIFIED docs/VISION.md:428,438-440] |
 | C10 | 438-451 | 442-455 | three-graphs section [VERIFIED docs/VISION.md:442-455] |
 | C11 | 453-488 | 457-492 | task-scoped model [VERIFIED docs/VISION.md:457-492] |
+| C12 | 490-634 | 494-638 | temporal machinery [VERIFIED docs/VISION.md:494-638] |
 | C13 | 636-727 | 640-731 | spatial machinery [VERIFIED docs/VISION.md:640-731] |
 | C14 | 729-964 | 733-968 | worked example → EOF [VERIFIED docs/VISION.md:733,968] |
 | C4 in-text | L434-436 | L438-440 | "Neither property means..." [VERIFIED docs/VISION.md:438-440] |

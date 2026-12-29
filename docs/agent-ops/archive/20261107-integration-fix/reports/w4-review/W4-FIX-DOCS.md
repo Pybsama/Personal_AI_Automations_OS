@@ -30,10 +30,12 @@ Evidence = current target line content [VERIFIED by read/grep at final numbers].
 - docs/data/persistence-and-storage.md:160 `daemon.py:123` → `:133` [daemon.py:133 `claimed = await self._claim_and_run()`; base same]
 - docs/modules/daemon.md:25 `src/paa/daemon.py:136` → `:146` [claim call; anchor for `_claim_and_run` dispatch sentence]
 - docs/modules/daemon.md:34 `src/paa/daemon.py:312` → `:403` [daemon.py:403 `if report.completed_fully and report.errors == 0:`; base same]
+- docs/modules/daemon.md:81 `src/paa/daemon.py:111` → `:121` [daemon.py:121 `log.error("daemon.loop_crashed"...`; base same]
 - docs/modules/daemon.md:84 `src/paa/daemon.py:159` → `:169` [daemon.py:169 `log.error("daemon.ingestion_failed"...`; base same]
 - docs/modules/memory.md:48 `memory/facts.py:347` → `:363` [same as data-lifecycle:80]
 - docs/modules/memory.md:56 `memory/facts.py:157` → `:158`
 - docs/modules/memory.md:58 `memory/facts.py:214` → `:214` [base was `def _trigrams`, cur `def _trigrams` at 214]
+- docs/operations/deployment-and-runtime.md:54 `src/paa/daemon.py:136` → `:146` [same as daemon.md:25]
 - docs/operations/deployment-and-runtime.md:79 `src/paa/daemon.py:312` → `:403` [same as daemon.md:34:312]
 - docs/operations/deployment-and-runtime.md:81 `src/paa/daemon.py:303` → `:393` [daemon.py:393 `log.info(` opening `"daemon.curation_started"` call at :394; base :302 was `log.info(`]
 - docs/reviews/documentation-audit.md:62 `facts.py:429` → `:451` [facts.py:451 `" created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)"`; base :429 was same VALUES line with 8 placeholders]
