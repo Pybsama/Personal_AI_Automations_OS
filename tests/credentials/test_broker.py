@@ -104,6 +104,70 @@ class TestStoreRoundTrip:
 
 
 # ---------------------------------------------------------------------------
+# env_key collision refusal (#342)
+# ---------------------------------------------------------------------------
+
+
+class TestEnvKeyCollision:
+    @pytest.mark.parametrize("colliding", ["stripe_key", "stripe-key", "STRIPE_KEY"])
+    def test_put_refuses_env_key_collision(
+        self, store: CredentialStore, colliding: str
+    ) -> None:
+        secret = "sk_live_secret_value_123456"
+        store.put("stripe.key", secret, ["billing.read"])
+        with pytest.raises(CredentialError) as excinfo:
+            store.put(colliding, "other_secret_value", ["billing.read"])
+        error = excinfo.value
+        assert _reason(error) == "CREDENTIAL_ENV_KEY_COLLISION"
+        assert error.details["name"] == colliding
+        assert error.details["collides_with"] == "stripe.key"
+        assert error.details["env_key"] == "PAA_CREDENTIAL_STRIPE_KEY"
+        assert secret not in str(error)
+        assert "other_secret_value" not in str(error)
+        assert store.list_names() == ("stripe.key",)
+
+    def test_put_allows_overwrite_of_same_name(self, store: CredentialStore) -> None:
+        store.put("stripe.key", "first_val", ["billing.read"])
+        store.put("stripe.key", "second_val", ["billing.read"])
+        assert store.get("stripe.key").value == "second_val"
+        assert store.list_names() == ("stripe.key",)
+
+    def test_put_allows_colliding_name_after_delete(self, store: CredentialStore) -> None:
+        store.put("stripe.key", "first_val", ["billing.read"])
+        store.delete("stripe.key")
+        store.put("stripe_key", "second_val", ["billing.read"])
+        assert store.list_names() == ("stripe_key",)
+        assert store.get("stripe_key").value == "second_val"
+
+    def test_release_refuses_preexisting_env_key_collision(
+        self, broker: Broker, store: CredentialStore
+    ) -> None:
+        store.put("stripe.key", "val_one", ["billing.read"])
+        # Simulate a colliding credential placed on disk bypassing put().
+        other = store.root / "stripe_key.json"
+        other.write_text(
+            json.dumps(
+                {
+                    "schema": "paa-credential/1",
+                    "name": "stripe_key",
+                    "value": "val_two",
+                    "scopes": ["billing.read"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.chmod(other, 0o600)
+        with pytest.raises(CredentialError) as excinfo:
+            broker.release("connector:billing", "stripe.key", ["billing.read"])
+        error = excinfo.value
+        assert _reason(error) == "CREDENTIAL_ENV_KEY_COLLISION"
+        assert error.details["collides_with"] == "stripe_key"
+        assert error.details["env_key"] == "PAA_CREDENTIAL_STRIPE_KEY"
+        assert "val_one" not in str(error)
+        assert "val_two" not in str(error)
+
+
+# ---------------------------------------------------------------------------
 # 0600 at rest — invariant 2
 # ---------------------------------------------------------------------------
 
