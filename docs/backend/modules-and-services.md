@@ -19,12 +19,12 @@ section cited. Pydantic-settings `Settings` with prefix `PAA_`, nested delimiter
 **Key behaviors:**
 - `dotenv_value` parses `.env` **without** writing to `os.environ` — provider
   API keys are named per registry row, not stored as settings fields
-  (`config.py:1536`).
+  (`config.py:1569`).
 - `_enforce_loopback` refuses non-loopback `api_host` unless
-  `PAA_ALLOW_NON_LOOPBACK=1` (`config.py:1474`).
+  `PAA_ALLOW_NON_LOOPBACK=1` (`config.py:1507`).
 - `_propagate_home` re-roots storage paths when `home` is overridden directly
-  (`config.py:1502`).
-- `ensure_directories()` creates every directory the runtime needs (`config.py:1600`).
+  (`config.py:1535`).
+- `ensure_directories()` creates every directory the runtime needs (`config.py:1649`).
 
 **Configuration precedence:** explicit kwargs > environment (`PAA_*`) >
 `.env` file > defaults (`config.py:7`).
@@ -387,8 +387,8 @@ ABC, `resolve_workspace`/`assert_inside_workspace` (workspace jail).
 **Public interface:** `SandboxSpec`, `SandboxResult`, `IsolationLevel`, `Sandbox`.
 
 **Failure behavior:** `resolve_workspace` raises `SandboxError` if the directory
-doesn't exist (`sandbox/base.py:626`). `SandboxSpec._reject_ambient_env_smell` trips on
-`env=dict(os.environ)` (`sandbox/base.py:339`).
+doesn't exist (`sandbox/base.py:636`). `SandboxSpec._reject_ambient_env_smell` trips on
+`env=dict(os.environ)` (`sandbox/base.py:349`).
 
 ### `sandbox/subprocess_backend.py` — SubprocessSandbox
 **Responsibility:** PROCESS isolation. Windows Job Object memory caps +

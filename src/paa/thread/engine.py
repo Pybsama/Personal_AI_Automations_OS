@@ -597,6 +597,24 @@ class ThreadEngine:
         """
         return list_threads(self._home)
 
+    def find_by_parent_task(
+        self,
+        task_correlation_id: uuid.UUID | str,
+        *,
+        default_harness: str | None = None,
+    ) -> ThreadRecord | None:
+        """Return the first active thread linked to ``task_correlation_id`` (#300)."""
+        target = str(task_correlation_id)
+        for record in self.list_threads():
+            if record.status != ThreadStatus.ACTIVE:
+                continue
+            if record.parent_task_correlation_id != target:
+                continue
+            if default_harness is not None and record.default_harness != default_harness:
+                continue
+            return record
+        return None
+
     # -- the orphan sweep (fault class 2, INV-08) -------------------------
 
     async def prune_orphan_worktrees(self) -> int:
@@ -745,6 +763,7 @@ class ThreadEngine:
         requester_id: str = "operator",
         default_harness: str | None = None,
         worktree: bool = False,
+        parent_task_correlation_id: uuid.UUID | str | None = None,
     ) -> ThreadRecord:
         """Create a thread: mandate, ledger rows, the worktree, the file.
 
@@ -766,6 +785,19 @@ class ThreadEngine:
             raise ThreadError("a thread needs a non-empty title")
         if default_harness is not None:
             get_binding(default_harness, require_verified=True)
+        parent_uuid: uuid.UUID | None = None
+        if parent_task_correlation_id is not None:
+            try:
+                parent_uuid = (
+                    parent_task_correlation_id
+                    if isinstance(parent_task_correlation_id, uuid.UUID)
+                    else uuid.UUID(str(parent_task_correlation_id))
+                )
+            except ValueError as exc:
+                raise ThreadError(
+                    "parent_task_correlation_id must be a valid UUID",
+                    parent_task_correlation_id=str(parent_task_correlation_id),
+                ) from exc
         target = workspace.expanduser().resolve()
         if not worktree and not target.is_dir():
             raise ThreadError(
@@ -800,6 +832,7 @@ class ThreadEngine:
             updated_at=now,
             mandate=mandate.granted_payload(session_id=None),
             default_harness=default_harness,
+            parent_task_correlation_id=str(parent_uuid) if parent_uuid is not None else None,
         )
 
         # Ledger before effect: the grant, then the birth, then the
@@ -812,11 +845,15 @@ class ThreadEngine:
                 thread_id, EventType.MANDATE_GRANTED, payload=record.mandate
             )
         )
-        await ThreadJournal(self._ledger, thread_id).created(
+        journal = ThreadJournal(self._ledger, thread_id)
+        await journal.created(
             title=title,
             workspace=record.workspace,
             status=ThreadStatus.ACTIVE.value,
+            parent_task_correlation_id=record.parent_task_correlation_id,
         )
+        if parent_uuid is not None:
+            await journal.linked_to_task(parent_uuid)
         # The checkout is the last *effect* before the file: a git failure
         # here leaves both attributable rows on the chain — a lineage that
         # says a thread was granted and born — instead of a stray branch
@@ -1074,7 +1111,10 @@ class ThreadEngine:
                 "nothing to swap from — run a segment on the thread first",
                 thread_id=thread_id,
             )
-        get_binding(harness)
+        # Verification is required here, before any close or journal write: a
+        # swap onto unverified facts must refuse without leaving a transition
+        # row or closing the live stint (issue #299).
+        get_binding(harness, require_verified=True)
         # Validate the Codex-only approval option before journaling a swap.
         # A rejected option must not leave a transition row for a segment
         # that will never start.

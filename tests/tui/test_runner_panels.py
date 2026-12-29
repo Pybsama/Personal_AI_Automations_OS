@@ -114,11 +114,15 @@ class TestPanelBuilderHappyPaths:
         assert by_id[str(executing_cid)]["policy_reason"] == "cleared"
 
         # autonomy_state counts the AWAITING_HUMAN lineage only.
-        assert panels["autonomy_state"] == {
-            "mode": "ask",
-            "awaiting_gates": 1,
-            "awaiting_ids": [str(awaiting_cid)],
-        }
+        assert panels["autonomy_state"]["mode"] == "ask"
+        assert panels["autonomy_state"]["awaiting_gates"] == 1
+        # The row carries the gate's question and role through the same
+        # read model GET /gates serves (#307) — not just the bare id.
+        (row,) = panels["autonomy_state"]["awaiting"]
+        assert row["correlation_id"] == str(awaiting_cid)
+        assert row["role"] == "planner"
+        assert row["question"] == "needs human"
+        assert row["age_seconds"] >= 0
 
         # agent_monitor collects the last event's agent_role per lineage,
         # plus the loaded agent keys.
@@ -159,7 +163,7 @@ class TestAutonomyStateScanWindow:
     lineages, since ``open_correlations`` is ``updated_at`` ASC — so with
     more than the limit open, the count was capped and a gate parked on a
     recent lineage read as absent. The count now scans every open lineage;
-    the panel's id list stays bounded to the freshest window.
+    the panel's row list stays bounded to the freshest window.
     """
 
     async def test_awaiting_gates_counts_every_open_lineage(
@@ -202,4 +206,8 @@ class TestAutonomyStateScanWindow:
         # The old window (limit 1 = the oldest lineage) reported 1 gate and
         # missed the fresh one entirely.
         assert state["awaiting_gates"] == 2
-        assert state["awaiting_ids"] == [str(newest)]
+        (row,) = state["awaiting"]
+        assert row["correlation_id"] == str(newest)
+        assert row["question"] == "new gate"
+        assert row["role"] == ""
+        assert 0.0 <= row["age_seconds"] < 60
