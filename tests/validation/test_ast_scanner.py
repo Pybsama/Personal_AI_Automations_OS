@@ -927,3 +927,57 @@ def test_a_finding_is_immutable() -> None:
 
     with pytest.raises(FrozenInstanceError):
         finding.__setattr__("rule", "other")
+
+
+# ---------------------------------------------------------------------------
+# Issue #339: os process-spawning attribute coverage
+# ---------------------------------------------------------------------------
+
+_NEWLY_DENIED_OS_CALLS = (
+    "posix_spawn",
+    "posix_spawnp",
+    "startfile",
+    "execlpe",
+    "execvpe",
+    "spawnlpe",
+    "spawnvpe",
+)
+
+
+@pytest.mark.parametrize("func", _NEWLY_DENIED_OS_CALLS)
+def test_os_process_spawning_attribute_call_is_denied(func: str) -> None:
+    """Direct calls to every newly denied os.* process spawner are blocked (#339)."""
+    source = f"import os\nos.{func}('/bin/sh')\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    assert findings
+    assert any(f.severity is Severity.CRITICAL for f in findings)
+    assert any(f"os.{func}" in f.message for f in findings)
+
+
+@pytest.mark.parametrize("func", _NEWLY_DENIED_OS_CALLS)
+def test_os_process_spawning_from_import_and_alias_is_denied(func: str) -> None:
+    """from os import <spawner> as alias followed by a call is blocked (#339)."""
+    source = f"from os import {func} as run\nrun('/bin/sh')\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    by_rule = {f.rule: f for f in findings}
+    assert "denied_attribute_import" in by_rule
+    assert "denied_call" in by_rule
+    assert by_rule["denied_attribute_import"].severity is Severity.CRITICAL
+    assert by_rule["denied_call"].severity is Severity.CRITICAL
+    assert f"os.{func}" in by_rule["denied_attribute_import"].message
+    assert f"os.{func}" in by_rule["denied_call"].message
+
+
+def test_os_process_spawning_module_alias_is_denied() -> None:
+    """Module-level aliasing (import os as o; o.posix_spawn(...)) is blocked (#339)."""
+    source = "import os as o\no.posix_spawn('/bin/sh', ['sh'], {})\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    assert findings
+    assert any(f.severity is Severity.CRITICAL for f in findings)
+    assert any("os.posix_spawn" in f.message for f in findings)
