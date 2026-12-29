@@ -284,13 +284,13 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-18-09 | Low | consistency | paa.chat.context_bundle | src/paa/chat/context_bundle.py:411-413 (`floorless = gatherer_settings.model_cop | confirmed | not individually verified | OPEN |
 | F-18-11 | Low | correctness / docs | paa.tui.dispatcher / runner | src/paa/tui/dispatcher.py:107-113 (`--note=`/`--note ` tokens are parsed then `p | confirmed | not individually verified | OPEN |
 | F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:982-985 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
-| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:1888-1891 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
+| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2150-2153 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
 | F-18-15 | Low | ux / continuity | paa.chat.loop / paa.tui.chat.app | src/paa/chat/loop.py:1094-1098 (remember runs only after think completes — a can | confirmed | not individually verified | OPEN |
 | F-18-16 | Low | ux | paa.tui.chat.app | src/paa/tui/chat/app.py:517-532 (`iter_by_channel(CHAT_CHANNEL, newest_first=Tru | confirmed | not individually verified | OPEN |
 | F-18-17 | Low | correctness | paa.chat.loop | `src/paa/chat/loop.py:1140-1148` (each skill result is appended and the accumulated tuple is rendered into the next prompt) | confirmed | superseded by current implementation | SUPERSEDED |
 | F-18-18 (merged alias — see canonical) | Low | performance | paa.tui.chat.app / widgets | src/paa/tui/chat/app.py:665-678 (`_stream_buf` is never cleared on flush; each f | confirmed | not individually verified | OPEN |
 | F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:758-762 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
-| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:1890-1893 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
+| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2150-2153 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
 | F-18-15 | Low | ux / continuity | paa.chat.loop / paa.tui.chat.app | src/paa/chat/loop.py:1142-1148 (remember runs only after think completes — a can | confirmed | not individually verified | OPEN |
 | F-18-16 | Low | ux | paa.tui.chat.app | src/paa/tui/chat/app.py:539-585 (`_scan_session_turns` walks `iter_by_channel(CHAT_CHA | confirmed | not individually verified | OPEN |
 | F-18-17 | Low | correctness | paa.chat.loop | src/paa/chat/loop.py:1118-1132 (`skill_results=(result_text,)` each iteration —  | confirmed | not individually verified | OPEN |
@@ -367,7 +367,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-17-14 | Nit | consistency | api/app.py | src/paa/api/app.py:121-124 (`submit_task` passes `essential=False`), :354–372 (` | confirmed | not individually verified | OPEN |
 | F-17-16 | Nit | ux | docssite/__main__.py | `src/paa/docssite/__main__.py:58-65` (`write_site` runs, then defects are reported | confirmed | not individually verified | OPEN |
 | F-18-22 | Nit | ux | paa.tui.chat.errors | src/paa/tui/chat/errors.py:123-129 (MODEL_RETRYABLE text: "model error, retrying  | confirmed | not individually verified | OPEN |
-| F-18-23 | Nit | correctness | paa.tui.dashboard | src/paa/tui/dashboard.py:57 (`strftime("%H:%:%M:%S")` — stray colon), dashboard. | confirmed | not individually verified | OPEN |
+| F-18-23 | Nit | correctness | paa.tui.dashboard | src/paa/tui/dashboard.py:407 (`strftime("%H:%:%M:%S")` — stray colon), dashboard. | confirmed | not individually verified | OPEN |
 | F-19-12 | Nit | security (log injection) | src/paa/observability/logging.py; src/pa | src/paa/observability/logging.py:106-121 (processor chain — no redaction, no new | likely | not individually verified | OPEN |
 | F-20-14 | Nit | performance | storage.vector.numpy_backend | `src/paa/storage/vector/numpy_backend.py:110-119` (class docstring: "``autoflush | confirmed | not individually verified | OPEN |
 | F-21-13 | Nit | testing (naming) | tests/ledger/test_recovery.py | tests/ledger/test_recovery.py:468-513 (the "crash" is a clean `await db1.close() | confirmed | not individually verified | OPEN |

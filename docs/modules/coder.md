@@ -134,7 +134,7 @@ Seven ledger-facing tools: `check_runtime`, `list_tasks`, `task_status`,
 `submit_task`, `run_task`, `read_ledger`, `verify_ledger` (`:85`). They read
 the ledger projection (not derived caches) and return JSON with errors as values.
 
-### `commands.py` — slash commands
+### `src/paa/coder/commands.py` — slash commands
 Built-ins: `/help`, `/clear`, `/model`, `/mode`, `/compact`, `/cost` (`:184`–`:189`).
 Custom commands from `.md` files with `$ARGUMENTS`/`$1`..`$9` substitution.
 
