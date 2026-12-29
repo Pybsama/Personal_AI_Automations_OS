@@ -54,7 +54,7 @@ base image already carries — with no operator action.
 
 **`Dockerfile.embed` prewarms the model weights at build time.** A RUN
 after `USER paa` downloads the settings-default model
-(`ModelSettings.embedding_model`, `src/paa/config.py:820`) with the full
+(`ModelSettings.embedding_model`, `src/paa/config.py:822`) with the full
 retry convention (outer loop, pip-style budget inherited), then re-instantiates
 it under `HF_HUB_OFFLINE=1` in the same retried unit — a truncated download
 is a failed attempt, not a shipped image — so the weights land in

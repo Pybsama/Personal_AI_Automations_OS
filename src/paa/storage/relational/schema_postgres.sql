@@ -562,6 +562,9 @@ CREATE INDEX IF NOT EXISTS idx_queue_reclaim
     ON queue_messages(visible_after ASC) WHERE status = 'claimed';
 CREATE INDEX IF NOT EXISTS idx_queue_dead
     ON queue_messages(stream, enqueued_at DESC) WHERE status = 'dead';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_queue_live_correlation
+    ON queue_messages(stream, correlation_id)
+    WHERE correlation_id IS NOT NULL AND status IN ('ready', 'claimed');
 
 CREATE TABLE IF NOT EXISTS queue_locks (
     lock_key    TEXT PRIMARY KEY,
