@@ -99,6 +99,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa memory facts` accepts a multi-word entity name unquoted (`paa memory facts Project
   Alpha` now lists its facts instead of exiting 2 with a usage error); a name starting with
   `-` needs `--` before it, and blank input prints "no facts" (#324).
+- Two concurrent recovery sweeps over a PostgreSQL relational backend could both see "no live
+  message" for a lineage and both re-queue it, so the task was driven twice. Migration v11 adds
+  the partial unique index `uq_queue_live_correlation` on `queue_messages(stream, correlation_id)`
+  for live (`ready`/`claimed`) rows, on both SQLite and PostgreSQL; the losing insert now fails
+  with a unique violation, which `requeue_if_absent` reads as "already present". Note two visible
+  consequences: a plain `enqueue` with a `correlation_id` that already has a live row on that
+  stream now raises instead of admitting the duplicate (the attention-allocation notify therefore
+  carries no lineage id), and on a database that already holds duplicate live rows the migration
+  refuses to run at startup and names the offending `(stream, correlation_id)` pairs to resolve
+  (#343).
 
 ### Removed
 
