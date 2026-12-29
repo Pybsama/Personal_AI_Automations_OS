@@ -984,3 +984,45 @@ def test_the_deployment_guide_agrees_the_daemon_stays_off_runsc() -> None:
         "daemon under runsc — the daemon stays on the default runtime (issue "
         "#52)"
     )
+
+
+def test_the_postgres_healthcheck_quotes_variable_interpolations() -> None:
+    """The postgres healthcheck must quote its user and db variable expansions.
+
+    Unquoted interpolations in a ``CMD-SHELL`` healthcheck let shell
+    metacharacters in ``POSTGRES_USER`` or ``POSTGRES_DB`` be reinterpreted
+    by ``/bin/sh`` (issue #368). Using ``"$$POSTGRES_USER"`` and
+    ``"$$POSTGRES_DB"`` keeps Compose from splicing values into shell source
+    and quotes the container-side expansions so ``pg_isready`` receives the
+    literal values as single arguments.
+    """
+    block = _service_block(COMPOSE, "postgres")
+    match = re.search(
+        r"""test:\s*\["CMD-SHELL",\s*(?:'([^']*)'|"((?:[^"\\]|\\.)*)")\]""",
+        block,
+    )
+    assert match is not None, (
+        "the postgres service has no CMD-SHELL healthcheck"
+    )
+    raw = match.group(1)
+    if raw is None:
+        raw = match.group(2).replace(r"\"", '"').replace(r"\\", "\\")
+
+    assert "pg_isready" in raw, (
+        f"the postgres healthcheck no longer invokes pg_isready: {raw!r}"
+    )
+
+    quoted_token = re.compile(
+        r'"\$\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"'
+    )
+    for var in ("POSTGRES_USER", "POSTGRES_DB"):
+        pattern = rf'"\$\$(?:\{{{var}\}}|{var})"'
+        assert re.search(pattern, raw), (
+            f"the postgres healthcheck does not use double-quoted $${var}: {raw!r}"
+        )
+
+    remainder = quoted_token.sub("", raw)
+    assert "$" not in remainder, (
+        f"the postgres healthcheck contains unquoted or improperly quoted "
+        f"variable interpolation(s): {raw!r}"
+    )
