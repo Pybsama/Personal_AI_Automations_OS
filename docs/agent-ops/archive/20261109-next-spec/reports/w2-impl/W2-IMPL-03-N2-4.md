@@ -44,7 +44,7 @@ ledger+api, conventions, ruff, mypy.
 - [VERIFIED] `Runtime.submit` (`runtime.py:229-247` pre-change) had no mandate
   parameter; `TaskRequest` (`orchestrator.py:158-172`) had no mandate field and
   the first event of a lineage was `TASK_REQUESTED`.
-- [VERIFIED] `PolicySettings` (`config.py:357-376`) has no
+- [VERIFIED] `PolicySettings` (`config.py:359-377`) has no
   `require_explicit_mandate` field — the only piece of the spec whose home
   file is outside my WRITE-SET (→ NEED, §12).
 - [VERIFIED] ADR-0046 (`docs/adr/0046-coder-event-forward-compatibility.md:118-127`)

@@ -203,7 +203,7 @@ class TestPublishFromAnInstalledPipeline:
         source = _package_dir(tmp_path)
         installed = runner.invoke(
             app,
-            ["pipeline", "install", "--allow-unverified", str(source)],
+            ["pipeline", "install", "--allow-unverified", "--allow-weak-isolation", str(source)],
             input="y\n",
         )
         assert installed.exit_code == 0, installed.stdout
@@ -252,7 +252,7 @@ class TestHubInstallThroughTheDoor:
         result = runner.invoke(
             app,
             ["pipeline", "install", "hub:demo.echo", "--hub", str(hub),
-             "--allow-unverified"],
+             "--allow-unverified", "--allow-weak-isolation"],
             input="y\n",
         )
 

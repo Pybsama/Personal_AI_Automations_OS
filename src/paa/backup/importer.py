@@ -660,7 +660,7 @@ async def import_backup(
                 )
                 journal.mark("files")
 
-                await _rebuild_heads(db, journal)
+                await _rebuild_heads(db, journal, batch_size=batch_size)
 
                 report = await _verify_restored(
                     db, store, settings, backup_root, manifest, blobs_placed, files_restored
@@ -905,33 +905,51 @@ def _columns_agree(table: str, target: tuple[str, ...], source: tuple[str, ...])
     return target == source
 
 
-async def _rebuild_heads(db: Database, journal: _Journal) -> None:
-    """Rebuild the correlation head by replaying the restored ledger.
+async def _rebuild_heads(
+    db: Database, journal: _Journal, *, batch_size: int = DEFAULT_BATCH_SIZE
+) -> None:
+    """Rebuild the correlation head by streaming the restored ledger.
 
-    The same upsert the append transaction performs
-    (``paa/ledger/store.py``'s ``_update_head``); replaying each
-    lineage's events in order reproduces the head exactly —
-    ``opened_at`` from the first insert, everything else from the last
-    upsert. The FTS index was already populated by the entity inserts'
-    own triggers. Idempotent: re-running replays the same rows over the
-    same upsert.
+    Streams in ascending ``sequence_id`` order with a keyset cursor so peak
+    memory stays bounded by ``batch_size`` instead of holding the full ledger
+    in memory. Each row is replayed through the same upsert the append
+    transaction performs (``paa/ledger/store.py``'s ``_update_head``);
+    replaying in ascending order reproduces each lineage's head exactly —
+    ``opened_at`` from the first insert, ``session_id`` via ``COALESCE``, and
+    everything else from the last upsert. The FTS index was already populated
+    by the entity inserts' own triggers. Idempotent: re-running replays the
+    same rows over the same upsert.
     """
-    rows = await db.fetch_all(
-        "SELECT sequence_id, correlation_id, session_id, state_version, "
-        "event_type, execution_mode, event_hash, recorded_at "
-        "FROM system_state_ledger ORDER BY sequence_id ASC"
-    )
-    by_cid: dict[str, list[Any]] = {}
-    for row in rows:
-        by_cid.setdefault(str(row["correlation_id"]), []).append(row)
-    for cid, lineage in by_cid.items():
+    if batch_size <= 0:
+        raise ValueError(f"batch_size must be positive, got {batch_size}")
+    last_sequence_id: int | None = None
+    while True:
+        if last_sequence_id is None:
+            rows = await db.fetch_all(
+                "SELECT sequence_id, correlation_id, session_id, state_version, "
+                "event_type, execution_mode, event_hash, recorded_at "
+                "FROM system_state_ledger "
+                "ORDER BY sequence_id ASC LIMIT ?",
+                (batch_size,),
+            )
+        else:
+            rows = await db.fetch_all(
+                "SELECT sequence_id, correlation_id, session_id, state_version, "
+                "event_type, execution_mode, event_hash, recorded_at "
+                "FROM system_state_ledger "
+                "WHERE sequence_id > ? "
+                "ORDER BY sequence_id ASC LIMIT ?",
+                (last_sequence_id, batch_size),
+            )
+        if not rows:
+            break
         async with db.transaction() as conn:
-            for row in lineage:
+            for row in rows:
                 is_terminal = 1 if row["event_type"] in TERMINAL_EVENTS else 0
                 await conn.execute(
                     _HEAD_UPSERT_SQL,
                     (
-                        cid,
+                        str(row["correlation_id"]),
                         row["session_id"],
                         int(row["sequence_id"]),
                         int(row["state_version"]),
@@ -943,6 +961,7 @@ async def _rebuild_heads(db: Database, journal: _Journal) -> None:
                         row["recorded_at"],
                     ),
                 )
+        last_sequence_id = int(rows[-1]["sequence_id"])
     journal.mark("rebuild")
 
 
