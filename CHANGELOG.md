@@ -211,6 +211,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   attempt on every sweep. A step whose retry budget was already spent fails explicitly on resume,
   and a replay snapshot written before this change is treated as a cache miss and the lineage is
   replayed from genesis (#323).
+- In `paa tui` chat, a `/naming` switch no longer drops the workspace work and task doors: the
+  rebuilt wiring now carries every field the switch does not change (the sandbox and the
+  `allow_weak_isolation` opt-in included), as a `/model` switch already did, so a new field
+  can no longer be lost on either switch (#427).
 
 ### Removed
 
