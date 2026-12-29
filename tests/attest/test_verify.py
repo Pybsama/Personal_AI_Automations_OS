@@ -36,7 +36,13 @@ from paa.attest.bundle import (
     load_or_generate_key,
     read_manifest,
 )
-from paa.attest.verify import verify_bundle
+from paa.attest.redaction import REDACTION_SCHEMA, rules_from_json
+from paa.attest.verify import (
+    evidence_chain_defect,
+    validate_observed_row_against_evidence,
+    verify_bundle,
+)
+from paa.core.errors import PaaError
 from paa.observe.bundle import ObserveBundle
 
 pytestmark = pytest.mark.requires_attest
@@ -1567,3 +1573,692 @@ class TestObservedRowEvidenceVerification:
         assert result.ok is False
         assert _check(result, "consistency").ok is False
         assert "not witnessed" in _check(result, "consistency").detail
+
+    # -- the refusal matrix: every refusal above, pinned by name --------------
+    #
+    # A refusal without a test is a check that can be deleted unnoticed, so
+    # each branch of the chain reader and of the row comparison is exercised
+    # here with the one input that reaches it and nothing earlier.
+
+    #: An obviously-fake token with a rule the tests declare themselves —
+    #: nothing in this fixture is shaped like a real credential.
+    _FAKE_TOKEN = "FAKE-TOKEN-4242"
+
+    @staticmethod
+    def _line(envelope: dict) -> bytes:
+        return (json.dumps(envelope) + "\n").encode("utf-8")
+
+    @staticmethod
+    def _envelope(seq: int = 0, prev: str = "genesis", **overrides: object) -> dict:
+        env: dict = {
+            "schema": "paa-record/1",
+            "seq": seq,
+            "at": "2026-12-28T00:00:00+00:00",
+            "kind": "tool_result",
+            "data": {
+                "tool": "bash",
+                "argv": ["pytest", "-q"],
+                "ok": True,
+                "executed": True,
+                "exit_code": 0,
+            },
+            "prev": prev,
+        }
+        env.update(overrides)
+        return env
+
+    @staticmethod
+    def _sealed(envelope: dict) -> dict:
+        """Stamp the honest envelope digest, the way ``_event_digest`` does."""
+        from paa.ledger.events import canonical_json
+
+        payload = {key: envelope[key] for key in ("schema", "seq", "at", "kind", "data", "prev")}
+        envelope["sha256"] = hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+        return envelope
+
+    @classmethod
+    def _record_defects(cls) -> dict[str, tuple[bytes, str]]:
+        """One blob per chain-reader refusal, each labelled by what it breaks."""
+        first = cls._sealed(cls._envelope())
+        lone_surrogate = cls._envelope(
+            data={"tool": "bash", "argv": ["\ud800"], "ok": True, "exit_code": 0},
+        )
+        lone_surrogate["sha256"] = "0" * 64
+        missing_at = {k: v for k, v in cls._envelope().items() if k != "at"}
+        missing_at["sha256"] = "0" * 64
+        return {
+            "prev link": (
+                cls._line(first)
+                + cls._line(cls._sealed(cls._envelope(seq=1, prev="genesis"))),
+                "prev link does not match chain",
+            ),
+            "seq": (
+                cls._line(first)
+                + cls._line(cls._sealed(cls._envelope(seq=2, prev=first["sha256"]))),
+                "bad seq",
+            ),
+            "missing envelope field": (cls._line(missing_at), "missing required envelope field"),
+            "unknown kind": (
+                cls._line(cls._sealed(cls._envelope(kind="mystery"))),
+                "unknown event kind",
+            ),
+            "unhashable kind": (
+                cls._line(cls._sealed(cls._envelope(kind=[]))),
+                "unknown event kind",
+            ),
+            "wrong schema": (
+                cls._line(cls._sealed(cls._envelope(schema="paa-record/2"))),
+                "wrong schema",
+            ),
+            "not an object": (b"[]\n", "not a JSON object"),
+            "malformed line": (b"{not json}\n", "not valid JSON"),
+            "lone surrogate": (cls._line(lone_surrogate), "cannot be encoded as UTF-8"),
+            "not UTF-8": (b"\xff\xfe\x00", "not valid UTF-8"),
+            "empty": (b"", "blob is empty"),
+            "blank only": (b"\n\n", "blob is empty"),
+        }
+
+    def test_record_chain_reader_refuses_each_defect_by_name(self) -> None:
+        """Every chain-reader refusal names its defect; none raises.
+
+        The unhashable ``kind`` and the lone surrogate are the regression
+        rows: each turned the verdict into an exception (``TypeError`` on set
+        membership, ``UnicodeEncodeError`` from the digest) before the
+        ``isinstance`` guard and the encode refusal were added.
+        """
+        for label, (blob, fragment) in self._record_defects().items():
+            verdict = evidence_chain_defect("paa-record/1", blob)
+            assert verdict is not None, f"{label}: verified as sound"
+            assert fragment in verdict, f"{label}: {verdict!r}"
+
+    def test_chain_relaxation_skips_only_the_chain_links(self) -> None:
+        """Under redaction the two chain links are relaxed; structure is not."""
+        first = self._sealed(self._envelope())
+        prev_broken = self._line(first) + self._line(
+            self._sealed(self._envelope(seq=1, prev="genesis"))
+        )
+        row = {"command": ["pytest", "-q"], "exit_code": 0, "state": "tool_executed"}
+        relaxed = validate_observed_row_against_evidence(
+            "paa-record/1", prev_broken, row, allow_redacted_chain=True
+        )
+        assert relaxed is None
+        assert "prev link does not match" in validate_observed_row_against_evidence(
+            "paa-record/1", prev_broken, row
+        )
+        # The relaxation reaches ``prev`` and ``sha256`` and no further.
+        for label, (blob, fragment) in self._record_defects().items():
+            if label in {"prev link"}:
+                continue
+            verdict = validate_observed_row_against_evidence(
+                "paa-record/1", blob, row, allow_redacted_chain=True
+            )
+            assert verdict is not None, f"{label}: relaxed into a pass"
+            assert fragment in verdict, f"{label}: {verdict!r}"
+
+    def test_row_fields_are_compared_by_exact_type(self) -> None:
+        witness = self._line(self._sealed(self._envelope()))
+        good = {
+            "command": ["pytest", "-q"],
+            "exit_code": 0,
+            "state": "tool_executed",
+            "command_green": True,
+        }
+        assert validate_observed_row_against_evidence("paa-record/1", witness, good) is None
+        cases = {
+            "bool exit code": ({**good, "exit_code": True}, "invalid exit_code"),
+            "string exit code": ({**good, "exit_code": "0"}, "invalid exit_code"),
+            "float exit code": ({**good, "exit_code": 0.0}, "invalid exit_code"),
+            "string command": ({**good, "command": "pytest -q"}, "invalid command"),
+            "non-str argv element": ({**good, "command": ["pytest", 1]}, "invalid command"),
+            "command_green lies": ({**good, "command_green": False}, "disagrees with exit_code"),
+            "command_green is int 1": ({**good, "command_green": 1}, "disagrees with exit_code"),
+            "command_green on unknown exit": (
+                {**good, "exit_code": None, "command_green": True},
+                "disagrees with exit_code",
+            ),
+            "state": ({**good, "state": "tool_failed"}, "not witnessed"),
+        }
+        for label, (row, fragment) in cases.items():
+            verdict = validate_observed_row_against_evidence("paa-record/1", witness, row)
+            assert verdict is not None, f"{label}: verified"
+            assert fragment in verdict, f"{label}: {verdict!r}"
+
+    def test_improve_validation_schema_refusals(self) -> None:
+        base = {
+            "v": 1,
+            "kind": "improve-validation/1",
+            "command": {"argv": ["pytest"], "exit_code": 0},
+        }
+        row = {"command": ["pytest"], "exit_code": 0, "state": None}
+        assert (
+            validate_observed_row_against_evidence(
+                "improve-validation/1", json.dumps(base).encode("utf-8"), row
+            )
+            is None
+        )
+        cases = {
+            "future version": ({**base, "v": 2}, "failed schema validation"),
+            "foreign kind": ({**base, "kind": "other/1"}, "failed schema validation"),
+            "command absent": ({"v": 1, "kind": "improve-validation/1"}, "missing command object"),
+            "command not an object": ({**base, "command": ["pytest"]}, "missing command object"),
+            "argv empty": ({**base, "command": {"argv": []}}, "invalid command.argv"),
+            "argv not a list": ({**base, "command": {"argv": "pytest"}}, "invalid command.argv"),
+            "argv element not a string": (
+                {**base, "command": {"argv": ["pytest", 1]}},
+                "invalid command.argv",
+            ),
+            "payload is an array": (["pytest"], "not a JSON object"),
+        }
+        for label, (payload, fragment) in cases.items():
+            verdict = validate_observed_row_against_evidence(
+                "improve-validation/1", json.dumps(payload).encode("utf-8"), row
+            )
+            assert verdict is not None, f"{label}: verified"
+            assert fragment in verdict, f"{label}: {verdict!r}"
+
+    def test_observe_schema_refusals(self) -> None:
+        base = {
+            "schema": "paa-observe-bundle/1",
+            "phase": "final",
+            "run": {
+                "evidence_tier": "T1",
+                "resume": "none",
+                "run_id": "r1",
+                "command": ["pytest", "-q"],
+            },
+            "child": {"exit_code": 0},
+            "classification": {"state": "clean_exit"},
+        }
+        row = {"command": ["pytest", "-q"], "exit_code": 0, "state": "clean_exit"}
+        assert (
+            validate_observed_row_against_evidence(
+                "paa-observe-bundle/1", json.dumps(base).encode("utf-8"), row
+            )
+            is None
+        )
+        def with_run(**changes: object) -> dict:
+            return {**base, "run": {**base["run"], **changes}}
+
+        cases = {
+            "phase not final": ({**base, "phase": "started"}, "failed schema validation"),
+            "tier not T1": (with_run(evidence_tier="T2"), "failed schema validation"),
+            "resumed run": (with_run(resume="auto"), "failed schema validation"),
+            "anonymous run": (with_run(run_id=""), "failed schema validation"),
+            "foreign schema": (
+                {**base, "schema": "paa-observe-bundle/2"},
+                "failed schema validation",
+            ),
+            "empty command": (with_run(command=[]), "invalid run.command"),
+            "command as a string": (with_run(command="pytest -q"), "invalid run.command"),
+            "bool exit code aliases nothing": (
+                {**base, "child": {"exit_code": True}},
+                "not witnessed",
+            ),
+        }
+        for label, (payload, fragment) in cases.items():
+            verdict = validate_observed_row_against_evidence(
+                "paa-observe-bundle/1", json.dumps(payload).encode("utf-8"), row
+            )
+            assert verdict is not None, f"{label}: verified"
+            assert fragment in verdict, f"{label}: {verdict!r}"
+        # ``True`` in the evidence is not ``1`` in the row, whichever side.
+        assert "not witnessed" in validate_observed_row_against_evidence(
+            "paa-observe-bundle/1",
+            json.dumps({**base, "child": {"exit_code": True}}).encode("utf-8"),
+            {**row, "exit_code": 1, "state": "clean_exit"},
+        )
+
+    def test_unsupported_or_mismatched_evidence_kind_is_refused(self) -> None:
+        record = self._line(self._sealed(self._envelope()))
+        row = {"command": ["pytest", "-q"], "exit_code": 0, "state": "tool_executed"}
+        assert validate_observed_row_against_evidence("arbitrary-text/1", record, row) == (
+            "unsupported evidence kind 'arbitrary-text/1' for observed row"
+        )
+        # A supported kind naming the wrong artifact: flight-record bytes
+        # read as an observe bundle are not one.
+        as_observe = validate_observed_row_against_evidence(
+            "paa-observe-bundle/1", record, row
+        )
+        assert as_observe is not None
+        assert evidence_chain_defect("improve-validation/1", record) is not None
+
+    # -- the same refusals through verify_bundle and build_bundle -------------
+
+    @classmethod
+    def _honest_event(cls) -> dict:
+        return cls._envelope()["data"]
+
+    @classmethod
+    def _build_record_bundle(
+        cls,
+        ws: Path,
+        out: Path,
+        *,
+        events: list[dict] | None = None,
+        redaction=None,
+    ) -> str:
+        """A bundle carrying one honest flight record and a row citing it."""
+        blob, digest = cls._write_record_blob(
+            out.parent / f"{out.name}-flight.jsonl", events or [{"data": cls._honest_event()}]
+        )
+        build_bundle(
+            out_dir=out,
+            workspace=ws,
+            goal="a recorded command",
+            extra_evidence=[("record", blob, {"kind": "paa-record/1", "run_id": "r1"})],
+            observed_command_rows=[
+                {
+                    "command": ["pytest", "-q"],
+                    "evidence_sha256": digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                }
+            ],
+            redaction=redaction,
+            key=load_or_generate_key(cls._key_path(out.parent)),
+        )
+        return digest
+
+    @classmethod
+    def _cites(cls, digest: str, command: list[str]) -> tuple[list[dict], list[dict]]:
+        """The evidence row and the observed command row citing ``digest``."""
+        evidence = [
+            {
+                "kind": "paa-record/1",
+                "run_id": "r1",
+                "sha256": digest,
+                "index_role": "evidence:record:r1",
+            }
+        ]
+        commands = [
+            {
+                "command": command,
+                "source": "observed",
+                "evidence_sha256": digest,
+                "exit_code": 0,
+                "state": "tool_executed",
+                "command_green": True,
+            }
+        ]
+        return evidence, commands
+
+    def _swap_record_and_resign(
+        self,
+        bundle: Path,
+        key_path: Path,
+        good_digest: str,
+        new_bytes: bytes,
+        *,
+        evidence_rows: list[dict],
+        command_rows: list[dict],
+    ) -> None:
+        """Replace the cited record blob and re-sign so only its content changes.
+
+        The index, the evidence row and the command row all follow the new
+        digest: signature, chain and index stay valid, so the only thing left
+        to catch the swap is reading the blob.
+        """
+        new_digest = hashlib.sha256(new_bytes).hexdigest()
+        target = _blob_path(bundle, new_digest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(new_bytes)
+        manifest = read_manifest(bundle / "manifest.json")
+        for entry in manifest["blobs"]:
+            if entry["sha256"] == good_digest:
+                entry["sha256"] = new_digest
+                entry["bytes"] = len(new_bytes)
+        _write_manifest(bundle, manifest)
+        evidence = [{**r, "sha256": new_digest} for r in evidence_rows]
+        commands = [{**r, "evidence_sha256": new_digest} for r in command_rows]
+        self._resign_section(bundle, key_path, "evidence", {"bundles": evidence})
+        self._resign_section(bundle, key_path, "commands", {"entries": commands})
+
+    @pytest.mark.parametrize(
+        ("label", "fragment"),
+        [
+            ("prev link", "prev link does not match chain"),
+            ("seq", "bad seq"),
+            ("missing envelope field", "missing required envelope field"),
+            ("unknown kind", "unknown event kind"),
+            ("unhashable kind", "unknown event kind"),
+            ("wrong schema", "wrong schema"),
+            ("not an object", "not a JSON object"),
+            ("malformed line", "not valid JSON"),
+            ("lone surrogate", "cannot be encoded as UTF-8"),
+            ("not UTF-8", "not valid UTF-8"),
+            ("empty", "blob is empty"),
+            ("blank only", "blob is empty"),
+        ],
+    )
+    def test_verify_refuses_signed_bundle_whose_record_is_defective(
+        self, git_ws: Path, tmp_path: Path, label: str, fragment: str
+    ) -> None:
+        """A re-signed defective record is refused by name — never a crash.
+
+        Signed by a producer that holds the key, so integrity is intact and
+        only reading the blob can refuse it. The unhashable ``kind`` and the
+        lone surrogate rows raised ``TypeError`` / ``UnicodeEncodeError``
+        out of ``verify_bundle`` before the guards were added.
+        """
+        out = tmp_path / "b"
+        good = self._build_record_bundle(git_ws, out)
+        assert verify_bundle(out).ok
+        blob, pinned = self._record_defects()[label]
+        assert pinned == fragment
+        evidence, commands = self._cites(good, ["pytest", "-q"])
+        self._swap_record_and_resign(
+            out, self._key_path(tmp_path), good, blob, evidence_rows=evidence, command_rows=commands
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "signature").ok is True
+        assert fragment in _check(result, "consistency").detail
+
+    def test_verify_refuses_forged_command_green_on_an_otherwise_honest_row(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        """The policy door reads ``command_green is True``; this is what backs it.
+
+        The argv, exit code and state all match the record — only the derived
+        flag lies, so nothing but the ``command_green`` cross-check refuses.
+        """
+        out = tmp_path / "b"
+        good = self._build_record_bundle(git_ws, out)
+        _, commands = self._cites(good, ["pytest", "-q"])
+        commands[0]["command_green"] = False
+        self._resign_section(out, self._key_path(tmp_path), "commands", {"entries": commands})
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "signature").ok is True
+        assert "command_green=False disagrees with exit_code=0" in _check(
+            result, "consistency"
+        ).detail
+
+    def test_verify_refuses_one_digest_declared_under_two_kinds(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        out = tmp_path / "b"
+        good = self._build_record_bundle(git_ws, out)
+        # Index the same blob under a second role so the exact-set door is
+        # satisfied, and declare the second kind as one the observe
+        # cross-check skips — the conflict is then this door's alone.
+        manifest = read_manifest(out / "manifest.json")
+        manifest["blobs"].append(
+            {
+                "sha256": good,
+                "bytes": _blob_path(out, good).stat().st_size,
+                "role": "evidence:note:r1",
+            }
+        )
+        _write_manifest(out, manifest)
+        evidence, _ = self._cites(good, ["pytest", "-q"])
+        evidence.append(
+            {
+                "kind": "improve-validation/1",
+                "run_id": "r1b",
+                "sha256": good,
+                "index_role": "evidence:note:r1",
+            }
+        )
+        self._resign_section(out, self._key_path(tmp_path), "evidence", {"bundles": evidence})
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert _check(result, "blobs").ok is True
+        assert "conflicting kinds" in _check(result, "consistency").detail
+
+    def test_verify_refuses_observed_row_citing_undeclared_evidence(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        out = tmp_path / "b"
+        self._build_record_bundle(git_ws, out)
+        _, commands = self._cites("e" * 64, ["pytest", "-q"])
+        self._resign_section(out, self._key_path(tmp_path), "commands", {"entries": commands})
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert "cites undeclared evidence" in _check(result, "consistency").detail
+        # The integrity door refuses it too; both report.
+        assert "cites undeclared evidence" in _check(result, "blobs").detail
+
+    def test_verify_refuses_observed_row_whose_evidence_blob_is_missing(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        out = tmp_path / "b"
+        good = self._build_record_bundle(git_ws, out)
+        _blob_path(out, good).unlink()
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert "unreadable evidence blob" in _check(result, "consistency").detail
+
+    def test_chain_relaxation_reaches_only_the_redacted_digest(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        """The signed ``redacted_evidence_digests`` relaxes exactly those blobs.
+
+        Two records, one redacted (its chain cannot be checked) and one not.
+        The plain one is then swapped for a broken-chain copy and re-signed:
+        the bundle carries a redaction block naming the *other* digest, so no
+        relaxation may reach the plain one.
+        """
+        redacted_blob, redacted_digest = self._write_record_blob(
+            tmp_path / "red.jsonl",
+            [
+                {
+                    "data": {
+                        **self._honest_event(),
+                        "argv": ["echo", "a"],
+                        "note": f"ticket={self._FAKE_TOKEN}",
+                    }
+                }
+            ],
+        )
+        plain_blob, plain_digest = self._write_record_blob(
+            tmp_path / "plain.jsonl",
+            [{"data": {**self._honest_event(), "argv": ["echo", "b"]}}],
+        )
+        out = tmp_path / "b"
+        build_bundle(
+            out_dir=out,
+            workspace=git_ws,
+            goal="one redacted, one plain",
+            extra_evidence=[
+                ("record", redacted_blob, {"kind": "paa-record/1", "run_id": "r1"}),
+                ("record", plain_blob, {"kind": "paa-record/1", "run_id": "r2"}),
+            ],
+            observed_command_rows=[
+                {
+                    "command": ["echo", "a"],
+                    "evidence_sha256": redacted_digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                },
+                {
+                    "command": ["echo", "b"],
+                    "evidence_sha256": plain_digest,
+                    "exit_code": 0,
+                    "state": "tool_executed",
+                },
+            ],
+            redaction=self._fake_token_rules(),
+            key=load_or_generate_key(self._key_path(tmp_path)),
+        )
+        honest = verify_bundle(out)
+        assert honest.ok, [c.detail for c in honest.checks if not c.ok]
+        bad, _ = self._write_record_blob(
+            tmp_path / "bad.jsonl",
+            [{"data": {**self._honest_event(), "argv": ["echo", "b"]}}],
+            break_chain=True,
+        )
+        evidence = [
+            {
+                "kind": "paa-record/1",
+                "run_id": "r1",
+                "sha256": redacted_digest,
+                "index_role": "evidence:record:r1",
+            },
+            {
+                "kind": "paa-record/1",
+                "run_id": "r2",
+                "sha256": plain_digest,
+                "index_role": "evidence:record:r2",
+            },
+        ]
+        commands = [
+            {
+                "command": ["echo", "a"],
+                "source": "observed",
+                "evidence_sha256": redacted_digest,
+                "exit_code": 0,
+                "state": "tool_executed",
+                "command_green": True,
+            },
+            {
+                "command": ["echo", "b"],
+                "source": "observed",
+                "evidence_sha256": plain_digest,
+                "exit_code": 0,
+                "state": "tool_executed",
+                "command_green": True,
+            },
+        ]
+        self._swap_record_and_resign(
+            out,
+            self._key_path(tmp_path),
+            plain_digest,
+            bad.read_bytes(),
+            evidence_rows=evidence,
+            command_rows=commands,
+        )
+        result = verify_bundle(out)
+        assert result.ok is False
+        assert "sha256 does not match envelope" in _check(result, "consistency").detail
+
+    # -- the producer's door --------------------------------------------------
+
+    @classmethod
+    def _fake_token_rules(cls) -> object:
+        return rules_from_json(
+            {
+                "schema": REDACTION_SCHEMA,
+                "rules": [
+                    {
+                        "id": "fake-token",
+                        "target": "evidence_file",
+                        "pattern": "FAKE-TOKEN-[0-9]{4}",
+                        "reason": "review fixture",
+                    }
+                ],
+            }
+        )
+
+    def test_build_refuses_tampered_record_that_redaction_would_hide(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        """A broken chain is not made trustworthy by carrying a redactable token.
+
+        Redaction rewrites bytes inside the chain's digests, so the redacted
+        copy can never be chain-checked; the builder holds the original and
+        must prove it before discarding it. The tamper touches a field the
+        row never compares, so the row matches — only the chain knows.
+        Without the original's check this bundle built and verified green.
+        """
+        tampered = self._sealed(
+            self._envelope(
+                data={**self._honest_event(), "note": f"ticket={self._FAKE_TOKEN}"}
+            )
+        )
+        tampered["data"]["duration_ms"] = 2.0  # after hashing
+        blob = tmp_path / "flight.jsonl"
+        blob.write_bytes(self._line(tampered))
+        digest = hashlib.sha256(blob.read_bytes()).hexdigest()
+        extra = [("record", blob, {"kind": "paa-record/1", "run_id": "r1"})]
+        rows = [
+            {
+                "command": ["pytest", "-q"],
+                "evidence_sha256": digest,
+                "exit_code": 0,
+                "state": "tool_executed",
+            }
+        ]
+        # Without redaction the chain check refuses it by name.
+        with pytest.raises(PaaError, match="sha256 does not match envelope"):
+            build_bundle(
+                out_dir=tmp_path / "plain",
+                workspace=git_ws,
+                goal="tampered",
+                extra_evidence=extra,
+                observed_command_rows=rows,
+                key=load_or_generate_key(self._key_path(tmp_path)),
+            )
+        # Redaction alone must not change that verdict.
+        with pytest.raises(PaaError, match="original does not verify"):
+            build_bundle(
+                out_dir=tmp_path / "redacted",
+                workspace=git_ws,
+                goal="tampered",
+                extra_evidence=extra,
+                observed_command_rows=rows,
+                redaction=self._fake_token_rules(),
+                key=load_or_generate_key(self._key_path(tmp_path)),
+            )
+
+    def test_build_refuses_extra_evidence_that_relabels_an_embedded_observe_bundle(
+        self, git_ws: Path, tmp_path: Path
+    ) -> None:
+        """The builder refuses what its own verifier refuses: one digest, two kinds.
+
+        The same bytes indexed as an observe bundle and declared a flight
+        record signed cleanly before the check consulted every evidence row;
+        the offline verifier then refused the bundle.
+        """
+        observe = _fake_observe_bundle(git_ws)
+        with pytest.raises(PaaError, match="conflicting kinds"):
+            build_bundle(
+                out_dir=tmp_path / "b",
+                workspace=git_ws,
+                goal="relabelled",
+                test_bundles=[observe],
+                extra_evidence=[
+                    ("note", observe, {"kind": "paa-record/1", "run_id": "run-0001"})
+                ],
+                key=load_or_generate_key(self._key_path(tmp_path)),
+            )
+
+    @pytest.mark.parametrize(
+        ("label", "fragment"),
+        [
+            ("unhashable kind", "unknown event kind"),
+            ("lone surrogate", "cannot be encoded as UTF-8"),
+        ],
+    )
+    def test_build_refuses_hostile_record_lines_as_errors_not_exceptions(
+        self, git_ws: Path, tmp_path: Path, label: str, fragment: str
+    ) -> None:
+        """The producer's door names the defect as a ``PaaError``; it never raises."""
+        blob_bytes, _ = self._record_defects()[label]
+        blob = tmp_path / "hostile.jsonl"
+        blob.write_bytes(blob_bytes)
+        with pytest.raises(PaaError, match=fragment):
+            build_bundle(
+                out_dir=tmp_path / "b",
+                workspace=git_ws,
+                goal="hostile",
+                extra_evidence=[
+                    (
+                        "record",
+                        blob,
+                        {
+                            "kind": "paa-record/1",
+                            "run_id": "r1",
+                        },
+                    )
+                ],
+                observed_command_rows=[
+                    {
+                        "command": ["pytest", "-q"],
+                        "evidence_sha256": hashlib.sha256(blob_bytes).hexdigest(),
+                        "exit_code": 0,
+                        "state": "tool_executed",
+                    }
+                ],
+                key=load_or_generate_key(self._key_path(tmp_path)),
+            )

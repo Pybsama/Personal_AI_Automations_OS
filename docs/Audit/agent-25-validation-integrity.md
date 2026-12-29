@@ -652,7 +652,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: consistency / docs
 - Component: attest/verify (Scenario J)
-- Location: src/paa/attest/verify.py:1569-1573 (`observed == 0` → warning only; `ok` at :627 is
+- Location: src/paa/attest/verify.py:1620-1624 (`observed == 0` → warning only; `ok` at :627 is
   the conjunction of integrity checks), :503-523 (signature door never checks
   `tool_version` against anything; signed header includes it at :528 but no policy), and no
   field anywhere in the format for pytest/python/toolchain versions or environment
