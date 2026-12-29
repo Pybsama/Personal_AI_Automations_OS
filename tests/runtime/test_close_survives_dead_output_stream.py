@@ -26,6 +26,7 @@ graph/queue) so the chain the real doctor exercised is the one under test.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -95,6 +96,13 @@ async def test_close_completes_when_the_output_stream_dies_mid_report(
         # stops reading. Every later log write, teardown included, fails.
         configure_logging(settings, stream=_DeadStream())
         await runtime.close()  # must complete, not raise
+    except BaseException:
+        # A regression aborts the teardown before ``db``: release the
+        # substrate so the regression fails instead of blocking the runner
+        # at ``threading._shutdown`` on the connections it orphaned.
+        with suppress(Exception):
+            await runtime.db.close()
+        raise
     finally:
         reset_settings_cache()
         # Restore the suite's own stderr logging: structlog configuration
@@ -109,15 +117,14 @@ async def test_close_completes_when_the_output_stream_dies_mid_report(
     assert runtime.db._all_reads == []
 
 
-async def test_close_reports_a_component_failure_without_a_live_stream(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A component failure is still *reported* when the stream is alive.
+async def test_report_close_failure_still_emits_the_warning() -> None:
+    """The never-raising reporter is not a silent one: the warning is emitted.
 
-    The never-raising reporter is not a silent one: with a working stream
-    the ``runtime.close_error`` warning still lands, so a genuinely
-    failing component (a dead endpoint, a wedged store) stays visible to
-    the operator — only the write to an already-dead stream is given up.
+    Pinned at the logger, before any stream is involved: ``capture_logs``
+    intercepts the event ``_report_close_failure`` hands to structlog, so a
+    genuinely failing component (a dead endpoint, a wedged store) stays
+    visible to the operator — only a write to an already-dead stream is
+    given up, and that half is the dead-stream test below.
     """
     import structlog
 
