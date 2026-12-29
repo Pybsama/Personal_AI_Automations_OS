@@ -271,7 +271,7 @@ def client(
     pass it back with ``--session-id`` to resume that agent session instead
     of starting a fresh one — the one-door form of #416's multi-turn resume.
     """
-    from paa.acp.client import AcpClient
+    from paa.acp.client import AcpClient, handshake_timeout_for
     from paa.coder.permissions import PermissionMode, ToolPermissionPolicy
     from paa.config import get_settings
     from paa.core.errors import PaaError
@@ -318,11 +318,12 @@ def client(
                 async def render(update: dict[str, Any]) -> None:
                     _render_update(console, update)
 
-                await acp.initialize()
+                handshake_timeout = handshake_timeout_for(timeout_s)
+                await acp.initialize(timeout_seconds=handshake_timeout)
                 if session_id:
                     loaded = await acp.load_session(session_id)
                 else:
-                    loaded = await acp.new_session()
+                    loaded = await acp.new_session(timeout_seconds=handshake_timeout)
                 stop = await acp.prompt(
                     loaded, prompt, on_update=render, timeout_seconds=timeout_s
                 )
