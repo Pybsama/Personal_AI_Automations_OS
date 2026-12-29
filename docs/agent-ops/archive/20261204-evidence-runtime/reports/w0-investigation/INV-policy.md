@@ -24,7 +24,7 @@ Files read in full or in relevant part:
 - `src/paa/agents/policy.py` (PolicyRiskAgent, all checks) `[VERIFIED]`
 - `src/paa/ledger/mandate.py` (Mandate, PolicyVersion, Scope, basis counts) `[VERIFIED]`
 - `src/paa/core/types.py:488-554` (Permission, PermissionMode, `_MODE_GRANTS`) `[VERIFIED]`
-- `src/paa/config.py:359-424` (PolicySettings, SandboxSettings) `[VERIFIED]`
+- `src/paa/config.py:360-425` (PolicySettings, SandboxSettings) `[VERIFIED]`
 - `src/paa/cli/main.py:407-559` (`doctor`), `:619-632` (`mode`) `[VERIFIED]`
 - `src/paa/sandbox/base.py` (IsolationLevel, SandboxSpec, describe/diagnose,
   collect_sandbox_facts, sandbox_report_rows) `[VERIFIED]`
@@ -189,10 +189,10 @@ Files read in full or in relevant part:
   unsupported-adapter as limitations).
 
 - **Evidence:**
-  - Reports ACTUAL sandbox impl + isolation level: `cli/main.py:444-452` calls
+  - Reports ACTUAL sandbox impl + isolation level: `cli/main.py:445-452` calls
     `_sandbox_facts` → `collect_sandbox_facts` (`sandbox/base.py:823`) → `diagnose()`;
     renders via `sandbox_report_rows` (`base.py:860`). Row is `f"{backend} ({level})"`
-    (`base.py:892`). `[VERIFIED cli/main.py:444-452; base.py:892]`.
+    (`base.py:892`). `[VERIFIED cli/main.py:445-452; base.py:892]`.
   - Isolation level is **derived from the effective runtime**, not the requested one:
     `docker_backend.py:383-391` (`isolation_level` returns `VM` only when `_runtime ==
     "runsc" and _runtime_available`); `diagnose()` re-reads facts *after* the probe
@@ -247,7 +247,7 @@ Files read in full or in relevant part:
   - `diagnose()` implementers: docker (`:449`), base (`:789`); subprocess/wsl/dryrun inherit
     base `diagnose`→`describe`. Adding network to the report is centralized in
     `sandbox_report_rows` + each `describe()`.
-  - `allow_network` default `False` at `sandbox/base.py:244`; effective network at
+  - `allow_network` default `False` at `sandbox/base.py:245`; effective network at
     `docker_backend.py:980-1004`.
 
 - **Fix options:**
@@ -323,7 +323,7 @@ Files read in full or in relevant part:
   - `[RAN ls -la .paa -> absent; find . -name policy.yaml -> no matches]`.
   - No `policy.yaml` / `.paa` loader in `src/paa` — `[RAN grep -rn "policy.yaml|.paa/policy"
     src -> no matches]`. Config is pydantic-settings + `.env` only (`config.py`,
-    `dotenv_value`), not a repo policy file. `[VERIFIED config.py:359-384]`.
+    `dotenv_value`), not a repo policy file. `[VERIFIED config.py:360-385]`.
   - The spec itself gates this item: "only after policy semantics stabilize"
     (P1.2:296) and "cannot grant more authority than the local runtime or CI runner
     actually possesses. Unknown keys and unsupported capabilities must be refused, not

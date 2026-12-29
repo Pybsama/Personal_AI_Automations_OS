@@ -50,6 +50,12 @@ from paa.thread.engine import SegmentOutcome, ThreadEngine, create_worktree
 from paa.thread.errors import ThreadError
 from paa.thread.handoff import HandoffPacket, assemble_handoff, collect_git_summary
 from paa.thread.harness import BindingContext, HarnessBinding, get_binding, known_harnesses
+from paa.thread.harness_runner import (
+    HarnessLaunchRequest,
+    HarnessRunner,
+    HarnessRunOutcome,
+    PreparedHarness,
+)
 from paa.thread.journal import ThreadJournal
 from paa.thread.merge_gate import (
     MergeApproval,
@@ -69,20 +75,34 @@ from paa.thread.record import (
     save_thread,
     thread_path,
 )
+from paa.thread.scheduler import (
+    ScheduledSegment,
+    ScheduledSegmentResult,
+    SegmentRunner,
+    ThreadScheduler,
+)
 
 __all__ = [
     "BindingContext",
     "HandoffPacket",
     "HarnessBinding",
+    "HarnessLaunchRequest",
+    "HarnessRunOutcome",
+    "HarnessRunner",
     "MergeApproval",
     "MergeProposal",
     "MergeValidator",
+    "PreparedHarness",
+    "ScheduledSegment",
+    "ScheduledSegmentResult",
     "Segment",
     "SegmentOutcome",
+    "SegmentRunner",
     "ThreadEngine",
     "ThreadError",
     "ThreadJournal",
     "ThreadRecord",
+    "ThreadScheduler",
     "ThreadStatus",
     "ValidatorOutcome",
     "apply",

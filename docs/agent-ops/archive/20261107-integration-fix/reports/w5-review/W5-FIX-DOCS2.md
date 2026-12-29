@@ -49,7 +49,7 @@ this report is a separate docs-only commit listing that SHA.
 **The lock-visible RUN-list cite** (docs/modules/sandbox.md):
 - `:114 `/`:151 ` `runtime.py:497` → **`:517`** (`async def _acquire_sandbox`).
 - `:193 ` `runtime.py:441` → **`:517`** (same def). DECISION: FIX-01's report
-  proposes `runtime.py:446` (`return get_queue`, inside `_try_queue`), but
+  proposes `runtime.py:447` (`return get_queue`, inside `_try_queue`), but
   the sentence names `_acquire_sandbox` probe timeout → subprocess fallback,
   so `:517` is the sentence-true holder (and agrees with `:114` in the same
   document). The old `:441` read `return get_queue` even at `0bcb62c`, i.e.

@@ -12,7 +12,7 @@ evidence read directly at BASE; nothing modified in this wave.
   UNKNOWN_OUTCOME→6.
 - `src/paa/attest/verify.py:508` — `verify_bundle(bundle_dir, *, trust_key,
   workspace)`. The diff section's git head is already parsed inside:
-  `_consistency_check` reads `diff.git.head` (`src/paa/attest/verify.py:375`)
+  `_consistency_check` reads `diff.git.head` (`src/paa/attest/verify.py:376`)
   and compares it to embedded observe bundles' `head_after`. The signed
   identity the new door needs is therefore already in `parsed_sections` —
   the check is additive, no new parsing.
