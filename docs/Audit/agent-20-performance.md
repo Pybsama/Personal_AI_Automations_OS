@@ -206,7 +206,7 @@ Not reviewed (delegated to their owning agents, cited only where cross-cutting):
 - Confidence: confirmed
 - Category: performance
 - Component: daemon / storage.queue / storage.relational
-- Location: `src/paa/daemon.py:174-178` (`_dispatch_loop` → `_claim_and_run` every 0.5 s; `claim` at src/paa/storage/queue/sqlite_backend.py:236-244 always opens `self._db.transaction()` → `BEGIN IMMEDIATE` at database.py:398), `daemon.py:248-266` (ingestion loop every 1.0 s: `run_batch` claim txn at src/paa/memory/creator.py:1379-1395, plus `drain_pending_embeddings` reads even when nothing is pending), allocator tick every 60 s gated off (daemon.py:351-362).
+- Location: `src/paa/daemon.py:174-178` (`_dispatch_loop` → `_claim_and_run` every 0.5 s; `claim` at src/paa/storage/queue/sqlite_backend.py:236-244 always opens `self._db.transaction()` → `BEGIN IMMEDIATE` at database.py:398), `daemon.py:239-257` (ingestion loop every 1.0 s: `run_batch` claim txn at src/paa/memory/creator.py:1379-1395, plus `drain_pending_embeddings` reads even when nothing is pending), allocator tick every 60 s gated off (daemon.py:343-354).
 - Root cause: the claim implementations acquire the write connection (and SQLite's writer) before knowing whether any row qualifies.
 - Trigger: idle daemon.
 - Expected: an idle poll is one cheap indexed read (the partial index `idx_queue_dispatch` answers the SELECT); taking `BEGIN IMMEDIATE` serialises the poll behind every other writer in the process and appends a no-op commit to the WAL.

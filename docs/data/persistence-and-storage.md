@@ -101,7 +101,7 @@ Embeddings (`models/embeddings.py` → `storage/vector/embeddings.py`):
 
 Collections (`store.py`): `ACTIVE_FACTS` and `RFC_COLLECTIONS`.
 
-Consumers: `Runtime._try_vector` (`runtime.py:1652`), `MemoryCreator` (embeds
+Consumers: `Runtime._try_vector` (`runtime.py:1720`), `MemoryCreator` (embeds
 new facts, `creator.py:1516`), context gatherer semantic search
 (`context_agents.py:191`).
 
@@ -133,8 +133,8 @@ Configuration: `StorageSettings.backend_queue`, `StorageSettings.redis_url`
 `BackpressureController` (`backpressure.py:77`): pure NORMAL / DEGRADED /
 SHEDDING decision on queue depth; control-plane streams always accepted.
 
-Consumers: `Runtime` (`src/paa/runtime.py:549`), `ChiefOrchestrator.submit` enqueues
-(`src/paa/agents/orchestrator.py:344`), daemon dispatch claims (`daemon.py:159`),
+Consumers: `Runtime` (`src/paa/runtime.py:550`), `ChiefOrchestrator.submit` enqueues
+(`src/paa/agents/orchestrator.py:334`), daemon dispatch claims (`daemon.py:159`),
 recovery requeue (`recovery.py:1333`), API backpressure gate
 (`api/app.py:206`).
 
@@ -154,7 +154,7 @@ recovery requeue (`recovery.py:1333`), API backpressure gate
 Every optional-backend factory (`_try_vector`, `_try_graph`, `_try_queue`,
 `get_blob_store`) catches `Exception` and returns `None`/fallback with a logged
 warning — never raises for a missing optional backend in `auto` mode
-(`runtime.py:1652`–`:1675`). The runtime must boot on a laptop with only core
+(`runtime.py:1720`–`:1753`). The runtime must boot on a laptop with only core
 dependencies installed (`AGENTS.md:60`).
 
 Degradation impact:

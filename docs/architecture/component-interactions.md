@@ -83,8 +83,8 @@ flowchart TD
 
 | Component | Responsibility | Entry point | Key dependencies | Consumers | State / side effects |
 |---|---|---|---|---|---|
-| `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1427`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
-| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:750`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
+| `Runtime` (`runtime.py:550`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1427`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
+| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:220`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
 | `LedgerStore` (`ledger/store.py:108`) | Append-only event log; idempotency, state_version, hash chain, head projection | `LedgerStore.append()` (`ledger/store.py:145`) | `Database` | Orchestrator, recovery, replay, API (`/ledger/{id}`), CLI (`paa ledger`) | Appends rows to `system_state_ledger`; updates `system_state_correlation_head` |
 | `Database` (`storage/relational/database.py:111`) | Async SQLite access layer; single writer + read pool; WAL | `Database.connect()` (`storage/relational/database.py:168`) | `aiosqlite`, `sqlite3` | Nearly every storage-writing/reading module | Creates/mutates `paa.db`; applies schema on connect |
 | `StrategicPlanner` (`agents/reasoning.py:109`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:125`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
@@ -96,12 +96,12 @@ flowchart TD
 | `PlannerContextBuilder` / `WorkerContextBuilder` (`agents/context_agents.py:457`, `:506`) | Build context packets (planner: all domains, dispatched at hydrate; worker: narrative blocked, registered but never dispatched by the execute stage — a worker gets its step only) | `.handle()` | `Database`, vector, graph, embedder, `BoundedContextGatherer` | Orchestrator (`_hydrate`) for the planner builder; the worker builder is delegation-addressable only | Read-only fetches; no writes |
 | `BoundedContextGatherer` (`context/gatherer.py`) | Enforces hard token ceiling on context packet | `compile()` | `TokenBudget`, `CharEstimator` | Context builders | Pure computation; no persistence |
 | `EscalatingModelRouter` (`models/router.py:179`) | Local-first routing with explicit, logged escalation to frontier | `complete()` / `complete_structured()` | Local provider, optional frontier provider, `LedgerStore` | `RouterModelAdapter` (via agents) | Writes `MODEL_ESCALATED` ledger event before frontier call |
-| `RouterModelAdapter` (`src/paa/runtime.py:180`) | Bridges agents' `ModelLike` protocol to the escalation router | `complete_structured()` (`src/paa/runtime.py:209`) | `EscalatingModelRouter` | All reasoning agents | No persistence (router logs escalations) |
-| `RecoveryEngine` (`ledger/recovery.py:1145`) | Post-crash boot sweep: replay, reconcile workspace, re-queue | `RecoveryEngine.boot_sweep()` (`recovery.py:1297`) | `LedgerStore`, `Database`, optional `WorkspaceSnapshotter`, optional queue requeuer | `ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1563`) | Writes `RECOVERY_REPLAY_COMPLETED`/`STATE_ROLLBACK_TRIGGERED`/`TASK_ABANDONED` events; restores workspace |
-| `Daemon` (`daemon.py:71`) | Background loops: dispatch, ingestion, maintenance | `Daemon.start()` (`daemon.py:129`) | `Runtime`, `MemoryCreator`, `DecaySweeper` | `paa serve` (`cli/main.py:1257-1329`) | Claims queue messages; runs decay sweep; ingests signals |
+| `RouterModelAdapter` (`src/paa/runtime.py:181`) | Bridges agents' `ModelLike` protocol to the escalation router | `complete_structured()` (`src/paa/runtime.py:210`) | `EscalatingModelRouter` | All reasoning agents | No persistence (router logs escalations) |
+| `RecoveryEngine` (`ledger/recovery.py:1145`) | Post-crash boot sweep: replay, reconcile workspace, re-queue | `RecoveryEngine.boot_sweep()` (`recovery.py:1297`) | `LedgerStore`, `Database`, optional `WorkspaceSnapshotter`, optional queue requeuer | `ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1389`) | Writes `RECOVERY_REPLAY_COMPLETED`/`STATE_ROLLBACK_TRIGGERED`/`TASK_ABANDONED` events; restores workspace |
+| `Daemon` (`daemon.py:66`) | Background loops: dispatch, ingestion, maintenance | `Daemon.start()` (`daemon.py:108`) | `Runtime`, `MemoryCreator`, `DecaySweeper` | `paa serve` (`cli/main.py:1257-1329`) | Claims queue messages; runs decay sweep; ingests signals |
 | `MemoryCreator` (`memory/creator.py`) | Ingests unprocessed signals into hot-serving facts | `MemoryCreator.run_batch()` | `Database`, `FactRepository` | Daemon ingestion loop | Writes entities/facts |
 | `DecaySweeper` (`memory/decay.py`) | Evicts stale facts via `C(t)=C₀·e⁻ˡᵃᵐᵇᵈᵃ·t` | `DecaySweeper.sweep()` | `Database`, `DomainPolicy` | Daemon maintenance loop | Deletes/archives stale fact rows |
-| `DeterministicValidationEngine` (`validation/engine.py:192`) | Binary PASS/FAIL: schema → AST → patch → drift → tests | `validate()` (`validation/engine.py:215`) | `AstSecurityScanner`, `SchemaValidator`, `UnifiedDiffValidator`, `WorkspaceSnapshot`, optional `PytestRunner`/`Sandbox` | `CriticValidatorAdapter` (`runtime.py:115`) | Runs tests in sandbox (only check that executes code) |
+| `DeterministicValidationEngine` (`validation/engine.py:192`) | Binary PASS/FAIL: schema → AST → patch → drift → tests | `validate()` (`validation/engine.py:215`) | `AstSecurityScanner`, `SchemaValidator`, `UnifiedDiffValidator`, `WorkspaceSnapshot`, optional `PytestRunner`/`Sandbox` | `CriticValidatorAdapter` (`runtime.py:116`) | Runs tests in sandbox (only check that executes code) |
 | `CoderAgent` (`coder/agent.py:85`) | Tool-using loop over the runtime | `CoderAgent.build()` (`coder/agent.py:120`) | `Runtime`, `AgentLoop`, `RouterToolCallingModel`, `ToolPermissionPolicy`, `HookRegistry`, `Session` | `paa agent` CLI (`cli/coder.py`) | Submits/runs tasks via runtime tools; writes session transcripts |
 | `AgentLoop` (`coder/loop.py:161`) | think → act → observe under permissions & hooks | `AgentLoop.run()` (`coder/loop.py:202`) | `ToolCallingModel`, `ToolPermissionPolicy`, `HookRegistry`, `Session` | `CoderAgent.ask()` | Records turns; calls tools; mutates session transcript |
 | `SignalRepository` (`storage/coldlake/signals.py:144`) | Raw signal intake; idempotent on (channel, external_id); CAS offload | `SignalRepository.record()` (`signals.py:173`) | `Database`, `ContentAddressedStore` | API (`/signals`), daemon ingestion | Writes `cold_lake_signals`; offloads blobs to CAS |
@@ -113,13 +113,16 @@ flowchart TD
 
 ```
 CLI `paa submit` (cli/main.py:244)
-  → Runtime.submit() (runtime.py:736)
-    → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:439)
+  → Runtime.submit() (runtime.py:737)
+    → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:429)
       → LedgerStore.append(TASK_REQUESTED) (ledger/store.py:145)
       → LedgerStore.append(TASK_QUEUED)
       → queue.enqueue(StreamName.ORCHESTRATOR_CORE) (src/paa/agents/orchestrator.py:394)
 CLI `paa run <id>` / daemon dispatch / API `?run=true`
-  → Runtime.run() (runtime.py:813)
+  → Runtime.run() (runtime.py:858)
+    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:625)
+      → project(ledger, cid) (ledger/replay.py:607)
+  → Runtime.run() (runtime.py:858)
     → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:582)
       → project(ledger, cid) (ledger/replay.py:698)
       → _hydrate → context builder (context_agents.py:457)
@@ -188,10 +191,10 @@ paa agent "prompt" (cli/coder.py:44)
         → ToolPermissionPolicy.evaluate() (permissions.py:220)
         → confirm callback on ASK (loop.py:231)
         → tool.run() → build_runtime_tools tool (runtime_tools.py)
-          → e.g. submit_task → Runtime.submit() (runtime.py:736)
-          → e.g. run_task → Runtime.run() (runtime.py:882)
-          → e.g. submit_task → Runtime.submit() (runtime.py:736)
-          → e.g. run_task → Runtime.run() (runtime.py:882)
+          → e.g. submit_task → Runtime.submit() (runtime.py:737)
+          → e.g. run_task → Runtime.run() (runtime.py:858)
+          → e.g. submit_task → Runtime.submit() (runtime.py:737)
+          → e.g. run_task → Runtime.run() (runtime.py:858)
         → HookRegistry.fire(POST_TOOL_USE)
 ```
 

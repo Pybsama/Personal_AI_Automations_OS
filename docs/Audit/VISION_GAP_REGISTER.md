@@ -115,9 +115,9 @@ written; it has since landed — the 20261221-completion campaign wired it:
 `src/paa/runtime.py:1867`), which builds the DB-backed `SpecialistInstallRegistry`
 (`src/paa/marketplace/specialist_registry.py:146`) behind the orchestrator seam
 (`src/paa/agents/orchestrator.py:248`) and passes its boundary as
-`package_trust_boundary` (`src/paa/runtime.py:1655`), with package-bound manifest
-rows projected through `SubagentRegistry.register` (`src/paa/runtime.py:1863`)
-and the boot orphan sweep (`src/paa/runtime.py:1482`).
+`package_trust_boundary` (`src/paa/runtime.py:1630`), with package-bound manifest
+rows projected through `SubagentRegistry.register` (`src/paa/runtime.py:1832`)
+and the boot orphan sweep (`src/paa/runtime.py:1458`).
 
 ### Same-date documentation reconciliation
 

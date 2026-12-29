@@ -50,7 +50,9 @@ if TYPE_CHECKING:
         SendResult,
         TelegramAdapter,
     )
+    from paa.ambient.notify import PushNotifier, PushOutcome
     from paa.context.allocator import AllocationResult
+    from paa.ledger.watchdog import StallVerdict
     from paa.memory.creator import MemoryCreator
     from paa.memory.curator import CurationPhase, CurationReport
     from paa.retention.sweeper import RetentionReport
@@ -85,6 +87,10 @@ class Daemon:
         ambient_rule_matcher: RuleMatcher | None = None,
         ambient_policy: IntakePolicy | None = None,
         telegram_adapter: TelegramAdapter | None = None,
+        watchdog_interval: float = 60.0,
+        watchdog_stale_after_s: float = 300.0,
+        watchdog_clock: Callable[[], datetime] | None = None,
+        notifier: PushNotifier | None = None,
         claim_batch: int = 4,
     ) -> None:
         self._rt = runtime
@@ -107,6 +113,11 @@ class Daemon:
         self._ambient_policy: IntakePolicy | None = ambient_policy
         self._next_digest_at: datetime | None = None
         self._last_digest_at: datetime | None = None
+        self._watchdog_interval = watchdog_interval
+        self._watchdog_stale_after_s = watchdog_stale_after_s
+        self._watchdog_clock = watchdog_clock
+        self._notifier = notifier
+        self._last_stalled_cid: str | None = None
         self._claim_batch = claim_batch
         # PLAN:integration-fix:P013: serialises the curator prune tick
         # (maintenance loop) against the weekly reflection pass (reflection
@@ -137,6 +148,7 @@ class Daemon:
             asyncio.create_task(self._supervise("reflection", self._reflection_loop)),
             asyncio.create_task(self._supervise("allocation", self._allocation_loop)),
             asyncio.create_task(self._supervise("ambient", self._ambient_loop)),
+            asyncio.create_task(self._supervise("watchdog", self._watchdog_loop)),
         ]
         log.info("daemon.started", loops=len(self._tasks), cleanup=_SCRATCH_CLEANUP_NOTE)
 
@@ -908,7 +920,16 @@ class Daemon:
             await self._rt.run(cid)
             await self._rt.queue.ack(msg.id)
         except Exception as exc:
-            log.error("daemon.task_failed", correlation_id=cid, error=redact(str(exc)))
+            redacted_error = redact(str(exc))
+            log.error("daemon.task_failed", correlation_id=cid, error=redacted_error)
+            # #433: the failure push rides the per-message handler, so a
+            # batch-mate's failure is reported once per failed lineage
+            # whichever task settles first.
+            await self._emit_push(
+                "failure",
+                f"Task {cid} failed: {redacted_error}",
+                correlation_id=str(cid),
+            )
             # F07: growing backoff from the claim snapshot's attempts
             # field (1s -> 2s -> 4s ..., capped at 60s) so a
             # deterministically failing task is no longer re-claimed and
@@ -918,9 +939,103 @@ class Daemon:
             # bookkeeping on the way to the DLQ.
             await self._rt.queue.nack(
                 msg.id,
-                redact(str(exc)),
+                redacted_error,
                 retry_delay_seconds=min(60.0, 2.0 ** min(msg.attempts, 6)),
             )
+
+    # -- watchdog & ambient push (issue #433, ADR-0061 §6) -----------------
+
+    async def _watchdog_loop(self) -> None:
+        """Periodic ledger-stall watchdog loop (issue #433, ADR-0061 §6).
+
+        Sleeps one interval before the first check so boot recovery and
+        initial dispatch settle before judging any open lineage stalled.
+        """
+        await self._sleep(self._watchdog_interval)
+        while not self._stop.is_set():
+            try:
+                await self._run_watchdog_tick()
+            except Exception as exc:
+                log.error("daemon.watchdog_failed", error=redact(str(exc)))
+            await self._sleep(self._watchdog_interval)
+
+    async def _run_watchdog_tick(self) -> StallVerdict | None:
+        """Run one stall-watchdog check and push ``blocked_on_operator`` once per stall."""
+        ledger = getattr(self._rt, "ledger", None)
+        if ledger is None:
+            return None
+        from paa.ledger.watchdog import StallWatchdog, WatchdogStatus
+
+        verdict = await StallWatchdog(
+            ledger,
+            stale_after_s=self._watchdog_stale_after_s,
+            now=self._watchdog_clock,
+        ).check()
+        if verdict.status is WatchdogStatus.STALLED:
+            cid = verdict.correlation_id
+            if cid != self._last_stalled_cid:
+                outcome = await self._emit_push(
+                    "blocked_on_operator",
+                    f"Watchdog {verdict.render()}",
+                    correlation_id=cid,
+                )
+                # Mark the stall as alerted only when the push actually went
+                # out. A marker set before the await would let a tick that
+                # lands inside quiet hours (or over a refusing channel:
+                # ``channel_unconfigured`` / ``transport_error``) consume
+                # the once-per-stall alert, so the blocked_on_operator push
+                # would never fire for that stall — with no digest producer
+                # running in v1, the alert is dropped, not absorbed. Leaving
+                # the marker unset keeps retrying on every tick while the
+                # stall persists, and the dedup below still holds once a
+                # push succeeds or the stall clears.
+                if outcome is not None and outcome.pushed:
+                    self._last_stalled_cid = cid
+        else:
+            self._last_stalled_cid = None
+        return verdict
+
+    def _resolve_notifier(self) -> PushNotifier | None:
+        """Return the injected/runtime notifier or build the default Telegram one."""
+        if self._notifier is not None:
+            return self._notifier
+        from paa.ambient.notify import PushNotifier, build_default_push_notifier
+
+        shared = getattr(self._rt, "push_notifier", None)
+        if isinstance(shared, PushNotifier):
+            self._notifier = shared
+            return self._notifier
+        settings = getattr(self._rt, "settings", None)
+        if settings is None:
+            return None
+        self._notifier = build_default_push_notifier(settings.ambient)
+        return self._notifier
+
+    async def _emit_push(
+        self,
+        case: str,
+        message: str,
+        *,
+        correlation_id: str | None = None,
+    ) -> PushOutcome | None:
+        """Emit one push event off the event loop without crashing the calling loop."""
+        notifier = self._resolve_notifier()
+        if notifier is None:
+            return None
+        try:
+            return await notifier.notify_async(
+                case,
+                message,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            log.warning(
+                "daemon.push_error",
+                case=case,
+                correlation_id=correlation_id,
+                error=type(exc).__name__,
+            )
+            return None
 
 #: Fixed uuid5 namespace for deterministic ambient trigger lineages (ADR-0061
 #: / ADR-0008): redelivering the same ``trigger_id`` after a restart derives

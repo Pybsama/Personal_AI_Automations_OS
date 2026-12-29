@@ -130,19 +130,19 @@ from paa.docsgraph import (
 #: list of pins for citations nobody writes any more.
 PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # The architecture doc's Chain A: task submission and execution.
-    ("docs/architecture/component-interactions.md", "runtime.py:736",
+    ("docs/architecture/component-interactions.md", "runtime.py:737",
          "async def submit(",
     ),
     ("docs/architecture/component-interactions.md", "runtime.py:882",
          "async def run(",
     ),
-    ("docs/architecture/component-interactions.md", "runtime.py:736",
+    ("docs/architecture/component-interactions.md", "runtime.py:737",
          "async def submit(",
     ),
     ("docs/architecture/component-interactions.md", "runtime.py:882",
          "async def run(",
     ),
-    ("docs/architecture/component-interactions.md", "runtime.py:736",
+    ("docs/architecture/component-interactions.md", "runtime.py:737",
          "async def submit(",
     ),
     ("docs/architecture/component-interactions.md", "runtime.py:882",
@@ -185,7 +185,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # The extensibility re-audit's own evidence.
     (
         "docs/plans-and-audits/flexability-audit.md",
-        "src/paa/runtime.py:736",
+        "src/paa/runtime.py:737",
         "async def submit(",
     ),
     ("docs/plans-and-audits/flexability-audit.md", "src/paa/runtime.py:882",

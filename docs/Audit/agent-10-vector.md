@@ -116,7 +116,7 @@ Secondary scope — consumers and lifecycle paths traced (cited regions read in 
 - Confidence: confirmed
 - Category: reliability / ux
 - Component: storage.vector factory + runtime wiring
-- Location: `src/paa/storage/vector/__init__.py:133-139` (auto picks by importability only) and `:26-29` (documented fallback promise); `src/paa/runtime.py:650-656` (`ensure_rfc_collections` failure → warning, store stays wired); `src/paa/agents/context_agents.py:252-254` (per-call swallow → `[]`)
+- Location: `src/paa/storage/vector/__init__.py:133-139` (auto picks by importability only) and `:26-29` (documented fallback promise); `src/paa/runtime.py:651-657` (`ensure_rfc_collections` failure → warning, store stays wired); `src/paa/agents/context_agents.py:252-254` (per-call swallow → `[]`)
 - Root cause: `backend_vector="auto"` selects Qdrant purely on `qdrant_available()` (import probe). Boot *does* observe unreachability — `ensure_rfc_collections()` fails and logs `runtime.vector_collections_unavailable` — but nothing acts on it: no numpy fallback, no degraded flag. Every later search/upsert fails; `_semantic` swallows each into `[]`, the sink leaves rows `pending` and every drain tick logs `memory.embedding_drain_failed`.
 - Trigger: `qdrant_url` set (or embedded dir locked/corrupt) and the substrate down at boot.
 - Expected: the module's own contract — "auto … prefers Qdrant and falls back to the brute-force numpy store with a warning" (`src/paa/storage/vector/__init__.py:26-29`) — reads as an availability fallback, not an importability fallback.

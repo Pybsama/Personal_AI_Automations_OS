@@ -339,7 +339,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: consistency
 - Component: validation/engine + runtime
-- Location: src/paa/runtime.py:118-124 (adapter builds `ValidationArtifact` from five keys
+- Location: src/paa/runtime.py:119-125 (adapter builds `ValidationArtifact` from five keys
   only), :933-938 (`DeterministicValidationEngine()` with no `sandbox` → `test_runner=None` at
   src/paa/validation/engine.py:212); src/paa/validation/engine.py:245-249 (`run_tests` branch), :377-398 (drift check)
 - Root cause: the adapter predates (or never grew) the two artifact fields; the engine's

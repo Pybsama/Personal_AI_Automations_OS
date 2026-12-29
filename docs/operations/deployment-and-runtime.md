@@ -26,7 +26,7 @@ live-server run still needs a pass (parity + backend verification pending).
 
 ## Runtime startup
 
-Programmatic: `Runtime.build()` (`src/paa/runtime.py:1464`):
+Programmatic: `Runtime.build()` (`src/paa/runtime.py:1440`):
 1. `Settings()` → `ensure_directories()` creates all state dirs
    (`config.py:1763`).
 2. `Database` connects + applies `schema_sqlite.sql`.
@@ -36,9 +36,9 @@ Programmatic: `Runtime.build()` (`src/paa/runtime.py:1464`):
 5. Optional backends: `_try_vector`, `_try_graph`, `_try_queue` — degrade, never
    raise (`runtime.py:1652-1675`).
 6. `_build_agents()` constructs planner, policy, worker, critic, context
-   builders, router (`runtime.py:2027`).
-7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1965`).
-8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1626`).
+   builders, router (`runtime.py:1997`).
+7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1934`).
+8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1602`).
 9. `boot_recovery()` runs `RecoveryEngine.boot_sweep()` before accepting work
    (`runtime.py:1444`).
 
@@ -50,7 +50,7 @@ FastAPI app over it (`cli/main.py:803`).
 
 - Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs via
   `runtime.run(cid)`, `ack`/`nack` (`src/paa/daemon.py:225`).
-`Daemon(runtime)` (`src/paa/daemon.py:64`):
+`Daemon(runtime)` (`src/paa/daemon.py:66`):
 - Boot recovery first, before any new work is accepted (`src/paa/daemon.py:108`).
 - Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs the
   batch's lineages concurrently via `runtime.run(cid)`, `ack`/`nack`

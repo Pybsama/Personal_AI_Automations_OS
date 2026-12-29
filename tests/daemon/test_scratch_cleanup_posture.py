@@ -51,7 +51,7 @@ async def test_startup_states_the_platform_cleanup_fallback() -> None:
     started = [
         entry
         for entry in logs
-        if entry["event"] == "daemon.started" and entry.get("loops") == 6
+        if entry["event"] == "daemon.started" and entry.get("loops") == 7
     ]
     assert len(started) == 1, logs
     note = started[0]["cleanup"]
