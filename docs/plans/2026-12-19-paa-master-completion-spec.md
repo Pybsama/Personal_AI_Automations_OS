@@ -172,7 +172,7 @@ A harness binding is not automatically T2/T3. Actual observability and containme
 
 **Status:** host and protocol exist; the full installed-package capability facade remains incomplete.
 
-**Completion (PR #70):** implemented — TokenLedger run-scoped token authority a3626cb1; call_agent/gate/policy.check served on the real paa-pipeline/1 wire 73c0036a (NOTE: the audit's cited Wave-3 SHA ef3e4d1c does not exist in repo history — 73c0036a is the in-repo anchor). Residual debt (gates — the 20261221-completion run's C-list, Wave 2): operator gate-row emission for human-gate requests → C2; bearer delivery channel + cross-restart idempotency dedup + bearer-indexed token verify → C3.
+**Completion (PR #70):** implemented — TokenLedger run-scoped token authority a3626cb1; call_agent/gate/policy.check served on the real paa-pipeline/1 wire 73c0036a (NOTE: the audit's cited Wave-3 SHA ef3e4d1c does not exist in repo history — 73c0036a is the in-repo anchor). Residual debt (gates — the 20261221-completion run's C-list, Wave 2): operator gate-row emission for human-gate requests → C2; bearer delivery channel + cross-restart idempotency dedup + bearer-indexed token verify → C3. **Production availability (#295):** `RpcPipelineHost` has no production construction site in `src/paa/` passing `token_verifier=` (`TokenLedger` is only imported by the marketplace specialist runtime), so `_verify_bearer` fails closed with `TokenAuthUnavailableError` (`-32019`) until the run door lands and wires a per-process `TokenLedger` with run-end revocation.
 
 Implement the missing operations:
 

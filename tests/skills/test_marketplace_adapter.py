@@ -211,6 +211,7 @@ class TestDispatchThroughUSA:
             {"name": "usa"},
             mode=PermissionMode.AUTO,
             sandbox=SubprocessSandbox(),
+            allow_weak_isolation=True,
         )
         assert result.ok, result.error
         assert result.output_valid

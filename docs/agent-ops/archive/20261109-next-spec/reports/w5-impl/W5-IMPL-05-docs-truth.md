@@ -21,7 +21,7 @@ deferred_dependencies: 5 one-line anchor fixes left for a central pass with
   not fixed, per brief
 out_of_scope_findings: 3 (the 5s-probe prose staleness in AGENTS.md + 4 docs —
   already filed twice by earlier runs, component-interactions.md's copy fixed
-  this wave and verified against runtime.py:79; the mid-flight docs/security
+  this wave and verified against runtime.py:80; the mid-flight docs/security
   landing at 12:41Z between my two suite runs, both green; W5-IMPL-01's 8
   blank-cite failures from this wave's source shifts — all now re-anchored
   green, verified same-content)
@@ -57,7 +57,7 @@ after review.
   `docs/security/security-model-and-trust-boundaries.md` was re-anchored by a
   sibling at **12:41:39Z**, between the two runs (my first read of its diff
   saw `sandbox/base.py:55`, `:306`, `:275`; the on-disk state minutes later
-  read `:59`, `:628`, `config.py:467`). Both runs green, so the lock held
+  read `:59`, `:628`, `config.py:468`). Both runs green, so the lock held
   across the sibling's edit; the findings below describe the post-12:41Z
   state, with the pre-landing intermediate noted where it matters.
 - **Every changed citation read on both sides.** The `+` lines of
@@ -139,7 +139,7 @@ same code (a truthful re-anchor, not a random new number).
   `:1111` (`run_within`), `:1127` (`run` as thin wrapper); `wsl_backend.py:272`,
   `docker_backend.py:1028`, `dryrun_backend.py:127` (all three `open` refusals
   — read, they refuse exactly as documented); `__init__.py:100`
-  (`get_sandbox`); `runtime.py:617` (`_acquire_sandbox`). **All truthful.**
+  (`get_sandbox`); `runtime.py:618` (`_acquire_sandbox`). **All truthful.**
   The new prose matches the implementation: the session contract (lifetime
   wall-clock not an idle timeout; refuse-at-open rather than a weaker session;
   whole-tree kill on close/cancel/breach/root death) is `base.py:491-524`'s
@@ -149,15 +149,15 @@ same code (a truthful re-anchor, not a random new number).
 - **docs/security/security-model-and-trust-boundaries.md** (sibling-owned;
   post-12:41Z state) — `validation/engine.py:238` (the hard-failure
   short-circuit — same content as HEAD's `:226`, +12 from W5-IMPL-01's
-  no-checks-run verdict block); `sandbox/base.py:59` (`class IsolationLevel`),
+  no-checks-run verdict block); `sandbox/base.py:60` (`class IsolationLevel`),
   `:98`, `:26`, `:605`+`:628` (jail pair), `:660` (`build_child_env`),
   `:338`; `ast_scanner.py:125`–`:247` (`_DEFAULT_DENIED_MODULES` →
   `_DEFAULT_SENSITIVE_PATTERNS` — same span as HEAD's 122–244), `:360`
-  (`def scan`, same content as HEAD's `:342`); `config.py:467`
+  (`def scan`, same content as HEAD's `:342`); `config.py:468`
   (`max_capture_bytes` field, default 8 MiB — the *correct* home for the
   claim). **All truthful.** The 12:41Z landing improved three anchors my
   first read had flagged (`:55`→`:59`, `:306`→`:628`, `base.py:275`→
-  `config.py:467`) — the truer set is now on disk, and both suite runs
+  `config.py:468`) — the truer set is now on disk, and both suite runs
   bracket it green.
 - **docs/modules/validation.md** — `engine.py:214` (`validate`), `:179`
   (`raise_for_verdict`), `:227` (the checks tuple), `:245` (`if
@@ -166,15 +166,15 @@ same code (a truthful re-anchor, not a random new number).
   `:360`, `:462` (`scan_or_raise`); `runtime.py:92` (`class
   CriticValidatorAdapter` — the correct cite, see finding 2), `:692` (the
   lazy import). **All truthful.**
-- **docs/data/data-lifecycle.md** — `validation/engine.py:214`, `:238`
+- **docs/data/data-lifecycle.md** — `validation/engine.py:215`, `:238`
   (both sides read, same content as HEAD's `:208`/`:226`);
   `validation/patch.py:467` (`dry_run`). **Truthful** (its `runtime.py:77`
   is a pre-existing defect, finding 2).
 - **docs/architecture/component-interactions.md** — `engine.py:191` (`class
-  DeterministicValidationEngine`), `:214`; `runtime.py:617`; and the
+  DeterministicValidationEngine`), `:214`; `runtime.py:618`; and the
   **semantic truth fix**: "Sandbox probe is bounded at 5s … `timeout=5.0`"
   became "bounded at 30s … `timeout=_SANDBOX_PROBE_BOUND_SECONDS`" — verified
-  against `runtime.py:79` (`_SANDBOX_PROBE_BOUND_SECONDS = 30.0`, landed in
+  against `runtime.py:80` (`_SANDBOX_PROBE_BOUND_SECONDS = 30.0`, landed in
   commit 1c9ffa3). The old sentence was false; the new one is true.
   **Truthful** (its `runtime.py:77` is pre-existing, finding 2).
 - **docs/backend/modules-and-services.md** — `sandbox/base.py:338` ✓;
@@ -183,7 +183,7 @@ same code (a truthful re-anchor, not a random new number).
 - **docs/glossary.md / docs/architecture/overview.md** — `base.py:605` ✓
   (glossary, the jail pair); both still cite `base.py:55` for the
   IsolationLevel claim — finding 1.
-- **docs/reviews/documentation-audit.md** — `validation/engine.py:214`,
+- **docs/reviews/documentation-audit.md** — `validation/engine.py:215`,
   `validation/patch.py:270` (`safe_relative_path`) ✓; its `:67` "5s probe"
   line is out-of-scope finding 1.
 - **docs/adr/0051-facade-and-capability-tokens.md** —
@@ -270,7 +270,7 @@ same code (a truthful re-anchor, not a random new number).
 ## 7. Out-of-scope findings (not fixed here, per brief)
 
 1. **The 5s-probe prose staleness, still live in five places.** The code says
-   30s (`runtime.py:79`, `_SANDBOX_PROBE_BOUND_SECONDS = 30.0`, landed in
+   30s (`runtime.py:80`, `_SANDBOX_PROBE_BOUND_SECONDS = 30.0`, landed in
    commit 1c9ffa3). This wave fixed component-interactions.md's copy
    (verified truthful). Still saying "5s": `AGENTS.md` ("5s probe timeout"),
    `docs/modules/storage.md:86`, `docs/operations/deployment-and-runtime.md:40`,

@@ -93,7 +93,7 @@ Evidence:
   reasons; no exclusion without a reason. This matches AGENTS.md's own rule text.
 - Citation sample (sentence vs cited line), all agree:
   - `src/paa/cli/main.py:74` → `app = typer.Typer(` (docs/modules/cli.md:10)
-  - `src/paa/cli/main.py:119` → `def status(...)` (docs/backend/overview.md:15)
+  - `src/paa/cli/main.py:120` → `def status(...)` (docs/backend/overview.md:15)
   - `src/paa/cli/main.py:145` → `return existing` inside the idempotency-key branch
     (docs/modules/ledger.md:56)
   - `src/paa/cli/main.py:225` → `def doctor() -> None:` (report §3)
@@ -101,11 +101,11 @@ Evidence:
   - `src/paa/cli/main.py:353` → `tui` (docs/architecture/repository-map.md:125)
   - `src/paa/models/base.py:906` → `async def complete_structured(` (report §3)
   - `src/paa/runtime.py:251` → `async def build(` = `Runtime.build()` (docs/backend/overview.md:23)
-  - `src/paa/ledger/store.py:144` → `return existing` (idempotency) (docs/modules/ledger.md:56)
+  - `src/paa/ledger/store.py:145` → `return existing` (idempotency) (docs/modules/ledger.md:56)
   - `src/paa/ledger/store.py:450` → `async def save_snapshot(` (docs/modules/ledger.md:75)
   - `src/paa/ledger/recovery.py:250` → `except Exception as exc:  # one bad lineage...`
     (docs/flows/workflow-03-crash-recovery.md:147)
-  - `src/paa/config.py:628` → `def _enforce_loopback(self)` (docs/modules/cli.md:50)
+  - `src/paa/config.py:630` → `def _enforce_loopback(self)` (docs/modules/cli.md:50)
 - The lock's blind spot (wrong without being broken) is acknowledged in the file itself;
   the hand-checked sample above covers it for the cited lines I read.
 - README's three test counts: NOT A FINDING. AGENTS.md documents them as approximate/stale

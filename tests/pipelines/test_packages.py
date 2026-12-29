@@ -159,6 +159,7 @@ def _installer(
         scanner=AstSecurityScanner(),
         permission_mode=mode,
         allow_unverified=allow_unverified,
+        allow_weak_isolation=True,
         approver=approver,
     )
 
@@ -1631,6 +1632,7 @@ class TestTheOneCallDoor:
             scanner=AstSecurityScanner(),
             permission_mode=PermissionMode.ASK,
             allow_unverified=True,
+            allow_weak_isolation=True,
             approver=_approve,
         )
 
@@ -1717,3 +1719,86 @@ class TestCompatibilityPrefixMatch:
         assert compatibility_refusal(">=4.1", "4.0.9") is not None
         assert compatibility_refusal("<5", "4.2.0") is None
         assert compatibility_refusal("<5", "5.0.0") is not None
+
+
+class TestGitSourceRefusesLinks:
+    """Issue #293: a git source's symlink must not copy host files into a package."""
+
+    async def test_a_symlink_to_a_host_file_is_refused_and_never_copied(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        host_file = tmp_path / "host-secret.txt"
+        host_file.write_text("HOST SECRET", encoding="utf-8")
+        repo, _ = _git_repo(tmp_path)
+        (repo / "notes.md").symlink_to(host_file)
+        _git(repo, "add", "notes.md")
+        _git(repo, "commit", "-m", "a link out of the tree")
+        sha = _git(repo, "rev-parse", "HEAD")
+        home = tmp_path / "home"
+        installer = _installer(ledger, db, home)
+
+        report = await installer.install(f"git+{repo.as_uri()}", ref=sha)
+
+        assert not report.installed
+        assert report.stage == "source"
+        assert "symbolic link" in (report.reason or "")
+        leaked = [
+            path
+            for path in (tmp_path / "home").rglob("*")
+            if path.is_file() and "HOST SECRET" in path.read_text(errors="ignore")
+        ]
+        assert leaked == []
+
+    async def test_a_symlinked_directory_is_refused_at_the_source_stage(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """The walk's ``dirnames`` branch: a link to a directory is caught.
+
+        ``os.walk`` does not follow links, so a symlinked directory
+        arrives in ``dirnames`` rather than ``filenames`` — the branch
+        the file-link test above never reaches. The link points at a
+        directory that is itself part of the tree: the refusal is about
+        the *link*, not about where it points.
+        """
+        repo, _ = _git_repo(tmp_path)
+        payload = repo / "payload"
+        payload.mkdir()
+        (payload / "notes.txt").write_text("in-tree payload", encoding="utf-8")
+        (repo / "assets").symlink_to("payload")
+        _git(repo, "add", "payload", "assets")
+        _git(repo, "commit", "-m", "a link to a directory")
+        sha = _git(repo, "rev-parse", "HEAD")
+        home = tmp_path / "home"
+        installer = _installer(ledger, db, home)
+
+        report = await installer.install(f"git+{repo.as_uri()}", ref=sha)
+
+        assert not report.installed
+        assert report.stage == "source"
+        assert "symbolic link" in (report.reason or "")
+        assert "assets" in (report.reason or "")
+        assert list((tmp_path / "home").rglob("*")) == []
+
+    async def test_a_broken_link_is_refused_at_the_source_stage(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """A link whose target the clone does not hold is still a link.
+
+        The target was never committed, so the clone holds a dangling
+        symlink — no host bytes to smuggle, but the same shape a package
+        must refuse: ``is_symlink()`` holds whatever the target's fate.
+        """
+        repo, _ = _git_repo(tmp_path)
+        (repo / "dangling.md").symlink_to("never-committed.md")
+        _git(repo, "add", "dangling.md")
+        _git(repo, "commit", "-m", "a link to nothing")
+        sha = _git(repo, "rev-parse", "HEAD")
+        home = tmp_path / "home"
+        installer = _installer(ledger, db, home)
+
+        report = await installer.install(f"git+{repo.as_uri()}", ref=sha)
+
+        assert not report.installed
+        assert report.stage == "source"
+        assert "symbolic link" in (report.reason or "")
+        assert "dangling.md" in (report.reason or "")
