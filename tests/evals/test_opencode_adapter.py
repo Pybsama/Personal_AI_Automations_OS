@@ -325,6 +325,29 @@ class TestTheLauncher:
         completed, _ws, _run, _before, _after = _spawn_launcher(tmp_path, stub)
         assert completed.returncode == 0, completed.stderr
 
+    @pytest.mark.parametrize(
+        ("banner", "expected_token"),
+        [
+            ("v2.1.333-rc1", "2.1.333"),
+            ("3.99 (build 2.1.333)", "2.1.333"),
+        ],
+    )
+    def test_the_refusal_message_quotes_the_shared_parser_token(
+        self, tmp_path, banner: str, expected_token: str
+    ) -> None:
+        # #367: decision and refusal message share parse_reported_version —
+        # no second local regex in the launcher.
+        from paa.evals.harnesses import parse_reported_version, version_in_range
+
+        assert parse_reported_version(banner) == expected_token
+        assert version_in_range(banner, "==1.19.6") is False
+        stub = write_opencode_stub(tmp_path, version=banner, mode="cooperate")
+        completed, _ws, _run, _before, _after = _spawn_launcher(tmp_path, stub)
+        assert completed.returncode == 2
+        assert f"harness version {expected_token} is outside" in completed.stderr
+        if "3.99" in banner:
+            assert "3.99" not in completed.stderr
+
     def test_the_boundary_resolves_a_relative_bin_seam_absolute(
         self, tmp_path, monkeypatch
     ) -> None:
