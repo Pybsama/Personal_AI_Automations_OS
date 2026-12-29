@@ -78,7 +78,7 @@ exists at all.
    (`ctx.call_agent`, `ctx.gate`, `ctx.policy.check`) were absent, not
    removed — making one servable is an addition and is permitted by this
    freeze; they have since been added additively within the same major
-   (`_RESHAPED_WIRE_METHODS`, `src/paa/pipelines/rpc_host.py:817`, the
+   (`_RESHAPED_WIRE_METHODS`, `src/paa/pipelines/rpc_host.py:818`, the
    interop spec's §6.2 work), which is exactly the rule this paragraph
    grants.
 
@@ -167,7 +167,7 @@ distinction is now stated in code as well as here:
   three — `completed` / `failed` / `needs_human` — and never derive it
   from the enum: the sandboxed adapter's `_RESULT_STATUSES`
   (`src/paa/pipelines/sandboxed.py:137`) is a literal, and the RPC
-  host's run-result fold (`src/paa/pipelines/rpc_host.py:1077`) refuses
+  host's run-result fold (`src/paa/pipelines/rpc_host.py:1078`) refuses
   any resolved status outside the three, naming the closed vocabulary.
   Before this amendment the sandboxed door derived its set from the enum
   (`frozenset({status.value for status in PipelineStatus})`), which is

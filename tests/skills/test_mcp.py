@@ -1573,6 +1573,56 @@ class TestAdapter:
             await adapter.discover()
 
 
+class TestMcpAnnotationRiskDerivation:
+    """Issue #271: MCP tool risk_profile derives from ToolAnnotations fail-closed."""
+
+    @pytest.mark.parametrize(
+        ("annotations", "expected"),
+        [
+            ({"destructiveHint": True}, 0.95),
+            ({"destructiveHint": True, "readOnlyHint": True}, 0.95),
+            ({"readOnlyHint": True, "destructiveHint": False}, 0.50),
+            ({"readOnlyHint": True}, 0.50),
+            ({"readOnlyHint": False, "destructiveHint": False}, 0.90),
+            ({"openWorldHint": True}, 0.90),
+            ({}, 0.90),
+            (None, 0.90),
+            ("not-a-dict", 0.90),
+            ({"readOnlyHint": "true"}, 0.90),
+            ({"readOnlyHint": 1}, 0.90),
+            ({"destructiveHint": "false", "readOnlyHint": True}, 0.90),
+            ({"destructiveHint": None}, 0.90),
+            ({"destructiveHint": True, "idempotentHint": "invalid"}, 0.95),
+            ({"readOnlyHint": True, "destructiveHint": None}, 0.90),
+            ({"readOnlyHint": True, "idempotentHint": 1}, 0.90),
+            ({"readOnlyHint": True, "openWorldHint": "yes"}, 0.90),
+            ({"readOnlyHint": True, "openWorldHint": True}, 0.50),
+        ],
+    )
+    def test_risk_profile_from_annotations(
+        self, annotations: object, expected: float
+    ) -> None:
+        from paa.skills.adapters.mcp import _risk_profile_from_annotations
+
+        assert _risk_profile_from_annotations(annotations) == pytest.approx(expected)
+
+def test_a_line_longer_than_the_cap_with_no_newline_ends_the_session() -> None:
+    """Issue #278: an agent that streams without a newline cannot grow the buffer.
+
+    The cap is the 4 MiB content cap the client already applies to a
+    Content-Length body. Past it the read raises, so the read loop fails the
+    session instead of buffering forever.
+    """
+    from paa.skills.adapters.mcp import MCPClient
+
+    client = object.__new__(MCPClient)
+    client._buffer = bytearray(b"x" * (4 * 1024 * 1024 + 1))
+    client._cl_state = None
+    client._cl_length = 0
+    with pytest.raises(ConnectionError):
+        client._next_payload()
+
+
 def test_dispatch_survives_unhashable_ids_and_hostile_numbers() -> None:
     """A malformed reply must not end the MCP read loop (issue #277).
 

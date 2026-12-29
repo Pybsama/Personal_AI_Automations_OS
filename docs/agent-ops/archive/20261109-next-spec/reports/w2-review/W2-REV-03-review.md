@@ -47,7 +47,7 @@ here is the code as I first read it, claim by claim, with only blind evidence.
 - **Head ordering** [VERIFIED src/paa/agents/orchestrator.py:323-334, tests/ledger/test_mandate.py:504-509] —
   `MANDATE_GRANTED` (discriminator `mandate`) precedes `TASK_REQUESTED`; `mandate=None` in
   `TaskRequest` emits nothing, pinned by `test_no_mandate_means_no_head_event`.
-- **Forge resistance** [VERIFIED src/paa/api/schemas.py:32-48, src/paa/api/app.py:324-351] — no
+- **Forge resistance** [VERIFIED src/paa/api/schemas.py:33-48, src/paa/api/app.py:330-357] — no
   `policy_version` field exists in the schema; `_mandate_from_body` stamps it from
   `runtime.settings.policy`. [RAN live forge probe below]
 - **Counting honesty** [VERIFIED src/paa/ledger/mandate.py:318-335] — three separate counters;
@@ -71,7 +71,7 @@ All 14 impl-report claims checked against code/execution; 0 unsupported or false
 | 4 | "ruff 0" → [RAN `ruff check src tests` → All checks passed, EXIT=0] |
 | 5 | "mypy 3 pre-existing" → [RAN `mypy src` → exactly 3 errors, all `sandbox/subprocess_backend.py:548` Windows `os.killpg`-family stubs, EXIT=1 as-baseline; 0 in any mandate file] |
 | 6 | "conventions 34" (after ORCH docs sweep) → [RAN `pytest tests/conventions -q` → 34 passed, EXIT=0] |
-| 7 | "getattr fallback until config field lands" → closed by `4dbcc68` [VERIFIED src/paa/config.py:378-382 `require_explicit_mandate: bool = False`; mandate.py:228 `return policy.require_explicit_mandate` — getattr gone] |
+| 7 | "getattr fallback until config field lands" → closed by `4dbcc68` [VERIFIED src/paa/config.py:379-383 `require_explicit_mandate: bool = False`; mandate.py:228 `return policy.require_explicit_mandate` — getattr gone] |
 | 8 | "3 integration tests break by design" → closed by `4dbcc68` [RAN `pytest tests/integration/test_end_to_end.py -q` → 18 passed, EXIT=0; mandate head pinned at :54/:70, lockdown test now supplies explicit mandate :220-225] |
 | 9 | "~50 doc cites broken" → closed [RAN conventions 34/34] |
 | 10 | "mandate_at_head / goldens v1" → [VERIFIED tests/ledger/test_mandate.py:136-189 exact-dict goldens; ADR-0046:118-127 contract matches — ADR says `scope` without inner keys, producer's `{workspace, permission_mode, budget}` is a consistent additive inner shape, pinned by goldens] |
