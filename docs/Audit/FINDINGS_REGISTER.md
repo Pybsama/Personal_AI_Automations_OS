@@ -32,8 +32,6 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-16-02 (merged alias — see canonical) | High | security / policy | coder pipeline door (cli/pipeline.py) +  | src/paa/cli/pipeline.py:587 (`ToolPermissionPolicy(mode=resolved_mode)`); src/pa | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-17-01 (merged alias — see canonical) | High | correctness / docs | cli (doctor) + models wiring (cross-ref  | src/paa/cli/main.py:670-688 (doctor key check `os.environ.get(name) or dotenv_va | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-17-02 | High | correctness / reliability | cli/acp.py + acp/client.py | src/paa/cli/acp.py:198-219 (`acp.close()` only on the success path, outside any  | confirmed | CONFIRMED (agent-27) | OPEN |
-| F-18-01 | High | correctness / security | paa.tui (dashboard runner + dispatcher) | src/paa/tui/runner.py:812 (`approved: bool | None = decision == "y"` | confirmed | CONFIRMED (agent-27) | OPEN |
-| F-18-02 | High | consistency / broken core workflow | paa.tui.chat.wiring / paa.chat.service | src/paa/tui/chat/wiring.py:131-175 (`ChatWiring.from_runtime` has no `extensions` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-18-01 | High | correctness / security | paa.tui (dashboard runner + dispatcher) | src/paa/tui/runner.py:38 (`approved: bool | None = args.get("approved") == "y"` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-18-02 | High | consistency / broken core workflow | paa.tui.chat.wiring / paa.chat.service | src/paa/tui/chat/wiring.py:131-184 (`ChatWiring.from_runtime` has no `extensions` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-19-01 | High | consistency / dead-code-in-production | src/paa/observability/metrics.py; runtim | src/paa/observability/metrics.py:98-212 (declarations); src/paa/runtime.py:703 ( | confirmed | CONFIRMED (agent-27) | OPEN |
@@ -112,8 +110,6 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-13-05 (merged alias — see canonical) | Medium | observability / consistency | models/router, models/base | `src/paa/models/router.py:129-143` (`ProviderUsage`, "consumed by the observabil | confirmed | not individually verified | OPEN |
 | F-13-06 | Medium | security / privacy | models/registry, models/__init__ | `src/paa/models/__init__.py:136-153` (fast paths pass `settings.local_base_url`  | confirmed | not individually verified | OPEN |
 | F-14-02 | Medium | security | skills (usa/secrets/native) | src/paa/skills/usa.py:119-125; src/paa/skills/secrets.py:468-495 (checks only `Pe | confirmed | not individually verified | OPEN |
-| F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:100-207 (132–145 same-version no-op; 184–200 in-place | confirmed | not individually verified | OPEN |
-| F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:855-865 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
 | F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:127-253 (163–190 same-version content-compare, rewrite on change; 229–245 in-place | confirmed | not individually verified | OPEN |
 | F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:834-834 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
 | F-14-05 | Medium | robustness | skills/adapters/mcp (client) | src/paa/skills/adapters/mcp.py:358 (`self._buffer += chunk`, no cap); 350–412 (` | confirmed | not individually verified | OPEN |
@@ -199,7 +195,6 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-02-06 | Low | consistency | thread/engine + thread/journal | src/paa/thread/engine.py:570-582 (journal `segment_started` → `open_segment` → ` | confirmed | not individually verified | OPEN |
 | F-02-08 | Low | consistency | agents/orchestrator | src/paa/agents/orchestrator.py:646-669 (`STATE_ROLLBACK_TRIGGERED`, `attempt=0`, | confirmed | not individually verified | OPEN |
 | F-02-09 (merged alias — see canonical) | Low | correctness | agents/policy | src/paa/agents/policy.py:208 (`self._rule_cache: … | None = None`), 267–278 (`_l | confirmed | not individually verified | OPEN |
-| F-02-10 | Low | consistency (migration edge) | agents/orchestrator | src/paa/agents/orchestrator.py:1417-1433 (release emits `attempt=state.attempts`,  | likely | not individually verified | OPEN |
 | F-02-10 | Low | consistency (migration edge) | agents/orchestrator | src/paa/agents/orchestrator.py:848-863 (release emits `attempt=state.attempts`,  | likely | not individually verified | OPEN |
 | F-02-11 | Low | improvement | thread/handoff + cli/thread | src/paa/thread/handoff.py:298-323 (`read_packet`) and docstring claim at 8–11 (" | confirmed | not individually verified | OPEN |
 | F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:485-509 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |

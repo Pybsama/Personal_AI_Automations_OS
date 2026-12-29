@@ -40,8 +40,7 @@ The `TaskProjection.phase` becomes `AWAITING_HUMAN`; `is_resumable` is
 | Event | Payload | File |
 |---|---|---|
 | `AWAITING_HUMAN_ATTESTATION` | `{reason, vacant_slots?}` | `src/paa/agents/orchestrator.py:1079` (the `open_gate` emit) |
-| `HUMAN_GATE_CLEARED` | `{resume_phase, note, gate, gate_role}` | `src/paa/agents/orchestrator.py:1270` |
-| `HUMAN_GATE_REJECTED` | `{resume_phase, note, gate, gate_role}` | `src/paa/agents/orchestrator.py:1270` |
+| `HUMAN_GATE_REJECTED` | `{resume_phase, note, gate, gate_role}` | `src/paa/agents/orchestrator.py:1445` |
 
 ## Clearing the gate (external only)
 
@@ -49,7 +48,7 @@ The `TaskProjection.phase` becomes `AWAITING_HUMAN`; `is_resumable` is
 note=None)` (`src/paa/agents/orchestrator.py:1189`):
 1. `project()`; raises `PaaError` if phase is not `AWAITING_HUMAN` (`src/paa/agents/orchestrator.py:1248`).
 2. Emit `HUMAN_GATE_CLEARED` (approved) or `HUMAN_GATE_REJECTED` (rejected)
-   with `{resume_phase, note, gate, gate_role}` (`src/paa/agents/orchestrator.py:1270`).
+   with `{resume_phase, note, gate, gate_role}` (`src/paa/agents/orchestrator.py:1445`).
 3. Re-project the lineage: an approved clear resumes at `resume_phase`
    (`PLANNING` for the context gate, `EXECUTING` for the policy gate); a
    rejection lands in `BLOCKED`, which is terminal.
@@ -141,7 +140,7 @@ sequenceDiagram
 | Gate cleared on non-parked task | `PaaError` "task is not awaiting human attestation" → API 409 | `src/paa/agents/orchestrator.py:1248`, `api/app.py:271` |
 | Recovery encounters AWAITING_HUMAN | `PARKED_HUMAN`; left across restart | `recovery.py:1157` |
 | Automated path tries to clear | Not possible — no internal caller | `src/paa/agents/orchestrator.py:1189` |
-| Re-queue after a clear fails | Logged (`orchestrator.gate_requeue_failed`), non-fatal; the release is durable and the next boot sweep re-derives the message | `src/paa/agents/orchestrator.py:1368` |
+| Re-queue after a clear fails | Logged (`orchestrator.gate_requeue_failed`), non-fatal; the release is durable and the next boot sweep re-derives the message | `src/paa/agents/orchestrator.py:1543` |
 
 ## Persistence
 

@@ -89,11 +89,10 @@ flowchart TD
 | `Database` (`storage/relational/database.py:111`) | Async SQLite access layer; single writer + read pool; WAL | `Database.connect()` (`storage/relational/database.py:168`) | `aiosqlite`, `sqlite3` | Nearly every storage-writing/reading module | Creates/mutates `paa.db`; applies schema on connect |
 | `StrategicPlanner` (`agents/reasoning.py:109`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:125`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
 | `PolicyRiskAgent` (`agents/policy.py:141`) | Deterministic risk gate; no model consulted | `PolicyRiskAgent.handle()` (`policy.py:192`) | `Database` (policy rules), vector store + embedder (anti-goals), `PolicySettings` | Orchestrator (`_check_policy`) | Reads `hot_serving_policy_rules`; returns verdict dict |
-| `CriticReviewer` (`agents/reasoning.py:194`) | Reviews worker output; deterministic validation first, model second | `CriticReviewer.handle()` (`reasoning.py:229`) | `ModelLike`, `DeterministicValidationEngine` | Orchestrator (`_critique`) | Returns verdict (`PASS`/`FAIL_REJECT_RETRY`/`FAIL_ESCALATE`) |
 | `PlannerContextBuilder` / `WorkerContextBuilder` (`agents/context_agents.py:457`, `:506`) | Build context packets (planner: all domains, dispatched at hydrate; worker: narrative blocked, dispatched by the execute stage before each step — the packet rides the worker's sandbox env as `PAA_WORKER_CONTEXT`) | `.handle()` | `Database`, vector, graph, embedder, `BoundedContextGatherer` | Orchestrator (`_hydrate`) for the planner builder; the built-in execute stage (`_execute_steps`) before each step for the worker builder | Read-only fetches; a best-effort `touch_recalled` write advances the facts a packet delivered |
 | `CriticReviewer` (`agents/reasoning.py:291`) | Reviews worker output; deterministic validation first, model second | `CriticReviewer.handle()` (`reasoning.py:318`) | `ModelLike`, `DeterministicValidationEngine` | Orchestrator (`_critique`) | Returns verdict (`PASS`/`FAIL_REJECT_RETRY`/`FAIL_ESCALATE`) |
 | `WorkerCell` (`agents/reasoning.py:541`) | Executes one plan step inside a sandbox; a step's declared `subtasks` ride `Agent.delegate` (#402) | `WorkerCell.handle()` (`src/paa/agents/reasoning.py:584`) | `Sandbox` backend, `SandboxSpec`, `Agent.delegate` → `mediate_delegation` | Orchestrator (`_execute_steps`) | Runs sandboxed process; returns patch/stdout; produces delegations |
-| `WorkerCell` (`agents/reasoning.py:413`) | Executes one plan step inside a sandbox | `WorkerCell.handle()` (`src/paa/agents/reasoning.py:602`) | `Sandbox` backend, `SandboxSpec` | Orchestrator (`_execute_steps`) | Runs sandboxed process; returns patch/stdout |
+| `WorkerCell` (`agents/reasoning.py:443`) | Executes one plan step inside a sandbox | `WorkerCell.handle()` (`src/paa/agents/reasoning.py:602`) | `Sandbox` backend, `SandboxSpec` | Orchestrator (`_execute_steps`) | Runs sandboxed process; returns patch/stdout |
 | `PlannerContextBuilder` / `WorkerContextBuilder` (`agents/context_agents.py:457`, `:506`) | Build context packets (planner: all domains, dispatched at hydrate; worker: narrative blocked, registered but never dispatched by the execute stage — a worker gets its step only) | `.handle()` | `Database`, vector, graph, embedder, `BoundedContextGatherer` | Orchestrator (`_hydrate`) for the planner builder; the worker builder is delegation-addressable only | Read-only fetches; no writes |
 | `BoundedContextGatherer` (`context/gatherer.py`) | Enforces hard token ceiling on context packet | `compile()` | `TokenBudget`, `CharEstimator` | Context builders | Pure computation; no persistence |
 | `EscalatingModelRouter` (`models/router.py:179`) | Local-first routing with explicit, logged escalation to frontier | `complete()` / `complete_structured()` | Local provider, optional frontier provider, `LedgerStore` | `RouterModelAdapter` (via agents) | Writes `MODEL_ESCALATED` ledger event before frontier call |
@@ -114,7 +113,7 @@ flowchart TD
 
 ```
 CLI `paa submit` (cli/main.py:244)
-  → Runtime.submit() (runtime.py:703)
+  → Runtime.submit() (runtime.py:735)
     → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:439)
       → LedgerStore.append(TASK_REQUESTED) (ledger/store.py:145)
       → LedgerStore.append(TASK_QUEUED)
@@ -191,7 +190,7 @@ paa agent "prompt" (cli/coder.py:44)
         → confirm callback on ASK (loop.py:231)
         → tool.run() → build_runtime_tools tool (runtime_tools.py)
           → e.g. submit_task → Runtime.submit() (runtime.py:703)
-          → e.g. run_task → Runtime.run() (runtime.py:838)
+          → e.g. run_task → Runtime.run() (runtime.py:881)
         → HookRegistry.fire(POST_TOOL_USE)
 ```
 
@@ -246,8 +245,7 @@ paa agent "prompt" (cli/coder.py:44)
 | Change `canonical_json` serialization | Breaks the hash chain; all existing `event_hash` values invalid (data migration) (`src/paa/ledger/events.py:41`) |
 | Remove `Database` single write lock | Concurrent appends could collide on `uq_ledger_version` (`ledger/store.py:12`) |
 | Make policy model-driven | Violates the "no model in control path / security loop" guarantee (`policy.py:7`) |
-| Remove sandbox from WorkerCell | Worker would execute on host; loses containment (`reasoning.py:646`) |
-| Remove sandbox from WorkerCell | Worker would execute on host; loses containment (reasoning.py:556-575) |
+| Remove sandbox from WorkerCell | Worker would execute on host; loses containment (reasoning.py:557-557) |
 | Delete `system_state_correlation_head` | Recovery would have to scan the full ledger instead of open lineages (`ledger/store.py:379`) |
 | Change `TERMINAL_EVENTS` | Recovery sweep would either re-process finished tasks or abandon in-flight ones (`core/types.py:273`) |
 

@@ -10,8 +10,6 @@ outcome through the backend. It reflects the actual execution order in
 |---|---|---|
 | `paa submit "goal"` | `cli/main.py:244` | `submit` → `Runtime.submit()` |
 | `paa run <id>` | `cli/main.py:358` | `run` → `Runtime.run()` |
-| API `POST /tasks` (`?run=true`) | `api/app.py:206` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
-| API `POST /tasks` (`?run=false`) | `api/app.py:206` | Submit + queue only; daemon drains later |
 | API `POST /tasks` (`?run=true`) | `api/app.py:226` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
 | API `POST /tasks` (`?run=false`) | `api/app.py:226` | Submit + queue only; daemon drains later |
 | Daemon dispatch loop | `daemon.py:180` | `_claim_and_run()` → `Runtime.run(cid)` |

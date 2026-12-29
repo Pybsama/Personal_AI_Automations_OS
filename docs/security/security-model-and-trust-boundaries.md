@@ -162,7 +162,6 @@ backend.py` `_read_capped`).
 | Host ↔ sandbox | Workspace jail, env allowlist, AST scan, memory/timeout caps | Yes (sandbox/) |
 | Agent ↔ model | `ModelLike` protocol; router mediates escalation | Yes (models/) |
 | Runtime ↔ external network | Default-deny network (`allow_network=False`); LOCKDOWN severance | Partially (subprocess cannot enforce network; policy + AST scan cover it) |
-| User ↔ API | Loopback bind enforced at startup | Yes (config.py:1553) |
 | MCP client ↔ server | Stdio spawn pipe is the trust boundary when token env is unset; non-stdio transports fail closed without a token | Yes (src/paa/mcp/server.py) |
 | User ↔ API | Loopback bind enforced at startup | Yes (config.py:1651) |
 | Ledger ↔ tampering | Hash chain, verify_chain | Yes (ledger/) |

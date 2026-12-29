@@ -10,7 +10,7 @@ evidence:
 
 | Original finding | Now | Evidence |
 |---|---|---|
-| Pipeline selection — Unsupported | **Working** | Explicit, mandate-scoped selection at the core door: `Runtime.submit(pipeline=...)` validates through `registry.select` before any event is emitted (`src/paa/runtime.py:703`), the choice rides the `TASK_REQUESTED` payload, and `Runtime.run` reads it back from the lineage to dispatch (`src/paa/runtime.py:838`); `paa pipeline run` (`src/paa/cli/pipeline.py:249`) and the chat console select through the same registry. |
+| Pipeline selection — Unsupported | **Working** | Explicit, mandate-scoped selection at the core door: `Runtime.submit(pipeline=...)` validates through `registry.select` before any event is emitted (`src/paa/runtime.py:703`), the choice rides the `TASK_REQUESTED` payload, and `Runtime.run` reads it back from the lineage to dispatch (`src/paa/runtime.py:881`); `paa pipeline run` (`src/paa/cli/pipeline.py:249`) and the chat console select through the same registry. |
 | Pipeline registry — Unsupported | **Working** | `PipelineRegistry` (`src/paa/pipelines/registry.py:393`) scans builtins, the operator's local manifests, and the installer's staged packages; selection refuses unknown names and out-of-scope ones (`src/paa/pipelines/registry.py:541`). |
 | Stable pipeline abstraction — Design-only | **Working** | `src/paa/pipelines/` ships the base vocabulary, the built-in strategy over the frozen facade, the call journal, tighten-only overlays, and the six-check conformance standard. |
 | Declarative stage composition — Design-only | **Working** | Declarations with slots/params/limits plus tighten-only overlays (ADR-0052); `paa pipeline inspect` renders what a declaration says. |
