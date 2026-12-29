@@ -185,8 +185,25 @@ def _git_items(git: Any, workspace: str) -> tuple[Item, Item]:
 _VERSION_FLAGS: frozenset[str] = frozenset({"--version", "-V"})
 
 
-def _is_version_invocation(harness_argv: list[str]) -> bool:
-    """True when the recorded command itself asked the binary for its version."""
+#: The longest ``X.Y.Z`` token item 5 will quote. The shared parser's
+#: ``\d+`` is unbounded and reads streams capped only at
+#: ``max_capture_bytes`` (1 MiB by default), so a "banner" that is a
+#: megabyte of digits would otherwise ride into a one-line report whole;
+#: no version component the parser has ever met is longer than a
+#: Windows build number, and a token past this is not a version.
+_OBSERVED_VERSION_MAX = 64
+
+
+def _is_version_invocation(harness_argv: list[object]) -> bool:
+    """True when the recorded command itself asked the binary for its version.
+
+    ``harness_argv`` is ``list[object]``, not ``list[str]``: the record
+    summary's ``harness`` field is read as raw JSON (:func:`read_summary`
+    checks the schema tag, not the field shapes), so an element can be
+    anything. Only a *string* element is compared — a set lookup on an
+    unhashable element raises, and a hostile summary must render, not
+    traceback (the :func:`_load_observe_bundle` posture).
+    """
     args = harness_argv[1:]
     if not args:
         return False
@@ -195,13 +212,13 @@ def _is_version_invocation(harness_argv: list[str]) -> bool:
     for arg in args:
         if arg == "--":
             break
-        if arg in _VERSION_FLAGS:
+        if isinstance(arg, str) and arg in _VERSION_FLAGS:
             return True
     return False
 
 
 def _harness_version_label(
-    harness_argv: list[str],
+    harness_argv: list[object],
     outcome: RecordOutcome,
     bundle: ObserveBundle | None,
 ) -> str:
@@ -211,7 +228,9 @@ def _harness_version_label(
     arbitrary session logs:
     - a version-query invocation (``--version``, ``-V``, or ``version``)
       that exited 0 with a parseable ``X.Y.Z`` token reports
-      ``observed version <X.Y.Z>``;
+      ``observed version <X.Y.Z>`` — only the parser's token reaches the
+      report, never the raw banner, and a token longer than
+      :data:`_OBSERVED_VERSION_MAX` is refused as no version;
     - a version-query invocation whose exit failed or whose output held no
       parseable ``X.Y.Z`` token reports ``version could not be determined``;
     - any other wrapped command keeps ``version unclaimed``.
@@ -232,6 +251,8 @@ def _harness_version_label(
     try:
         observed = parse_reported_version(output)
     except ValueError:
+        return "version could not be determined"
+    if len(observed) > _OBSERVED_VERSION_MAX:
         return "version could not be determined"
     return f"observed version {observed}"
 
