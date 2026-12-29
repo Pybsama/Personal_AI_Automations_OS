@@ -58,7 +58,7 @@ NEED note instead), MINOR/NITs, hand-built-plan revalidation
   `Path("*.txt")` canonicalises as a literal in-workspace path, so no
   jail layer catches the metacharacter — the check is missing at the
   boundary, not inside it.
-- **MAJOR-1.** [VERIFIED `src/paa/validation/patch.py:588-590`]
+- **MAJOR-1.** [VERIFIED `src/paa/validation/patch.py:589-590`]
   `wants_trailing = had_trailing_newline or action is CREATE`, then
   `if any(h.new_no_newline): wants_trailing = False`. For MODIFY the
   new side's own trailer is never consulted: overwriting `b""` or

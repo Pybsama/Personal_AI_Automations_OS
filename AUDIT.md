@@ -15,7 +15,7 @@ Automated multi-agent audit of the full source tree (`src/paa`, tests, deploy/co
 ## Results
 
 - Raw findings across all agents: **723**
-- Unique (deduplicated) findings: **673
+- Unique (deduplicated) findings: **673**
   - CRITICAL: 4
   - HIGH: 69
   - MEDIUM: 211
@@ -24,7 +24,7 @@ Automated multi-agent audit of the full source tree (`src/paa`, tests, deploy/co
 ## Critical findings (all fixed)
 
 - `src/paa/coder/git_integrity.py:197` — integrity gate blind past 64 KB of probe output (host-side command-execution bypass)
-- `src/paa/tui/chat/widgets.py:327` — assistant replies never render: `_measure`'s cached-strips branch ignores text changes
+- `src/paa/tui/chat/widgets.py:328` — assistant replies never render: `_measure`'s cached-strips branch ignores text changes
 - `src/paa/tui/runner.py:778-789` — any display command or a blank line crashes the whole TUI (`_execute` raises for STATUS/LEDGER/DOCTOR/IGNORE)
 - `src/paa/validation/ast_scanner.py:614` — `import os.path` alias mangling defeats all `os.*` denied-attribute rules
 
@@ -40,8 +40,8 @@ Automated multi-agent audit of the full source tree (`src/paa`, tests, deploy/co
 - `src/paa/agents/reasoning.py:451` — WorkerCell sandbox workspace reads a metadata key nobody ever sets; jail silently becomes the host process CWD
 - `src/paa/agents/specialists/coding.py:121` — specialist's model call drops all routing context, breaking escalation policy and audit attribution
 - `src/paa/cli/acp.py:191` — `acp.close()` skipped on every error path: spawned agent leaks as an orphan process
-- `src/paa/cli/pipeline.py:581` — `--yes` never reaches the coder facade; every ASK-gated tool call is silently auto-denied
-- `src/paa/coder/fs_write_tools.py:527` — apply_patch reads protected files and leaks a content-match oracle before the protected-path check
+- `src/paa/cli/pipeline.py:582` — `--yes` never reaches the coder facade; every ASK-gated tool call is silently auto-denied
+- `src/paa/coder/fs_write_tools.py:528` — apply_patch reads protected files and leaks a content-match oracle before the protected-path check
 - `src/paa/coder/model_adapter.py:188` — crash-recovery note (`role: "system"`) is silently dropped from the model's window
 - `src/paa/coder/permissions.py:89` — allow-rule glob tail lets shell process substitution and redirection through, so a scoped allow authorizes arbitrary chained execution
 - `src/paa/coder/pipeline.py:174` — the coder pipeline facade path reintroduces the PLAN-mode exemption for the mutating runtime tools that `CoderAgent.build` fixed
@@ -58,7 +58,7 @@ Automated multi-agent audit of the full source tree (`src/paa`, tests, deploy/co
 - `src/paa/marketplace/package.py:251` — content-hash framing is ambiguous: two different payloads share one hash, defeating the tamper-detection claim
 - `src/paa/marketplace/package.py:386` — non-UTF-8 `.py` is scanned as an empty source, silently bypassing the installer's AST gate
 - `src/paa/marketplace/registry_client.py:414` — LocalDirectoryRegistry.fetch can serve a different package/version than requested
-- `src/paa/mcp/protocol.py:241` — one frame >64 KiB kills the whole MCP session (readline limit overrun unhandled)
+- `src/paa/mcp/protocol.py:242` — one frame >64 KiB kills the whole MCP session (readline limit overrun unhandled)
 - `src/paa/mcp/server.py:937` — memory_remember "degrade-never-raise" path crashes with KeyError('id') on every call
 - `src/paa/memory/creator.py:1350` — claimed signals stranded in `processing` forever; module docstring claims the opposite
 - `src/paa/memory/decay.py:201` — keyset sweep's first page uses `cursor=""` sentinel, which fails on the Postgres substrate (UUID ids), so the decay sweep never runs there
@@ -68,7 +68,7 @@ Automated multi-agent audit of the full source tree (`src/paa`, tests, deploy/co
 - `src/paa/models/base.py:694` — model-layer validator silently drops boolean schemas (`items: false`, `anyOf: [false]`) and `additionalProperties: false` without `propertie
 - `src/paa/models/registry.py:345` — `tier` override silently ignored for the `ollama` kind; escalation audit reports a remote provider as local
 - `src/paa/models/registry.py:357` — `.env` credentials silently unsupported for `anthropic`/`gemini` kinds (default escalation route broken on laptop installs)
-- `src/paa/observe/observer.py:294` — git_after ignores every git exit code; a failed `git status`/`git diff` is reported as a "clean worktree"
+- `src/paa/observe/observer.py:296` — git_after ignores every git exit code; a failed `git status`/`git diff` is reported as a "clean worktree"
 - `src/paa/pipelines/packages.py:1319` — installed-package staging traverses paths via an unvalidated declaration name/version
 
 The complete machine-readable ledger of all 673 deduplicated findings is in

@@ -23,7 +23,13 @@ from typing import Any
 
 import pytest
 
-from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult
+from paa.agents.base import (
+    Agent,
+    AgentContext,
+    AgentMessage,
+    AgentResult,
+    MessageType,
+)
 from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
 from paa.agents.policy import PolicyRiskAgent
 from paa.agents.reasoning import WorkerCell
@@ -36,6 +42,13 @@ from paa.core.types import (
     PermissionMode,
 )
 from paa.ledger.events import LedgerEvent, compute_idempotency_key
+from paa.ledger.mandate import (
+    Mandate,
+    MandateBasis,
+    PolicyVersion,
+    RequesterAsserted,
+    Scope,
+)
 from paa.ledger.replay import TaskPhase, project
 from paa.ledger.store import LedgerStore
 from paa.sandbox.dryrun_backend import DryRunSandbox
@@ -1775,6 +1788,186 @@ class TestExternalPrelaunchBudgetRelease:
         assert settled.charged_steps == 0
         assert ledger.remaining == 5
 
+
+class _DelegatingWorker(Agent):
+    """The pipeline's worker stage: delegate to one internal child.
+
+    The line after the ``delegate`` await is the parent-side probe of the
+    cancellation test — it must never run when the run task is cancelled
+    mid-delegation, and a swallowed cancellation would run it.
+    """
+
+    role = AgentRole.WORKER
+    can_delegate = True
+
+    def __init__(self, target: str) -> None:
+        super().__init__(name="delegating-worker")
+        self._target = target
+        self.after_delegation_ran = False
+
+    async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
+        result = await self.delegate(
+            self._target, MessageType.DELEGATION, {"goal": "child work"}, ctx
+        )
+        self.after_delegation_ran = True
+        return result
+
+
+class _BlockedChild(Agent):
+    """The internal child the worker delegates to: enter, then hang.
+
+    ``handle`` sets ``entered`` — the run has reached the child, so the
+    cancellation point is deterministic — and captures the lineage's
+    step-budget :class:`~paa.agents.budget.BudgetLedger` while the
+    orchestrator still holds it. ``run()``'s ``finally`` discards the
+    lineage's dispatch state as the ``CancelledError`` unwinds, so a test
+    that waits for the cancellation to surface and then reads
+    ``orchestrator._budget_ledgers`` reads an emptied dict: the reference
+    to the ledger object is what the reviewer's probe held, and the row it
+    reconciled is readable from the object after the fact.
+    """
+
+    role = AgentRole.WORKER
+
+    def __init__(self, entered: asyncio.Event) -> None:
+        super().__init__(name="blocked-child")
+        self._entered = entered
+        self.calls = 0
+        self.budget_ledger: Any = None
+
+    async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
+        self.calls += 1
+        self._entered.set()
+        self.budget_ledger = self._orchestrator._budget_ledgers[ctx.correlation_id]
+        await asyncio.Event().wait()  # never set: cancelled instead
+        return AgentResult.success({"never": True})
+
+
+class TestRunTaskCancellation:
+    """Issue #321's acceptance scenario, end to end through ``run()``.
+
+    The PR's adapter-level suite pins that
+    ``InternalPythonAgentAdapter.invoke`` re-raises
+    ``asyncio.CancelledError`` instead of minting a CANCELLED result. This
+    test pins that the re-raise survives the chain it exists for — the
+    adapter's raise, ``_invoke_internal_child``'s re-raise,
+    ``mediate_delegation``'s sync-only ``finally`` releases, ``Agent.run``'s
+    ``except Exception`` policy (a ``CancelledError`` is a
+    ``BaseException``, so it passes today), the builtin pipeline, and
+    ``ChiefOrchestrator.run``'s ``except PaaError`` — so cancelling the
+    top-level run task reaches the caller, runs no later parent step or
+    sibling, and releases the delegation's concurrency and budget
+    reservations. A broad ``except BaseException`` or swallowed cleanup
+    introduced anywhere in that chain would re-swallow the cancellation
+    with no red test: that is the bug class #321 was filed against, and
+    this is the red test.
+    """
+
+    async def test_cancelling_the_run_task_reaches_the_caller_and_releases(
+        self, ledger: LedgerStore
+    ) -> None:
+        entered = asyncio.Event()
+        child = _BlockedChild(entered)
+        worker = _DelegatingWorker("blocked-child")
+        critic = _FakeAgent(AgentRole.CRITIC, {"verdict": "PASS", "findings": []})
+        orch = _orchestrator(ledger, worker=worker, critic=critic)
+        orch.register(child)
+
+        request = TaskRequest(goal="delegate then hang", modality=ComplexityModality.MAX)
+        # The grant carries a step budget, so the delegation reserves from
+        # a BudgetLedger the test can read back, and allows the second-level
+        # delegation the pipeline's worker stage performs (the worker runs
+        # on ``agent_ctx.child()``, so the child it delegates to is depth
+        # 2 — a grant that did not affirmatively allow children to spawn
+        # refuses DELEGATION_DEPTH_EXCEEDED).
+        request.mandate = Mandate(
+            requester_asserted=RequesterAsserted(kind="cli", id="test"),
+            basis=MandateBasis.EXPLICIT,
+            policy_version=PolicyVersion(sha256="0" * 64, label="auto"),
+            scope=Scope(
+                budget=5,
+                delegated_write_domains=["workspace"],
+                spawn_children=True,
+                max_delegation_depth=2,
+                resume_policy="park",
+            ),
+        )
+        cid = await orch.submit(request)
+
+        task = asyncio.create_task(orch.run(cid))
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        assert child.calls == 1  # the internal child is the thing blocked
+
+        task.cancel()
+
+        # (a) The cancellation reaches run()'s caller — not a TaskOutcome
+        # failure. This is the assertion the pre-fix adapter broke: it
+        # returned a CANCELLED result up the chain, the parent ran on past
+        # the cancelled delegation, and the caller never learned it was
+        # cancelled. The wait is bounded because the pre-fix behaviour in
+        # this scenario was worse than a wrong answer: after swallowing the
+        # cancellation the run parked forever inside ``_pipeline.run`` — an
+        # unbounded ``await task`` would turn a regression into a hung
+        # suite instead of this named failure.
+        done, _pending = await asyncio.wait({task}, timeout=10.0)
+        assert task in done, "the cancelled run task never surfaced within 10s"
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # (b) Nothing ran after the delegation: the parent's own code past
+        # the await never executed, the critic never ran, and the journal's
+        # last row is the child's dispatch. The exact-trace discipline of
+        # this file is the point here: a swallowed cancellation that let
+        # the pipeline continue would journal CRITIQUE_CONCLUDED,
+        # EXECUTION_COMPLETED, MUTATION_COMMITTED — and fail this list.
+        assert worker.after_delegation_ran is False
+        assert critic.call_count == 0
+        events = await ledger.read_correlation(cid)
+        assert [event.event_type for event in events] == [
+            EventType.MANDATE_GRANTED,
+            EventType.TASK_REQUESTED,
+            EventType.TASK_QUEUED,
+            EventType.CONTEXT_HYDRATION_REQUESTED,
+            EventType.CONTEXT_HYDRATED,
+            EventType.PLAN_COMPILED,
+            EventType.POLICY_CLEARED,
+            EventType.EXECUTION_STARTED,
+            EventType.SUBAGENT_DISPATCH_ASSIGNED,
+        ]
+
+        # (c) The delegation's reservations are released on the unwind. The
+        # ASSIGNED row names the internal path — the harness kind is what
+        # proves this pinned the path issue #321 is about — and the
+        # manifest's concurrency slot and the fan-out slot are back to
+        # zero. The budget row is reconciled: read from the ledger object
+        # the child captured while it was live, because run()'s finally
+        # discards the lineage's dispatch state as the CancelledError
+        # unwinds (the reviewer's probe shape).
+        assigned = events[-1]
+        assert assigned.payload["manifest_id"] == "internal.blocked-child"
+        assert assigned.payload["harness_kind"] == "internal"
+        assert orch._subagent_registry.live_count("internal.blocked-child") == 0
+        assert orch._live_delegated_children == {}
+        budget_rows = child.budget_ledger.invocations
+        assert [row.status for row in budget_rows] == ["reconciled"]
+
+        # (d) The child's lifecycle record, pinned honestly: internal
+        # children journal no SUBAGENT_CHILD_* terminal row (the
+        # pre-existing internal-path asymmetry, scoped out of #321's PR),
+        # so the cancellation evidence the journal holds is exactly one
+        # SUBAGENT_DISPATCH_ASSIGNED row — emitted exactly once, never
+        # duplicated, and never followed by anything.
+        dispatched = [
+            event
+            for event in events
+            if event.event_type is EventType.SUBAGENT_DISPATCH_ASSIGNED
+        ]
+        assert len(dispatched) == 1
+        assert [
+            event
+            for event in events
+            if event.event_type.value.startswith("SUBAGENT_CHILD")
+        ] == []
 
 
 class TestWorkerScratchReleasedAtLineageEnd:
