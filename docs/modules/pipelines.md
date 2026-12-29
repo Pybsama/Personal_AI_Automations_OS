@@ -6,7 +6,7 @@
 - **Path:** `src/paa/pipelines/`
 - **Main responsibility:** The vocabulary every structured run speaks (SPEC 2's pipeline platform, `docs/plans/archive/2026-11-21-pipeline-platform-spec.md`): a closed declaration contract (ADR-0052), a capability-granting host and facade, a ledger-backed call journal with replay (ADR-0050), a registry of what exists, a six-check conformance standard, the `pipeline` package kind installed from local dirs, pinned git URLs, signed `.paapkg` files and hub listings through the marketplace's five gates (C8.6) — and, since C9.1 lifted the spec's P5 gate by operator order, the hosted half: a publish flow that builds and signs packages into a hub, and hub-source installs that read them back through the same stages; and — since C9.5, the spec's P7 — the authoring kit: `paa pipeline new` scaffolds the four files a new pipeline starts from, proven through the closed parser before success is reported ([`authoring.md`](authoring.md) carries the kit, its worked examples and the protocol compatibility matrix).
 - **Architectural layer:** Core / orchestration vocabulary
-- **Entrypoints:** `PipelineRegistry.default()` and `select()` (`pipelines/registry.py:427`, `pipelines/registry.py:550`); `declaration_from_manifest()` (`pipelines/registry.py:240`); `SandboxedPipelineRunner` (`pipelines/sandboxed.py:171`); `plan_declared_effects()` (`pipelines/effects_declare.py:286`); `install_pipeline_package()` (`pipelines/packages.py:1509`); `publish_pipeline_package()` (`pipelines/publish.py:309`); the CLI doors `paa pipeline …` (`cli/pipeline.py:48`), `paa pipeline install` (`src/paa/cli/main.py:1875`) and `paa pipeline publish` (`cli/main.py:2025`), `paa pipeline test` (`cli/main.py:2083`) and `paa pipeline new` (`src/paa/cli/pipeline.py:825`)
+- **Entrypoints:** `PipelineRegistry.default()` and `select()` (`pipelines/registry.py:503`, `pipelines/registry.py:692`); `declaration_from_manifest()` (`pipelines/registry.py:316`); `SandboxedPipelineRunner` (`pipelines/sandboxed.py:171`); `plan_declared_effects()` (`pipelines/effects_declare.py:286`); `install_pipeline_package()` (`pipelines/packages.py:1509`); `publish_pipeline_package()` (`pipelines/publish.py:309`); the CLI doors `paa pipeline …` (`cli/pipeline.py:48`), `paa pipeline install` (`src/paa/cli/main.py:1875`) and `paa pipeline publish` (`cli/main.py:2025`), `paa pipeline test` (`cli/main.py:2083`) and `paa pipeline new` (`src/paa/cli/pipeline.py:825`)
 - **Public interfaces:** `PipelineDeclaration`, `ParamSpec`, `SlotDeclaration`, `declaration_for` (`slots.py`); `Capability`, `CapabilitySet`, `compute_grants`, `Pipeline`, `CapabilityFacade`, `PipelineResult`, `RunLimits`, `PipelineTask` (`base.py`); `BuiltinPipelineFacade` (`builtin.py`); `SubRunComposer`, `ManagerPipeline`, `run_composition` (`compose.py`); `CallJournal`, `fingerprint`, `read_call_journal` (`journal.py`); `ReplayView`, `ReplayAction` (`replay.py`); `Overlay`, `load_overlay`, `tightened_limits` (`overlay.py`); `PipelineRegistry`, `RegisteredPipeline`, `LocalManifestError` (`registry.py`); `ConformanceCheck`, `ConformanceReport`, `CHECK_NAMES`, `installed_conformance`, `every_builtin_conformance` (`conformance.py`); `SandboxedPipelineRunner`, `PIPELINE_ENTRYPOINT`, `ENTRYPOINT_METHOD` (`sandboxed.py`); `plan_declared_effects`, `parse_declared_effects`, `validate_against_jail`, `mint_declared_effect`, `DeclaredEffect`, `DeclaredEffectRefused`, `MAX_DECLARE_ENTRIES`, `DECLARE_METHOD` (`effects_declare.py`); `PipelinePackageInstaller`, `CapabilityReview`, `ReviewApprover`, `render_review`, `terminal_review_approver`, `refuse_review`, `install_pipeline_package`, `compatibility_refusal`, `registry_for_hub` (`packages.py`); `PublishReport`, `PipelinePublishError`, `load_or_generate_publisher_key`, `publish_pipeline_package` (`publish.py`); `SCAFFOLD_FILES`, `ScaffoldError`, `ScaffoldReport`, `scaffold_pipeline` (`scaffold.py`); `RpcPipelineHost` (`rpc_host.py`)
 - **Other modules that depend on it:** `agents/orchestrator.py`, `chat/` (loop, service, extensions), `coder/pipeline.py`, `improve/pipeline.py`, `observe/pipeline.py`, `mcp/` (protocol, server, host), `tui/chat/`, and the CLI (`cli/pipeline.py`, `cli/main.py`, `cli/improve.py`, `cli/observe.py`)
 
@@ -32,7 +32,7 @@ Three rules the module holds at all costs:
    record; a changed call halts the run with `PIPELINE_RUN_DIVERGED`, and the
    host never resyncs.
 3. **No gate is ever model-decided** (SPEC 2 §9). Selection is explicit and
-   mandate-scoped (`pipelines/registry.py:550`); overlays tighten only
+   mandate-scoped (`pipelines/registry.py:692`); overlays tighten only
    (`pipelines/overlay.py:352`); and the distribution flow's capability
    review is a recorded human decision (`pipelines/packages.py:334`), never a
    model's.
@@ -69,8 +69,8 @@ from the enum, so a host-only word cannot silently widen the freeze
 (ADR-0055's amendment).
 
 ### `pipelines/builtin.py` — the in-process host
-`BuiltinPipelineFacade` (`pipelines/builtin.py:341`) grants, journals and
-gates for the in-process builtins; `BuiltinPlanExecuteCritique` (`:570`) is
+`BuiltinPipelineFacade` (`pipelines/builtin.py:433`) grants, journals and
+gates for the in-process builtins; `BuiltinPlanExecuteCritique` (`:1083`) is
 the reference pipeline the RFC's core loop runs.
 
 ### `pipelines/compose.py` — sub-runs and the manager (C8.2)
@@ -107,12 +107,12 @@ capabilities and limits; a widening attempt is refused at load
 (`WideningOverlayError`, `:91`).
 
 ### `pipelines/registry.py` — what exists, and at what trust
-`PipelineRegistry` (`pipelines/registry.py:402`) merges three sources:
+`PipelineRegistry` (`pipelines/registry.py:478`) merges three sources:
 builtins (trust `builtin`), the operator's flat `PAA_HOME/pipelines/<name>/`
 manifests (trust `local`, listed but not runnable — running an
 out-of-process declaration is the RPC transport's, `pipelines/rpc_host.py`), and the installer's
 `installed/<name>/<version>/` stagings (trust `installed`, **runnable** —
-`_scan_installed`, `pipelines/registry.py:472`). Staging *is* registration.
+`_scan_installed`, `pipelines/registry.py:561`). Staging *is* registration.
 `declaration_from_manifest` (`:240`) is the one closed parser all three
 layouts and the package flow share; off-contract manifests are named in
 `local_errors`, never silently dropped.

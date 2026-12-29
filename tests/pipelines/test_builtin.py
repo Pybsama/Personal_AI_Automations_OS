@@ -8,6 +8,14 @@ What these tests pin that tests/agents/test_orchestrator.py does not:
   satisfying the frozen :class:`~paa.pipelines.base.Pipeline` protocol;
 * the facade the host mints refuses the capabilities the built-in does not
   ask for (ADR-0051's only door), rather than erroring some other way;
+* the facade's own static served table (#411): the built-in's ask is
+  within it, the two stub doors the table leaves out are the two that
+  raise ``CapabilityNotServedError`` unconditionally, and the memory
+  doors (#407) are in it because the facade serves them when a hub is
+  wired — the table the pipeline registry checks a local manifest's
+  truthy ask against at registration, so an ask the facade-to-be cannot
+  honour is refused at the door rather than failing mid-run with
+  ``-32017``;
 * the failure path still records the pre-run ``attempts`` count the old
   inline code read when a stage raised — the subtlety the extraction
   preserves through the per-run task's projection writes;
@@ -444,6 +452,57 @@ class TestTheFacade:
         replay_facade = orch._facade(ctx)
         replayed = [await replay_facade.random() for _ in range(4)]
         assert replayed == first
+
+
+class TestTheServedTable:
+    """#411 — the facade's static served table, and the built-in's own ask.
+
+    The table is the claim the pipeline registry checks a local
+    manifest's truthy ask against at registration, so it has to state
+    exactly what the class serves: every capability with a real door is
+    in it, and the stub doors that raise
+    :class:`CapabilityNotServedError` unconditionally are out of it. The
+    built-in's own ask (the orchestrator's default mint) passing the
+    table is the built-in passing its own validation — a stage that grew
+    a new reach fails loudly at the table first now, not only at the
+    grant door.
+    """
+
+    def test_the_builtin_ask_is_within_the_table(self) -> None:
+        assert _BUILTIN_CAPABILITIES <= BuiltinPipelineFacade.SERVED_CAPABILITIES
+
+    def test_the_table_is_exactly_the_served_doors(self) -> None:
+        """The table is precisely the doors the class can serve.
+
+        The equality matters more than the subset: a table that
+        accidentally *grows* a stub door's capability would start
+        refusing nothing and lying that it is served, and a table that
+        drops a real door would refuse an ask the facade honours. The
+        pin is the whole closed set, so either drift is a red test.
+
+        ``recall``/``remember`` are in the set (#407): the facade serves
+        them when the host wired a :class:`MemoryHub`, exactly the
+        nuance ``sub_run`` carries — the class serves the door, the
+        substrate is the mint's — so the registry admits a manifest that
+        asks for them, and a mint with no hub refuses at the door as
+        unserved (``TestTheMemoryHubDoors`` below). The two unconditional
+        stub doors, ``think``/``use_skill``, are the two left out; their
+        ``-32017`` refusals are pinned in ``tests/pipelines/test_compose.py``'s
+        ``TestGrantedButUnservedDoors`` — this table is the third leg,
+        the one the registry's registration check stands on (#411).
+        """
+        assert frozenset(
+            {
+                Capability.CALL_AGENT,
+                Capability.GATE,
+                Capability.PLAN_SUBMIT,
+                Capability.POLICY_CHECK,
+                Capability.COMMIT,
+                Capability.SUB_RUN,
+                Capability.RECALL,
+                Capability.REMEMBER,
+            }
+        ) == BuiltinPipelineFacade.SERVED_CAPABILITIES
 
 
 class _RecordingHost:

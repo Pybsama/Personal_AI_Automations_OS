@@ -26,55 +26,55 @@ modality profile (`_context_for`, `src/paa/agents/orchestrator.py:944`).
 
 ## Phase 2 — Hydrate context
 
-`_hydrate()` (`src/paa/pipelines/builtin.py:1098`):
+`_hydrate()` (`src/paa/pipelines/builtin.py:1174`):
 - If a context packet already exists, skip.
-- Emits `CONTEXT_HYDRATION_REQUESTED` (`src/paa/pipelines/builtin.py:1098`).
+- Emits `CONTEXT_HYDRATION_REQUESTED` (`src/paa/pipelines/builtin.py:1174`).
 - Sends `CONTEXT_REQUEST` to the planner context builder
   (`context_agents.py:457`).
 - If the result is `HARD_STOP_ESCALATE_TO_USER` (insufficient density), emits
-  `AWAITING_HUMAN_ATTESTATION` and returns (`src/paa/pipelines/builtin.py:1126`).
-- Otherwise emits `CONTEXT_HYDRATED` with the packet (`src/paa/pipelines/builtin.py:1137`).
+  `AWAITING_HUMAN_ATTESTATION` and returns (`src/paa/pipelines/builtin.py:1202`).
+- Otherwise emits `CONTEXT_HYDRATED` with the packet (`src/paa/pipelines/builtin.py:1213`).
 
 Every emit re-projects (`project()`) so the next phase reads current state.
 
 ## Phase 3 — Plan
 
-`_plan()` (`src/paa/pipelines/builtin.py:1174`):
+`_plan()` (`src/paa/pipelines/builtin.py:1250`):
 - If steps already exist or no planner, skip.
 - SIMPLE modality bypasses the model: emits `PLAN_COMPILED` with a single
   step (`execution_steps: [{action: goal, agent: worker}]`) and
-  `bypassed_planner: true` (`src/paa/pipelines/builtin.py:697`).
+  `bypassed_planner: true` (`src/paa/pipelines/builtin.py:773`).
 - Otherwise sends `PLAN_PROPOSAL` to the strategic planner
   (`reasoning.py:109`). The planner returns `execution_steps` (and
   `step_requirements`); each step may carry passthrough keys (`command`,
   `required_permissions`, `path`, `risk_profile`, `always_human_gate`) which
   are preserved by `_normalise` (`reasoning.py:243`).
 - Validates `len(steps) <= profile.max_plan_nodes()`; raises
-  `RecursionGuardError` if exceeded (`src/paa/pipelines/builtin.py:690`).
-- Emits `PLAN_COMPILED` (`src/paa/pipelines/builtin.py:706`).
+- Emits `PLAN_COMPILED` (`src/paa/pipelines/builtin.py:792`).
+  `RecursionGuardError` if exceeded (`src/paa/pipelines/builtin.py:766`).
 
 ## Phase 4 — Policy check
 
-`check_policy()` (`src/paa/pipelines/builtin.py:713` — the facade method the
+`check_policy()` (`src/paa/pipelines/builtin.py:789` — the facade method the
 pipeline's `ctx.check_policy` reaches):
 - If a policy decision already exists or no policy agent, skip.
 - Sends `POLICY_CHECK` to `PolicyRiskAgent` (`policy.py:228`).
 - On blocked verdict (`STATUS_BLOCKED`) or `result.ok == False`:
   - anti-goal match → `SECURITY_VIOLATION`; else `POLICY_BLOCKED`
-    (`src/paa/pipelines/builtin.py:812`).
+    (`src/paa/pipelines/builtin.py:888`).
   - Returns; phase becomes `BLOCKED` (terminal).
 - On `requires_human_gate`: emits `AWAITING_HUMAN_ATTESTATION`; phase parks
   (`src/paa/agents/orchestrator.py:1307`). Never auto-clears across restart
   (`ledger/replay.py:65`).
-- Otherwise emits `POLICY_CLEARED` with `risk_score` (`src/paa/pipelines/builtin.py:880`);
+- Otherwise emits `POLICY_CLEARED` with `risk_score` (`src/paa/pipelines/builtin.py:956`);
   phase becomes `EXECUTING`.
 
 ## Phase 5 — Execute steps
 
-`_execute_steps()` (`src/paa/pipelines/builtin.py:1208`). For each step not already in
+`_execute_steps()` (`src/paa/pipelines/builtin.py:1284`). For each step not already in
 `completed_steps` (resume support) — an unnamed step runs on the worker below, while
 a step naming an agent dispatches through the host's delegation mediation
-(`call_step_agent`, `src/paa/pipelines/builtin.py:559`):
+(`call_step_agent`, `src/paa/pipelines/builtin.py:619`):
 
 ```
 for attempt in 0..max_step_retries:
@@ -103,11 +103,11 @@ else (budget exhausted):
 
 `EXECUTION_COMPLETED` fires **per step**, not per task, and is not terminal
 (`ADR-0010`). After each step, the orchestrator re-projects
-(`src/paa/pipelines/builtin.py:1311`).
+(`src/paa/pipelines/builtin.py:1387`).
 
 ## Phase 6 — Commit
 
-`commit()` (`src/paa/pipelines/builtin.py:888`) emits `MUTATION_COMMITTED`
+`commit()` (`src/paa/pipelines/builtin.py:964`) emits `MUTATION_COMMITTED`
 {steps_completed, tokens_consumed}; phase becomes `COMMITTED` (terminal).
 
 ## Alternative and failure paths

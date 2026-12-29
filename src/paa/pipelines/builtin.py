@@ -195,14 +195,16 @@ def _profile_evidence_keys(agent_ctx: AgentContext) -> dict[str, Any]:
 
 #: What the built-in pipeline asks for. ``think``/``use_skill``/``sub_run``
 #: are absent on purpose: its agents own their models, and it never composes —
-#: every ask here is one the facade grants and the stages exercise. ``recall``/
-#: ``remember`` (#407) are granted iff the memory substrate is wired: the
-#: default mint below adds them when the host threaded a :class:`MemoryHub`
-#: through, so planner/worker/critic stages and any dispatched sub-agent share
-#: the memory hub rather than only the chat door. The manager
-#: (``builtin.manager``, C8.2) mints its facade with a *different* grant set
-#: through the same class's ``capabilities``/``sub_runs`` parameters, so
-#: composition reuses this door instead of growing a second one.
+#: every ask here is one the facade grants, serves (``SERVED_CAPABILITIES``,
+#: pinned by test) and the stages exercise. ``recall``/``remember`` (#407)
+#: are granted iff the memory substrate is wired: the default mint below adds
+#: them when the host threaded a :class:`MemoryHub` through, so
+#: planner/worker/critic stages and any dispatched sub-agent share the memory
+#: hub rather than only the chat door. The manager (``builtin.manager``,
+#: C8.2) mints its facade with a *different* grant set — ``sub_run`` and a
+#: host-provided executor — through the same class's
+#: ``capabilities``/``sub_runs`` parameters, so composition reuses this door
+#: instead of growing a second one.
 _BUILTIN_CAPABILITIES = frozenset(
     {
         Capability.CALL_AGENT,
@@ -407,6 +409,14 @@ class CapabilityNotServedError(PipelineError):
     granted capability as an absent one. The refusal names the capability
     and the full granted set, the same shape -32006 carries, so the
     caller can adapt (or report) rather than guess.
+
+    Since #411 this is the **backstop, not the door**: the registry
+    refuses a local manifest whose truthy ask names a capability outside
+    :attr:`BuiltinPipelineFacade.SERVED_CAPABILITIES` at load, so the
+    branch below fires only for a facade minted outside that validation
+    — a host wiring its own grant set (the composition driver's
+    ``sub_run``-only mint, a test proving the wire code), where the
+    facade itself is the last line of honesty about what it serves.
     """
 
     wire_code = -32017
@@ -441,7 +451,51 @@ class BuiltinPipelineFacade:
     stage-transition events (``CONTEXT_HYDRATED``, ``EXECUTION_STARTED``, …)
     are emitted by the host's ``emit`` on the pipeline's behalf — an
     out-of-process pipeline gets no such method.
+
+    What this **class** serves — as opposed to what any one mint grants —
+    is stated once, statically, in :attr:`SERVED_CAPABILITIES`, because a
+    declaration has to be checkable against the facade that will be minted
+    for it *before* the run (#411): the stub doors below (``think``/
+    ``use_skill``) are refusals, so a declaration granted one of their
+    capabilities would pass ``require()`` and then die mid-run with
+    -32017. The registry consults the table for exactly that check; it is
+    capability-agnostic on purpose — when a stub door grows a real
+    implementation, the implementation and the table change in one
+    commit, and every check that consults the table widens with it (the
+    memory doors did exactly that, #407).
     """
+
+    #: The capabilities this facade class serves — the static claim the
+    #: registry checks a local manifest's truthy ask against (#411). The two
+    #: stub doors (``think``/``use_skill``) are deliberately absent: they
+    #: raise :class:`CapabilityNotServedError` after the grant check, so an
+    #: ask naming one of them is a grant that cannot be honoured in-process
+    #: — the registry refuses it at load rather than let a run fail on it.
+    #: ``sub_run`` is present with a nuance: the door's implementation is
+    #: the host-wired executor, and the mint site (``pipelines/compose.py``'s
+    #: composition driver) wires the executor whenever it grants
+    #: ``SUB_RUN`` — the class serves the door, the wiring is the mint's.
+    #: ``recall``/``remember`` (#407) carry the same nuance: served when the
+    #: host wired a :class:`MemoryHub` into the mint, which the
+    #: orchestrator's default mint does whenever the runtime composed one.
+    #: A facade minted without one refuses them as unserved at the door —
+    #: the backstop rather than a registration refusal, because the registry
+    #: cannot know at load which substrate a run's host will wire. This
+    #: table is the mechanism, not a list to keep in step by hand: a
+    #: capability implementation that lands on this facade widens the table
+    #: in the same commit.
+    SERVED_CAPABILITIES: frozenset[Capability] = frozenset(
+        {
+            Capability.CALL_AGENT,
+            Capability.GATE,
+            Capability.PLAN_SUBMIT,
+            Capability.POLICY_CHECK,
+            Capability.COMMIT,
+            Capability.SUB_RUN,
+            Capability.RECALL,
+            Capability.REMEMBER,
+        }
+    )
 
     def __init__(
         self,
@@ -540,7 +594,13 @@ class BuiltinPipelineFacade:
         role: str = "worker",
         budget: int | None = None,
     ) -> dict[str, Any]:
-        """The built-in asks for no model access: its agents own their models."""
+        """The built-in asks for no model access: its agents own their models.
+
+        Refusal only — this door has no implementation, so
+        :attr:`SERVED_CAPABILITIES` leaves ``think`` out and the registry
+        refuses a declaration that asks for it at load (#411); what runs
+        to this branch is a facade minted outside that validation.
+        """
         self._grants.require(Capability.THINK)
         raise CapabilityNotServedError(
             Capability.THINK.value, (capability.value for capability in self._grants)
@@ -604,7 +664,11 @@ class BuiltinPipelineFacade:
         )
 
     async def use_skill(self, name: str, args: Mapping[str, Any]) -> str:
-        """The built-in asks for no skills: its worker's tools are the worker's own."""
+        """The built-in asks for no skills: its worker's tools are the worker's own.
+
+        Refusal only — unserved here, and refused at registration for the
+        same reason ``think`` is (the :attr:`SERVED_CAPABILITIES` rule, #411).
+        """
         self._grants.require(Capability.USE_SKILL)
         raise CapabilityNotServedError(
             Capability.USE_SKILL.value, (capability.value for capability in self._grants)
@@ -625,6 +689,12 @@ class BuiltinPipelineFacade:
         here rather than slicing the repository with a ``TypeError``, the
         way the coder tool's ``_clamp_int`` meets the same hazard by
         int-coercing before the repository sees the value.
+
+        Served (#411's :attr:`SERVED_CAPABILITIES` carries the capability
+        for that reason): the registry admits a manifest that asks for
+        ``recall``; the substrate is the host's to wire, and a mint whose
+        host wired no hub refuses below as unserved — the backstop, not
+        the door.
         """
         self._grants.require(Capability.RECALL)
         if self._memory is None:
@@ -662,6 +732,12 @@ class BuiltinPipelineFacade:
         cold-lake row and, when the rules extracted, the facts), and a
         quarantined or ignored assertion is a value the hub logs, not an
         exception this door raises.
+
+        Served (#411's :attr:`SERVED_CAPABILITIES` carries the capability
+        for that reason): the registry admits a manifest that asks for
+        ``remember``; the substrate is the host's to wire, and a mint whose
+        host wired no hub refuses below as unserved — the backstop, not
+        the door.
         """
         self._grants.require(Capability.REMEMBER)
         if self._memory is None:
