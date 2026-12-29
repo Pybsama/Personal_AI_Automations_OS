@@ -37,6 +37,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `SkillRegistry.register` rewrites a same-version skill row when the contract's content changed
+  (a marketplace re-stage of the same version, a re-published `0.1.0`) instead of leaving the old
+  permissions, risk profile, invocation and checksum on the row while the staged files are the
+  new bytes; a corrupt row is healed the same way. Unchanged content is still a no-op that keeps
+  the learned `reliability_weight`, and that path now returns the stored contract (#340).
 
 ### Removed
 
