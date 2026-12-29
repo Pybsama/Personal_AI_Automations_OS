@@ -122,6 +122,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `Runtime.close()` releases the sandbox backend: a backend exposing `aclose`/`close` (sync or
   async) is closed before the database, contained to a `runtime.close_error` warning so it can
   never block the rest of teardown (#349).
+- `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
+  `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
+  ignored there (#353).
 
 ### Removed
 
