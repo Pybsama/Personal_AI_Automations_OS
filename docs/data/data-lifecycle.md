@@ -245,6 +245,9 @@ provided by ledger idempotency, not the queue.
 `dotenv_value` without touching `os.environ` (`config.py:1653`). `PAA_HOME`
 changes require `reset_settings_cache()`. `ensure_directories()` creates all
 state directories (`config.py:1571-1575`).
+`dotenv_value` without touching `os.environ` (`config.py:1677`). `PAA_HOME`
+changes require `reset_settings_cache()`. `ensure_directories()` creates all
+state directories (`config.py:1667-1671`).
 
 ## 8. Summary of persistence boundaries
 

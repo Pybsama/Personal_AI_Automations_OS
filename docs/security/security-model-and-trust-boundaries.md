@@ -29,6 +29,7 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 ### 2. Loopback-only ingestion
 
 - `Settings.api_host` validator (`_enforce_loopback`, `config.py:1597`) refuses
+- `Settings.api_host` validator (`_enforce_loopback`, `config.py:1607`) refuses
   non-loopback binds unless `PAA_ALLOW_NON_LOOPBACK=1`. This is a **startup
   check**, not a deployment note (`api/app.py:11`).
 - Docker publishes no host ports for Postgres/Redis/Qdrant/the object store; only the
@@ -164,6 +165,7 @@ backend.py` `_read_capped`).
 | Runtime ↔ external network | Default-deny network (`allow_network=False`); LOCKDOWN severance | Partially (subprocess cannot enforce network; policy + AST scan cover it) |
 | User ↔ API | Loopback bind enforced at startup | Yes (config.py:1553) |
 | MCP client ↔ server | Stdio spawn pipe is the trust boundary when token env is unset; non-stdio transports fail closed without a token | Yes (src/paa/mcp/server.py) |
+| User ↔ API | Loopback bind enforced at startup | Yes (config.py:1607) |
 | Ledger ↔ tampering | Hash chain, verify_chain | Yes (ledger/) |
 | Skill ↔ secrets | Bound SecretProxy; PERM_SECRET_READ check | Yes (skills/secrets.py) |
 | Operator ↔ policy rules | Regex rules in DB; malformed rules skipped | Yes (policy.py:471-508) |
@@ -192,6 +194,7 @@ backend.py` `_read_capped`).
 - **Provider API keys in `.env`** are read by `dotenv_value` without
   `os.environ`, but the process environment may still contain them if exported
   by the user (`config.py:1653`).
+  by the user (`config.py:1677`).
 - **`EvalProvider`/`EchoProvider` cannot drive a plan** — its minimal-schema
   output isn't a plan; this is a correctness property, not a security control
   (`AGENTS.md:215`).

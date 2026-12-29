@@ -232,6 +232,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     (
         "docs/security/security-model-and-trust-boundaries.md",
         "config.py:1597",
+        "config.py:1607",
         "def _enforce_loopback",
     ),
     (
