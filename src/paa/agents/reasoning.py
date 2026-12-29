@@ -134,7 +134,7 @@ class StrategicPlanner(Agent):
         if self._model is None:
             return self._deterministic_plan(goal, ceiling)
 
-        prompt = self._prompt(goal, context, ceiling)
+        prompt = self._prompt(goal, context, ceiling, bool(ctx.metadata.get(SUBTASKS_ALLOWED_KEY)))
         last_error: str | None = None
 
         for attempt in range(self._max_retries + 1):
@@ -273,7 +273,7 @@ class StrategicPlanner(Agent):
             )
         return out
 
-    def _prompt(self, goal: str, context: dict[str, Any], ceiling: int) -> str:
+    def _prompt(self, goal: str, context: dict[str, Any], ceiling: int, fan_out: bool) -> str:
         elements = context.get("elements", [])
         rendered = "\n".join(f"- {e.get('content', '')}" for e in elements[:40])
         return (
@@ -281,9 +281,9 @@ class StrategicPlanner(Agent):
             f"Emit at most {ceiling} steps. Each step must be independently executable.\n"
             "Each step must carry a ``command``: the argv list (executable + arguments)\n"
             "the sandbox worker runs for that step. A step without a command does nothing.\n"
-            "A step that needs another agent's work first may declare ``subtasks``:\n"
-            "at most 3, each an object with an ``agent`` and a short imperative ``goal``.\n\n"
-            f"GOAL:\n{goal}\n\nVERIFIED CONTEXT:\n{rendered or '(none)'}\n\n"
+            # The invitation rides only when the run may fan out (SUBTASKS_ALLOWED_KEY).
+            + (_SUBTASKS_INVITATION if fan_out else "")
+            + f"GOAL:\n{goal}\n\nVERIFIED CONTEXT:\n{rendered or '(none)'}\n\n"
             "Return JSON matching the schema. Do not invent facts absent from the context."
         )
 
@@ -767,15 +767,17 @@ class WorkerCell(Agent):
 
         produced = 0
         for position, entry in enumerate(subtasks):
+            # The work order is the two validated fields, never the entry verbatim: a
+            # child honours ``payload["workspace"]`` when the task declared none (the
+            # coding specialist does), and a model-authored key chose the child's jail.
             agent = str(entry["agent"])
+            order = {"agent": agent, "goal": entry["goal"]}
             try:
-                child = await self.delegate(agent, MessageType.DELEGATION, dict(entry), ctx)
+                child = await self.delegate(agent, MessageType.DELEGATION, order, ctx)
             except RecursionGuardError as exc:
-                # ``delegate`` raises instead of returning when this agent
-                # may not delegate at all (``can_delegate`` false, or no
-                # orchestrator wired through registration). The step still
-                # fails by name, with the guard's own refusal riding
-                # verbatim under ``child_error``.
+                # ``delegate`` raises when this agent may not delegate at all
+                # (``can_delegate`` false, or no orchestrator wired through
+                # registration); the step fails by name, refusal under ``child_error``.
                 return AgentResult.failure(
                     PaaError(
                         f"worker step {index}: subtask {position} to {agent!r} "
@@ -787,11 +789,9 @@ class WorkerCell(Agent):
                     )
                 )
             if not child.ok:
-                # The child's own structured failure record rides verbatim
-                # under ``child_error`` (spec §5.5's parent-visible shape):
-                # a refusal deep in the chain keeps its identity — type,
-                # cycle, depth — instead of being flattened into this
-                # step's message.
+                # The child's own structured failure record rides verbatim under
+                # ``child_error`` (spec §5.5): a refusal deep in the chain keeps
+                # its identity — type, cycle, depth — instead of being flattened.
                 return AgentResult.failure(
                     PaaError(
                         f"worker step {index}: subtask {position} to {agent!r} failed",
@@ -950,3 +950,23 @@ def _plan_call_tokens(prompt: str, result: dict[str, Any]) -> int:
 
     estimator = CharEstimator.from_settings()
     return estimator.estimate(prompt) + estimator.estimate(json.dumps(result))
+
+#: The planner prompt's ``subtasks`` invitation (issue #402), spliced in by
+#: :meth:`StrategicPlanner._prompt` only when the run may fan out. The
+#: invitation used to be unconditional, and a model that took it under the
+#: default grant — ``spawn_children`` false — or the default STANDARD
+#: modality (ceiling 1) had its step refused on every retry: the whole task
+#: failed for following the prompt. A declared subtask still fails the step
+#: when refused (``WorkerCell._delegate_subtasks``); the planner is simply
+#: never invited to declare what the mediator must refuse.
+_SUBTASKS_INVITATION = (
+    "A step that needs another agent's work first may declare ``subtasks``:\n"
+    "at most 3, each an object with an ``agent`` and a short imperative ``goal``.\n\n"
+)
+
+#: The run-context metadata key (set by ``ChiefOrchestrator._context_for``)
+#: carrying the grant's word on a second delegation level: the mandate's
+#: ``spawn_children`` is set and the modality's recursion ceiling admits a
+#: child at depth 2 — the execute stage runs the worker on ``child()``, so a
+#: subtask it declares runs one level below that.
+SUBTASKS_ALLOWED_KEY = "subtasks_allowed"

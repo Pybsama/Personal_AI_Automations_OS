@@ -752,19 +752,19 @@ class ChiefOrchestrator:
     async def _context_for(self, state: TaskProjection) -> AgentContext:
         profile = MODALITY_PROFILES[state.modality]
         metadata: dict[str, Any] = {}
+        # Inline import on purpose (the orchestrator→reasoning edge): once per run.
+        from paa.agents.reasoning import SUBTASKS_ALLOWED_KEY, WORKSPACE_METADATA_KEY
         if state.workspace_path:
-            # The declared-workspace contract's missing producer half: the
-            # task's workspace (journaled by ``submit`` in the TASK_REQUESTED
-            # payload, projected here) reaches the worker through
-            # ``AgentContext.metadata`` under WORKSPACE_METADATA_KEY, which
-            # ``AgentContext.child()`` copies and ``WorkerCell`` reads.
-            # Inline import on purpose: this module does not otherwise
-            # import reasoning.py, and a module-level import would add an
-            # orchestrator→reasoning edge for one constant; this runs once
-            # per run, not per step.
-            from paa.agents.reasoning import WORKSPACE_METADATA_KEY
-
+            # The declared-workspace contract's producer half: the task's workspace
+            # (journaled by ``submit``, projected here) reaches the worker through
+            # ``AgentContext.metadata`` (``child()`` copies it, ``WorkerCell`` reads it).
             metadata[WORKSPACE_METADATA_KEY] = state.workspace_path
+        # The grant's word on a second delegation level (issue #402): the planner is
+        # invited to declare ``subtasks`` only when a child at depth 2 is admissible.
+        seed = await self._dispatch_mandate_seed(uuid.UUID(state.correlation_id))
+        metadata[SUBTASKS_ALLOWED_KEY] = bool(
+            seed and seed.spawn_children and profile.recursion_ceiling >= 2
+        )
         return AgentContext(
             correlation_id=uuid.UUID(state.correlation_id),
             session_id=uuid.UUID(state.session_id) if state.session_id else None,

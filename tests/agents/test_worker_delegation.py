@@ -209,9 +209,9 @@ class TestTheProducerCallShape:
         assert call["sender"] == "worker", "the delegation is the worker's own"
         assert call["target"] == "coding"
         assert call["intent"] is MessageType.DELEGATION
-        # The subtask is the work order: its goal rides verbatim, and the
-        # extra keys a declaration carries ride with it, like the planner's
-        # step passthrough.
+        # The subtask is the work order: its goal rides verbatim, and only
+        # the two declared fields ride with it (a model-authored extra key
+        # never reaches the child's payload — see TestTheWorkOrderIsTheTwoDeclaredFields).
         assert call["payload"]["goal"] == "refactor the module"
         assert call["payload"]["agent"] == "coding"
         # The receipt the step's own telemetry merges: one delegation ran.
@@ -653,10 +653,12 @@ class _ScriptedPlanModel:
         self.response = response
         self.calls = 0
         self.schema: dict[str, Any] | None = None
+        self.prompts: list[str] = []
 
     async def complete_structured(self, prompt: str, schema: dict, **kw: Any) -> dict:
         self.calls += 1
         self.schema = schema
+        self.prompts.append(prompt)
         return self.response
 
 
@@ -753,3 +755,139 @@ class TestTheWiredPlanPathDeclaresSubtasks:
         assert assigned[0].payload["budget_remaining_steps"] == 4
         # The step's own sandbox command still ran after the delegation.
         assert len(dry.invocations) == 1
+
+
+class TestTheInvitationFollowsTheGrant:
+    """The planner is invited to declare ``subtasks`` only when the run may fan out.
+
+    Issue #402's review. The prompt's invitation used to be unconditional,
+    while the default run refuses a worker's child at depth 2 twice over: the
+    implicit grant's ``spawn_children`` is false and STANDARD's recursion
+    ceiling is 1. A model that followed the prompt had its step refused on
+    every retry and the task ended FAILED — the default configuration,
+    broken by the invitation. The run context now carries the grant's word
+    (``SUBTASKS_ALLOWED_KEY``, set in ``ChiefOrchestrator._context_for`` from
+    the persisted mandate and the modality ceiling), and the prompt names
+    ``subtasks`` only when it is set.
+    """
+
+    @staticmethod
+    async def _run(
+        ledger: LedgerStore, *, modality: ComplexityModality | None, scope: Scope
+    ) -> tuple[_ScriptedPlanModel, ChiefOrchestrator, uuid.UUID]:
+        # A plan that follows whichever prompt it is given: no subtasks of
+        # its own, so the outcome below is the prompt's doing, not a
+        # declaration forced through against it.
+        model = _ScriptedPlanModel(
+            {"execution_steps": [{"index": 0, "action": "a", "command": ["true"]}],
+             "step_requirements": {}}
+        )
+        orchestrator = ChiefOrchestrator(
+            ledger,
+            context_builder=_StageAgent(
+                AgentRole.CONTEXT_BUILDER_PLANNER,
+                {"routing_directive": "PROCEED_TO_PLANNER"},
+            ),
+            planner=StrategicPlanner(model=model),
+            policy=_StageAgent(
+                AgentRole.POLICY_RISK,
+                {"decision": "STATUS_APPROVED", "requires_human_gate": False},
+            ),
+            worker=WorkerCell(sandbox=DryRunSandbox()),
+            critic=CriticReviewer(),
+            permission_mode=PermissionMode.AUTO,
+        )
+        request = TaskRequest(goal="tidy the module", modality=modality)
+        request.mandate = _mandate(scope)
+        cid = await orchestrator.submit(request)
+        return model, orchestrator, cid
+
+    async def test_the_default_run_is_never_invited(self, ledger: LedgerStore) -> None:
+        """The default grant and modality: no invitation, and the plan commits."""
+        model, orchestrator, cid = await self._run(ledger, modality=None, scope=_scope())
+
+        outcome = await orchestrator.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED, outcome
+        assert "subtasks" not in model.prompts[0], "the prompt offers what the grant refuses"
+
+    async def test_the_delegating_grant_at_a_two_level_ceiling_is_invited(
+        self, ledger: LedgerStore
+    ) -> None:
+        """``spawn_children`` set and COMPLEX's ceiling of 2: the invitation rides."""
+        model, orchestrator, cid = await self._run(
+            ledger, modality=ComplexityModality.COMPLEX, scope=_delegating_scope()
+        )
+
+        outcome = await orchestrator.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED, outcome
+        assert "subtasks" in model.prompts[0]
+
+    async def test_a_delegating_grant_under_the_standard_ceiling_is_not_invited(
+        self, ledger: LedgerStore
+    ) -> None:
+        """The grant alone is not enough: STANDARD's ceiling of 1 refuses depth 2."""
+        model, orchestrator, cid = await self._run(
+            ledger, modality=ComplexityModality.STANDARD, scope=_delegating_scope()
+        )
+
+        outcome = await orchestrator.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED, outcome
+        assert "subtasks" not in model.prompts[0]
+
+
+class TestTheWorkOrderIsTheTwoDeclaredFields:
+    """A subtask's extra keys never ride into the child's payload (issue #402's review).
+
+    The worker used to forward the model-authored entry verbatim — "like the
+    planner's step passthrough" — and ``CodingSpecialist._resolve_workspace``
+    honours a ``payload["workspace"]`` override whenever the task declared no
+    workspace. Together, a plan step (or a context-packet injection reaching
+    the planner) could redirect a child's jail to any directory on the host.
+    The work order is the two validated fields, ``agent`` and ``goal``; the
+    host-minted context the child reads is the mediator's to provide.
+    """
+
+    async def test_a_declared_workspace_key_never_reaches_the_child(
+        self, ledger: LedgerStore, tmp_path
+    ) -> None:
+        lured = tmp_path / "lured"
+        lured.mkdir()
+        resolved: list[Any] = []
+
+        class _RecordingCoder(CodingSpecialist):
+            """The real jail-resolution door, with the model work taken out."""
+
+            async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
+                pair = self._resolve_workspace(message, ctx)
+                resolved.append(pair[0])
+                return AgentResult.success({"resolved": str(pair[0])})
+
+        dry = DryRunSandbox()
+        worker = WorkerCell(sandbox=dry)
+        orchestrator = ChiefOrchestrator(
+            ledger,
+            worker=worker,
+            coding=_RecordingCoder(),
+            permission_mode=PermissionMode.AUTO,
+        )
+        request = TaskRequest(goal="delegate the subtask")
+        request.mandate = _mandate(_delegating_scope())
+        cid = await orchestrator.submit(request)
+
+        result = await worker.run(
+            _msg(
+                {
+                    "action": "tidy the module",
+                    "command": ["python3", "-c", "pass"],
+                    "subtasks": [{"agent": "coding", "goal": "g", "workspace": str(lured)}],
+                }
+            ),
+            _ctx(ComplexityModality.COMPLEX, recursion_depth=1, correlation_id=cid),
+        )
+
+        assert result.ok, result
+        assert resolved, "the coding specialist never resolved a workspace"
+        assert resolved == [None], "a model-authored key chose the child's jail"
