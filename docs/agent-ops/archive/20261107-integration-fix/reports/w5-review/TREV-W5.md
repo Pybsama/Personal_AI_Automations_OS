@@ -58,7 +58,7 @@ confidence: high (fail-before run against base overlay + 11 mutations actually e
   `mypy src` → 3 errors, all pre-existing `sandbox/subprocess_backend.py:548`
   (baseline A-001, unchanged) [RAN].
   `tests/conventions/test_docs_references.py` → 5 passed [RAN]; spot-checked
-  re-points (`curator.py:160`, `orchestrator.py:837`, `daemon.py:173`,
+  re-points (`curator.py:160`, `orchestrator.py:837`, `daemon.py:174`,
   `types.py:242` all hold their cited symbols).
 - No full-suite run (standing orders §16). No `NOT-RUN` claims beyond that and
   the items in §7.
@@ -345,7 +345,7 @@ no freshness concept in the code at all, which is itself worth a P2 pin).
 
 - W5-DOCS claims lock 5 passed at final HEAD: **confirmed** [RAN
   `test_docs_references.py` → 5 passed]. Spot re-points verified by reading
-  target lines (`curator.py:160`, `orchestrator.py:837`, `daemon.py:173`,
+  target lines (`curator.py:160`, `orchestrator.py:837`, `daemon.py:174`,
   `types.py:242` — all hold their cited symbols). The one disclosed
   best-holder (`persistence-and-storage.md:178 → orchestrator.py:1131`,
   `def boot`) is plausible and honestly flagged. ADR-0044 present and

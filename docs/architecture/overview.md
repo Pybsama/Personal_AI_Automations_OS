@@ -82,7 +82,7 @@ Runtime.build()
   └─ ChiefOrchestrator
 ```
 
-`src/paa/runtime.py:1395`.
+`src/paa/runtime.py:1427`.
 
 ### 2. Optional backends degrade; they never raise
 
@@ -93,7 +93,7 @@ Each is attempted inside `_try_vector` / `_try_graph` / `_try_queue` /
 in-process fallback with a logged warning. The runtime must boot on a laptop
 with only core dependencies installed.
 
-`src/paa/runtime.py:1645`, `:1658`, `:1668`, `:1913`.
+`src/paa/runtime.py:1719`, `:1743`, `:1753`, `:2020`.
 
 ### 3. No generative reasoning in the control path
 
@@ -109,7 +109,7 @@ The critic runs deterministic validation first; the model's verdict can only
 downgrade, never upgrade, a failing check. `StructuredOutputError` and AST
 rejections are authoritative. "No model sits in the security loop."
 
-`src/paa/agents/reasoning.py:291`, `src/paa/validation/engine.py:10`.
+`src/paa/agents/reasoning.py:194`, `src/paa/validation/engine.py:10`.
 
 ### 5. Pluggable sandbox with honest containment
 
@@ -119,7 +119,7 @@ machine, so the default is a workspace jail + Job Object caps + AST pre-scan,
 documented as materially weaker than gVisor. A caller can branch on
 `isolation_level.is_real_containment`.
 
-`src/paa/sandbox/base.py:99`, `docs/adr/0006`.
+`src/paa/sandbox/base.py:100`, `docs/adr/0006`.
 
 ### 6. Provider-agnostic model layer with explicit escalation
 
@@ -129,7 +129,7 @@ so the privacy boundary is auditable. The model seam is the narrow
 `ModelLike.complete_structured(prompt, schema)` protocol; `RouterModelAdapter`
 is the only place that knows about `EscalatingModelRouter`.
 
-`src/paa/models/router.py:123`, `src/paa/runtime.py:179`.
+`src/paa/models/router.py:123`, `src/paa/runtime.py:180`.
 
 ## The task lifecycle (every arrow writes a ledger event first)
 
@@ -192,14 +192,14 @@ These are deliberate, documented, and cited in source:
 
 | Deviation | Where | Rationale |
 |---|---|---|
-| Embedded SQLite/Qdrant/Kuzu instead of Postgres/Redis/S3 | ADR-0001–0005, `config.py:79` | Target machine has ~3.5 GB free RAM, no Docker |
-| gVisor unavailable; pluggable sandbox | ADR-0006, `config.py:543` | Windows target, no runsc |
-| Provider-agnostic models; explicit escalation | ADR-0007/0015, `config.py:738` | vLLM needs CUDA + 8.5 GB VRAM |
+| Embedded SQLite/Qdrant/Kuzu instead of Postgres/Redis/S3 | ADR-0001–0005, `config.py:80` | Target machine has ~3.5 GB free RAM, no Docker |
+| gVisor unavailable; pluggable sandbox | ADR-0006, `config.py:544` | Windows target, no runsc |
+| Provider-agnostic models; explicit escalation | ADR-0007/0015, `config.py:739` | vLLM needs CUDA + 8.5 GB VRAM |
 | Idempotency key includes `attempt` + `discriminator` | ADR-0008, `src/paa/ledger/events.py:104` | Retries must be possible |
 | Head projection replaces partial recovery index | ADR-0010, `ledger/store.py:48` | Partial index never shrinks |
 | `EXECUTION_COMPLETED` is per-step, not terminal | ADR-0010, `core/types.py:273` | Treating it as terminal skips remaining steps |
-| Optional router; bypassed when a target agent is named | ADR-0011, `src/paa/agents/reasoning.py:424` | Explicit user direction |
-| Peak RSS, not ∫Memory·dt | ADR-0009, `config.py:515` | The RFC's rule is dimensionally wrong |
+| Optional router; bypassed when a target agent is named | ADR-0011, `src/paa/agents/reasoning.py:323` | Explicit user direction |
+| Peak RSS, not ∫Memory·dt | ADR-0009, `config.py:516` | The RFC's rule is dimensionally wrong |
 | 18 memory domains over 6 mechanisms | ADR-0014, `memory/domains.py:79` | Most RFC rows differ only by label |
 
 Full ADR list that exists on disk: `0008`, `0010`, `0015`, `0019`–`0026`,
@@ -236,7 +236,7 @@ access layer, not business logic).
 ## What is NOT in the architecture (honest gaps)
 
 - Beyond CLI there is a TUI (`src/paa/tui/`) with five panels
-  (`src/paa/tui/snapshot.py:57`, mirrored at `src/paa/api/app.py:99`); no web dashboard (`README.md:266`).
+  (`src/paa/tui/snapshot.py:57`, mirrored at `src/paa/api/app.py:105`); no web dashboard (`README.md:266`).
 - Built-in file/shell/git tools exist and are journaled through the coder loop
   (`paa agent`); the orchestrator's default worker is model-only (`README.md:256`).
 - Observability is tested — golden, behavioural, and the OTLP wire proof (`README.md:312`).

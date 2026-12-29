@@ -34,10 +34,10 @@ Evidence = current target line content [VERIFIED by read/grep at final numbers].
 - docs/modules/daemon.md:84 `src/paa/daemon.py:159` → `:169` [daemon.py:169 `log.error("daemon.ingestion_failed"...`; base same]
 - docs/modules/memory.md:48 `memory/facts.py:347` → `:363` [same as data-lifecycle:80]
 - docs/modules/memory.md:56 `memory/facts.py:157` → `:158`
-- docs/modules/memory.md:58 `memory/facts.py:213` → `:214` [base was `def _trigrams`, cur `def _trigrams` at 214]
+- docs/modules/memory.md:58 `memory/facts.py:214` → `:214` [base was `def _trigrams`, cur `def _trigrams` at 214]
 - docs/operations/deployment-and-runtime.md:54 `src/paa/daemon.py:136` → `:146` [same as daemon.md:25]
 - docs/operations/deployment-and-runtime.md:79 `src/paa/daemon.py:312` → `:403` [same as daemon.md:34:312]
-- docs/operations/deployment-and-runtime.md:81 `src/paa/daemon.py:302` → `:393` [daemon.py:393 `log.info(` opening `"daemon.curation_started"` call at :394; base :302 was `log.info(`]
+- docs/operations/deployment-and-runtime.md:81 `src/paa/daemon.py:303` → `:393` [daemon.py:393 `log.info(` opening `"daemon.curation_started"` call at :394; base :302 was `log.info(`]
 - docs/reviews/documentation-audit.md:62 `facts.py:429` → `:451` [facts.py:451 `" created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)"`; base :429 was same VALUES line with 8 placeholders]
 
 ### Same-sentence companions (6; same doc line or same parenthetical as a visible cite)
@@ -45,8 +45,8 @@ Evidence = current target line content [VERIFIED by read/grep at final numbers].
 - docs/data/data-lifecycle.md:81 `:789` → `:823` [`async def add_fact(` at 823; continuation in same `(...:347, :789)` parenthetical split across lines 80–81]
 - docs/modules/daemon.md:34 `src/paa/daemon.py:265` → `:356` [daemon.py:356 `dry_run = not self._curate_preview_done`; base same; same doc line as visible :312]
 - docs/operations/deployment-and-runtime.md:78 `src/paa/daemon.py:265` → `:356` [same parenthetical as visible :312 on next line]
-- docs/operations/deployment-and-runtime.md:81 `src/paa/daemon.py:330` → `:421` [daemon.py:421 `log.info("daemon.curation_completed"...`; base same; same line as visible :302]
-- docs/reviews/documentation-audit.md:62 `daemon.py:142` → `:152` [daemon.py:152 `if cid:`; base same; same chain line as visible facts:429]
+- docs/operations/deployment-and-runtime.md:81 `src/paa/daemon.py:330` → `:421` [daemon.py:422 `log.info("daemon.curation_completed"...`; base same; same line as visible :302]
+- docs/reviews/documentation-audit.md:62 `daemon.py:142` → `:152` [daemon.py:153 `if cid:`; base same; same chain line as visible facts:429]
 
 ### F6 lock-blind (25 verified; brief stated 22 — +3 at data-lifecycle:40, memory.md:90, memory.md:91, all read and stale)
 Types (+36 at enum end):

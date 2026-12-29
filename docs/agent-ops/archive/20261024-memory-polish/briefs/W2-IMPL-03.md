@@ -17,11 +17,11 @@ Your role: implementer.
    - src/paa/memory/creator.py:139-154 (CandidateFact dataclass)
    - src/paa/memory/creator.py:354-409 (RuleBasedExtractor — the reference implementation for containment patterns)
    - src/paa/memory/creator.py:700-721 (MemoryCreator.__init__ — extractor parameter)
-   - src/paa/memory/creator.py:1167-1181 (_reject_suspicious helper)
-   - src/paa/memory/creator.py:1235-1254 (_scalar_to_text helper)
+   - src/paa/memory/creator.py:1168-1181 (_reject_suspicious helper)
+   - src/paa/memory/creator.py:1237-1254 (_scalar_to_text helper)
    - src/paa/runtime.py:427-454 (_build_memory_creator — how LLMFactExtractor is constructed)
    - tests/memory/test_llm_extractor.py (existing tests using ScriptedLLMExtractor — the contract LLMFactExtractor must honor)
-   - src/paa/runtime.py:108-140 (RouterModelAdapter.complete_structured signature)
+   - src/paa/runtime.py:109-140 (RouterModelAdapter.complete_structured signature)
 
 ## 3. Task and acceptance criteria
 Task T-003 (P-003): Implement `LLMFactExtractor` class in creator.py.
