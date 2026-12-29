@@ -10,8 +10,7 @@ evidence:
 
 | Original finding | Now | Evidence |
 |---|---|---|
-| Pipeline selection — Unsupported | **Working** | Explicit, mandate-scoped selection at the core door: `Runtime.submit(pipeline=...)` validates through `registry.select` before any event is emitted (`src/paa/runtime.py:703`), the choice rides the `TASK_REQUESTED` payload, and `Runtime.run` reads it back from the lineage to dispatch (`src/paa/runtime.py:824`); `paa pipeline run` (`src/paa/cli/pipeline.py:249`) and the chat console select through the same registry. |
-| Pipeline selection — Unsupported | **Working** | Explicit, mandate-scoped selection at the core door: `Runtime.submit(pipeline=...)` validates through `registry.select` before any event is emitted (`src/paa/runtime.py:735`), the choice rides the `TASK_REQUESTED` payload, and `Runtime.run` reads it back from the lineage to dispatch (`src/paa/runtime.py:845`); `paa pipeline run` (`src/paa/cli/pipeline.py:249`) and the chat console select through the same registry. |
+| Pipeline selection — Unsupported | **Working** | Explicit, mandate-scoped selection at the core door: `Runtime.submit(pipeline=...)` validates through `registry.select` before any event is emitted (`src/paa/runtime.py:735`), the choice rides the `TASK_REQUESTED` payload, and `Runtime.run` reads it back from the lineage to dispatch (`src/paa/runtime.py:856`); `paa pipeline run` (`src/paa/cli/pipeline.py:249`) and the chat console select through the same registry. |
 | Pipeline registry — Unsupported | **Working** | `PipelineRegistry` (`src/paa/pipelines/registry.py:393`) scans builtins, the operator's local manifests, and the installer's staged packages; selection refuses unknown names and out-of-scope ones (`src/paa/pipelines/registry.py:541`). |
 | Stable pipeline abstraction — Design-only | **Working** | `src/paa/pipelines/` ships the base vocabulary, the built-in strategy over the frozen facade, the call journal, tighten-only overlays, and the six-check conformance standard. |
 | Declarative stage composition — Design-only | **Working** | Declarations with slots/params/limits plus tighten-only overlays (ADR-0052); `paa pipeline inspect` renders what a declaration says. |
@@ -74,8 +73,7 @@ No tracked files were modified during this audit.
 | Coder harness composition | **Partial** | `src/paa/coder/agent.py:115-248` composes a runtime, router-backed model, runtime tools, permissions, hooks, and session, but it is a separate front end rather than an interchangeable runtime pipeline. |
 | Coder loop ledger integration | **Unsupported** | `src/paa/coder/loop.py:149-205` records to `Session` (`user`, `assistant`, `tool_call`, `tool_result`), not `LedgerEvent`, task projections, workspace checkpoints, or `RecoveryEngine`. |
 | Stable pipeline abstraction | **Working** (was Design-only) | `src/paa/pipelines/` implements the vocabulary, the built-in strategy over the frozen `CapabilityFacade`, the call journal, overlays, and the six-check conformance standard; `paa-pipeline/1` is the frozen wire protocol (ADR-0055). |
-| Pipeline selection | **Working** (was Unsupported) | `Runtime.submit(pipeline=...)` validates the explicit, mandate-scoped selection before any event and records it on `TASK_REQUESTED`; `Runtime.run` (`src/paa/runtime.py:824`) reads it back from the lineage to dispatch — the default task pipeline through the orchestrator, `builtin.manager` as a composition, anything else refused loudly with its one-shot door named. |
-| Pipeline selection | **Working** (was Unsupported) | `Runtime.submit(pipeline=...)` validates the explicit, mandate-scoped selection before any event and records it on `TASK_REQUESTED`; `Runtime.run` (`src/paa/runtime.py:845`) reads it back from the lineage to dispatch — the default task pipeline through the orchestrator, `builtin.manager` as a composition, anything else refused loudly with its one-shot door named. |
+| Pipeline selection | **Working** (was Unsupported) | `Runtime.submit(pipeline=...)` validates the explicit, mandate-scoped selection before any event and records it on `TASK_REQUESTED`; `Runtime.run` (`src/paa/runtime.py:856`) reads it back from the lineage to dispatch — the default task pipeline through the orchestrator, `builtin.manager` as a composition, anything else refused loudly with its one-shot door named. |
 | Pipeline registry | **Working** (was Unsupported) | `PipelineRegistry` (`src/paa/pipelines/registry.py:393`) scans builtins, local manifests, and installed stagings; `select` (`pipelines/registry.py:541`) is explicit and mandate-scoped, never scored. |
 | Declarative stage composition | **Working** (was Design-only) | Declarations carry params, slots, limits, capabilities, resume, and evidence tier; overlays tighten only (ADR-0052). |
 | Marketplace pipeline package type | **Working** (was Unsupported) | `pipeline` is a valid kind (`src/paa/marketplace/package.py:48`); the publish flow builds signed pipeline-kind `.paapkg` archives carrying the declaration's compatibility range and protocol. |
@@ -113,7 +111,6 @@ The design document correctly identifies the need for a `RuntimeContext`, but th
 
 > Closed. `TaskRequest` carries `pipeline`, `Runtime.submit` validates the
 > selection through `registry.select` before any event, and `Runtime.run`
-> dispatches on the recorded choice (`src/paa/runtime.py:703`, `:827-831`). The
 > dispatches on the recorded choice (`src/paa/runtime.py:735`, `:733-737`). The
 > original finding follows.
 

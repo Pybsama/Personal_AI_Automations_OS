@@ -115,7 +115,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:100-207 (132–145 same-version no-op; 184–200 in-place | confirmed | not individually verified | OPEN |
 | F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:855-865 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
 | F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:127-253 (163–190 same-version content-compare, rewrite on change; 229–245 in-place | confirmed | not individually verified | OPEN |
-| F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:833-843 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
+| F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:834-834 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
 | F-14-05 | Medium | robustness | skills/adapters/mcp (client) | src/paa/skills/adapters/mcp.py:358 (`self._buffer += chunk`, no cap); 350–412 (` | confirmed | not individually verified | OPEN |
 | F-14-06 | Medium | correctness / security | skills/usa + chat/extensions (render) | src/paa/skills/usa.py:289-301 (returns `ok=True`, `output_valid=False`, output c | confirmed | not individually verified | OPEN |
 | F-14-07 | Medium | docs / consistency | skills/secrets vs skills/adapters/mcp | src/paa/skills/secrets.py:18-23 ("The sandbox is never given the secret … never  | confirmed | not individually verified | OPEN |

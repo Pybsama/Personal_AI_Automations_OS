@@ -6,7 +6,6 @@
 - **Path:** `src/paa/observability/`
 - **Main responsibility:** structured local logging, in-process metrics, tracing, and queryable execution-run projections.
 - **Architectural layer:** Cross-cutting / observability
-- **Entrypoints:** `Runtime.run()` opens the task span (`runtime.py:824`); `Runtime._persist_run_telemetry()` writes the final telemetry snapshot (`runtime.py:1143`); `paa runs list/show` renders the persisted run projection.
 - **Entrypoints:** `Runtime.run()` opens the task span (`runtime.py:845`); `Runtime._persist_run_telemetry()` writes the final telemetry snapshot (`runtime.py:1164`); `paa runs list/show` renders the persisted run projection.
 - **Public interfaces:** `logging.py`, `metrics.py`, `tracing.py`, `runs.py`.
 - **Other modules that depend on it:** the runtime composition root and any module that uses structured logging.

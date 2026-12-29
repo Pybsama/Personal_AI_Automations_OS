@@ -168,11 +168,8 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
         "src/paa/runtime.py:735",
         "async def submit(",
     ),
-    (
-        "docs/plans-and-audits/flexability-audit.md",
-        "src/paa/runtime.py:824",
-        "src/paa/runtime.py:845",
-        "async def run(",
+    ("docs/plans-and-audits/flexability-audit.md", "src/paa/runtime.py:856",
+         "async def run(",
     ),
     (
         "docs/plans-and-audits/flexability-audit.md",
@@ -273,9 +270,9 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/sandbox/docker_backend.py:1543",
-        "src/paa/sandbox/docker_backend.py:1565",
-        "stdin=asyncio.subprocess.DEVNULL,",    ),
+        "src/paa/sandbox/docker_backend.py:1568",
+        "stdin=asyncio.subprocess.DEVNULL,",
+    ),
 )
 
 

@@ -82,7 +82,6 @@ Runtime.build()
   └─ ChiefOrchestrator
 ```
 
-`src/paa/runtime.py:1406`.
 `src/paa/runtime.py:1427`.
 
 ### 2. Optional backends degrade; they never raise
@@ -94,7 +93,7 @@ Each is attempted inside `_try_vector` / `_try_graph` / `_try_queue` /
 in-process fallback with a logged warning. The runtime must boot on a laptop
 with only core dependencies installed.
 
-`src/paa/runtime.py:1687`, `:1711`, `:1721`, `:1955`.
+`src/paa/runtime.py:1719`, `:1743`, `:1753`, `:1987`.
 
 ### 3. No generative reasoning in the control path
 

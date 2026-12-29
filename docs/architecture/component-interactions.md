@@ -236,7 +236,6 @@ paa agent "prompt" (cli/coder.py:44)
   (`api/app.py:60`).
 - **Everything is injected:** `Runtime.build` accepts `model_adapter`,
   `model_router` overrides; agents take their collaborators in constructors
-  (`runtime.py:1406`).
   (`runtime.py:1427`).
 
 ## 6. What would break if changed or removed

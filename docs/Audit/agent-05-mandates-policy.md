@@ -254,7 +254,6 @@ Tool table enumerated myself: `READ_ONLY_TOOLS` (runtime_tools.py:86-97) = check
 - Confidence: confirmed
 - Category: security
 - Component: api/app.py + ledger/mandate.py
-- Location: src/paa/api/app.py:354-357 (`basis=MandateBasis(body.basis)` — client-chosen); src/paa/runtime.py:612-625 (strictness checks `resolved.basis is EXPLICIT` only); src/paa/ledger/mandate.py:9-17, 188-204 (honest "asserted, never authority" design).
 - Location: src/paa/api/app.py:342-345 (`basis=MandateBasis(body.basis)` — client-chosen); src/paa/runtime.py:613-626 (strictness checks `resolved.basis is EXPLICIT` only); src/paa/ledger/mandate.py:9-17, 188-204 (honest "asserted, never authority" design).
 - Root cause: `require_explicit_mandate` distinguishes mandates by basis, and basis is a client-supplied enum value. There is no authentication in v0, so "explicit" is a claim, not a credential.
 - Trigger: `POST /tasks` with `{"basis": "explicit", "kind": "api", "id": "anything"}` under `require_explicit_mandate=true` or LOCKDOWN: passes the check that is supposed to refuse non-explicit grants.
