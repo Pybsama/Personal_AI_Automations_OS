@@ -18,7 +18,7 @@ Branch verified: `ops/20261107-integration-fix` [RAN git branch --show-current].
 
 ## Context Report (pre-implementation, filled as verified)
 - [VERIFIED src/paa/runtime.py:163-190] Runtime is @dataclass with `embedder` ABSENT; fields include vector_store: Any = None (line 169).
-- [VERIFIED src/paa/runtime.py:311-336] `Runtime.build` local `embedder` fed to `_build_agents` + `_build_memory_creator`; dropped (never stored).
+- [VERIFIED src/paa/runtime.py:312-336] `Runtime.build` local `embedder` fed to `_build_agents` + `_build_memory_creator`; dropped (never stored).
 - [VERIFIED src/paa/runtime.py:400-410] `_try_vector` constructs embedder lazily via get_embedder(settings.models) — the construct-from-settings path; Runtime.build already has the object, so Option A = store it.
 - [VERIFIED src/paa/coder/runtime_tools.py:722-815] `_RecallFacts.run` keyword tiers only (resolve_entity -> query_facts -> search_facts_by_text); stale class docstring claims semantic recall absent; payload note `keyword recall; semantic recall is planner-side over embedded vectors`; touches via unified `touch_recalled` (W2 already landed at line 50 import).
 - [VERIFIED src/paa/agents/context_agents.py:244-339] `_semantic` pattern: guard `vectors is None or embedder is None: return []`, embed query, search `active_facts`, map hits; failure -> [] (degrade). W1 P-002 hydrate+derive lives in this file (lines 259-339).

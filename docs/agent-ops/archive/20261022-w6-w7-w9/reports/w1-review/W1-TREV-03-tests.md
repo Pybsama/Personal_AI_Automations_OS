@@ -366,7 +366,7 @@ status=404)`) and a test asserting `NotFound` from `exists`, `stat` and `delete`
 details carrying `bucket=`.
 
 ### R-W1-206 — MINOR — the declared-size check is load-bearing only where no test looks
-**Location:** `src/paa/storage/coldlake/cas.py:297-303` (the explicit check);
+**Location:** `src/paa/storage/coldlake/cas.py:298-303` (the explicit check);
 `src/paa/storage/coldlake/minio_backend.py:617-623`; `tests/storage/test_blob_errors.py:492-495`.
 **Evidence:** the existing test uses the **compressed** path
 (`put_stream(io.BytesIO(b"twelve bytes"), size=999)`), where zstd's own frame check raises
@@ -379,7 +379,7 @@ no test exercises the uncompressed path with a lying hint on either substrate.
 both an over-declared and an under-declared size, on both substrates.
 
 ### R-W1-207 — MINOR — the streaming path's hash-verification failure is never produced
-**Location:** `src/paa/storage/coldlake/cas.py:419-427`; `src/paa/storage/coldlake/minio_backend.py:746-754`.
+**Location:** `src/paa/storage/coldlake/cas.py:420-427`; `src/paa/storage/coldlake/minio_backend.py:746-754`.
 **Evidence:** changing the `Corrupt` raised after the final chunk of `get_stream` to
 `BlobFailure` → **0 failures** (M6) [RAN]. Every "corrupt" test in the suite corrupts the
 *frame* (so zstd raises), never the *hash* of a valid frame; `test_corruption_is_detected`

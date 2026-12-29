@@ -88,7 +88,7 @@ writing — no new lines affecting this diff.
 - Fence intact: `apply_to_playbook` still raises [VERIFIED
   `reflection.py:224-250`]; `VaultConflictError` is raised by
   `_check_conflict`/`_check_marker_hygiene` before `_atomic_write`
-  [VERIFIED `src/paa/memory/world_model.py:298-336`, write at `:273-274`], so a
+  [VERIFIED `src/paa/memory/world_model.py:299-336`, write at `:273-274`], so a
   skipped rule leaves the file (and the write record) untouched. Catching only
   `VaultConflictError` — not `Exception` — is the correct narrow fix; an
   `OSError` from the atomic write still propagates as before.
@@ -265,7 +265,7 @@ redaction reuses the single `models.base.redact` implementation.
   is scrubbed (mirror the reflection conflict-log pattern).
 
 ### R-W3b-003 [MINOR] `run_weekly` still crashes on fence-marker `ValueError` (hostile domain)
-- Location: `src/paa/improvement/reflection.py:184-186` (catches only
+- Location: `src/paa/improvement/reflection.py:185-186` (catches only
   `VaultConflictError`) × `src/paa/memory/world_model.py:246-253` (plain
   `ValueError`) × `reflection.py:260-268` (free-form `domain`).
 - Evidence: [RAN probe — `apply_to_playbook("<!-- paa:managed:BEGIN
