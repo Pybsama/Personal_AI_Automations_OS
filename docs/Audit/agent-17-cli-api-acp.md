@@ -298,7 +298,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Component: cli/main.py
 - Location: src/paa/cli/main.py:280-496 (rollback acts immediately; its safety is the journal + idempotency stated at :280–293).
 - Trigger: the skill's destructive-ops checklist (recover/drain/prune/rollback).
-- Expected: for the one command whose whole job is settling effects, a `--dry-run` (report what would settle) costs little and matches the daemon's own preview-then-delete discipline (daemon.py:403-403).
+- Expected: for the one command whose whole job is settling effects, a `--dry-run` (report what would settle) costs little and matches the daemon's own preview-then-delete discipline (daemon.py:403).
 - Actual: recover/drain/prune answers are fine (recover re-runs the standard boot sweep; drain is claim-based; prune is daemon-only with a preview-first tick), but rollback has no preview.
 - Recommended fix: add `--dry-run` reusing the refusal-style reporting.
 - Missing test: n/a (enhancement).

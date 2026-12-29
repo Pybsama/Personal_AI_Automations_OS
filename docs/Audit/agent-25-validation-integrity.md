@@ -164,7 +164,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security
 - Component: validation/ast_scanner
-- Location: src/paa/validation/ast_scanner.py:666-666 (rules fire only on `Call` nodes whose
+- Location: src/paa/validation/ast_scanner.py:666 (rules fire only on `Call` nodes whose
   func is `Name`/`Attribute`; no `visit_Name` binding tracker — only import aliases at
   :546-549, :612-661); ast_scanner.py:900-936 (getattr checked only for dunder or
   **non-literal** names); ast_scanner.py:729-730

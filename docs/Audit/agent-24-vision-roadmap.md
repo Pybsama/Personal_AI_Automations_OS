@@ -105,7 +105,7 @@ beyond existence.
    table). Deepest traces: H1.2 (coder→ledger: `coder/journal.py` PROPOSED→execute→
    COMPLETED ordering, discriminator `session:call_id:kind`, chaos suite, 20/20
    drill evidence at `s1-report.md:119-138`); H1.4 (mandate: `ledger/mandate.py`
-   v1 payload + `runtime.py:768-735` submit-time stale-policy/strict-mode refusals +
+   v1 payload + `runtime.py:768` submit-time stale-policy/strict-mode refusals +
    `cli/main.py:959-975` doctor basis counts); H3.1 (attest: `attest/bundle.py`
    format, `tests/attest/test_verify.py:171-245` one-byte-flip matrix);
    H3.6 (evals: `evals/runner.py` run_pair/run_matrix → `scoring.py` four checks →
@@ -418,7 +418,7 @@ beyond existence.
 | H1.1 work tools | implemented+insufficiently verified | `src/paa/coder/fs_*/shell/git tools`; 188+ tests; ADR-0045 | Backend matrix (WSL2/Docker) evidence; sandbox wording fix (F-24-15) | Low |
 | H1.2 coder→ledger + kill-resume | implemented+verified | `coder/journal.py:1-33`; chaos 32 tests; drill 20/20 (`s1-report.md:119-138`) | — | — |
 | H1.3 real-model end to end | partial | Live free-model run to green tests (`s1-report.md:140-179`) | MUTATION_COMMITTED rung; cost capture; G1 decision (F-24-06) | High |
-| H1.4 mandates | implemented+insufficiently verified | `ledger/mandate.py`; `runtime.py:768-735`; doctor counts `cli/main.py:959-975` | Mid-run policy-change delivery (only submit-time refusal exists); TRIGGER/ELIGIBILITY deliberately deferred (D-1) | Low |
+| H1.4 mandates | implemented+insufficiently verified | `ledger/mandate.py`; `runtime.py:768`; doctor counts `cli/main.py:959-975` | Mid-run policy-change delivery (only submit-time refusal exists); TRIGGER/ELIGIBILITY deliberately deferred (D-1) | Low |
 | H1.5 async tool calls + cancellation | partial | Cancel done (`tests/coder/test_cancellation.py`; `coder/loop.py:266-308`); async delivery re-filed (SPEC 2 W5 close) | Async delivery as events; mid-run new input | Medium |
 | H1.6 lifecycle fault tests | implemented+verified | `tests/coder/test_recovery_chaos.py`; SPEC 2 W5 close disposition | — | — |
 | H1.7 doc truth | partial | `scripts/status.py` + generated block `README.md:320-323`; conventions 37 tests | ROADMAP/VISION/README status sections still stale (F-24-01/02/03); CI-gate unverified | Medium |

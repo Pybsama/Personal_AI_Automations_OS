@@ -249,7 +249,7 @@ paa agent "prompt" (cli/coder.py:44)
 | Change `canonical_json` serialization | Breaks the hash chain; all existing `event_hash` values invalid (data migration) (`src/paa/ledger/events.py:41`) |
 | Remove `Database` single write lock | Concurrent appends could collide on `uq_ledger_version` (`ledger/store.py:12`) |
 | Make policy model-driven | Violates the "no model in control path / security loop" guarantee (`policy.py:7`) |
-| Remove sandbox from WorkerCell | Worker would execute on host; loses containment (reasoning.py:557-557) |
+| Remove sandbox from WorkerCell | Worker would execute on host; loses containment (reasoning.py:557) |
 | Delete `system_state_correlation_head` | Recovery would have to scan the full ledger instead of open lineages (`ledger/store.py:379`) |
 | Change `TERMINAL_EVENTS` | Recovery sweep would either re-process finished tasks or abandon in-flight ones (`core/types.py:273`) |
 

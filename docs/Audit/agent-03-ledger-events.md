@@ -48,7 +48,7 @@ Read in targeted sections (exact ranges):
 - src/paa/storage/relational/errors.py (UniqueViolation semantics, 1–40)
 
 Emitter sites read (with 40–90 lines of context each):
-- src/paa/runtime.py:361-361 (`_refuse_mandate`)
+- src/paa/runtime.py:361 (`_refuse_mandate`)
 - src/paa/agents/orchestrator.py:250-546, 564–886 (central `emit`, submit,
   run/failure, delegation block, gates, gate discriminator, boot)
 - src/paa/pipelines/builtin.py:537-737, 893–1154 (policy, commit, hydrate,
