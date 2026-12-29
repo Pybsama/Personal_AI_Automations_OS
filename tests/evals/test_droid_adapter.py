@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 from paa.evals.harnesses import DROID, _harness_script, get_adapter
-from tests.evals.conftest import src_dir
+from tests.evals.conftest import src_dir, src_on_path
 
 _PY = sys.executable
 

@@ -40,7 +40,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.ci.test_workflow_shape import TRUSTED_WF
 from tests.ci.test_workflow_shape import TRUSTED_WF, WORKFLOW
 
 STEP_PROBE = "probe the delivery (artifact present? run honest?)"
