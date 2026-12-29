@@ -397,3 +397,182 @@ class TestTheVersionGrammarDoesNotDrift:
         assert parse_version_range(_binding("opencode").version_range) == (
             ("==", 1, 19, 6),
         )
+
+
+class TestThirdPartyAcpBridgePinning:
+    """Issue #311 / ADR-0060: third-party ACP bridge bindings fail closed
+    unless they pin an exact version, cryptographic package digest, package
+    name, and recorded approval mode. Synthetic test digests are used here —
+    never claimed as real upstream package hashes."""
+
+    _SYNTHETIC_SHA256 = "sha256:" + "0" * 64
+    _SYNTHETIC_SHA512 = "sha512:" + "a" * 128
+
+    def test_valid_pinned_bridge_sha256_constructs_and_records_approval_mode(
+        self,
+    ) -> None:
+        row = HarnessBinding(
+            name="synthetic-acp-bridge",
+            description="synthetic pinned bridge test fixture",
+            argv_factory=_stub_argv,
+            third_party_acp_bridge=True,
+            package_name="example-scope/synthetic-claude-code-acp",
+            version_range="==1.2.3",
+            package_digest=self._SYNTHETIC_SHA256,
+            approval_mode="mediated",
+        )
+        assert row.third_party_acp_bridge is True
+        assert row.package_name == "example-scope/synthetic-claude-code-acp"
+        assert row.version_range == "==1.2.3"
+        assert row.package_digest == self._SYNTHETIC_SHA256
+        assert row.approval_mode == "mediated"
+        assert row.verified is False
+
+    def test_valid_pinned_bridge_sha512_is_accepted(self) -> None:
+        row = HarnessBinding(
+            name="synthetic-acp-bridge-512",
+            description="synthetic pinned bridge test fixture (sha512)",
+            argv_factory=_stub_argv,
+            third_party_acp_bridge=True,
+            package_name="example-scope/synthetic-claude-code-acp",
+            version_range="==0.4.0",
+            package_digest=self._SYNTHETIC_SHA512,
+            approval_mode="interactive",
+            verified=True,
+            verified_at="2026-12-28",
+        )
+        row.ensure_facts_verified()
+        assert row.approval_mode == "interactive"
+
+    def test_pinned_but_unverified_bridge_fails_closed_at_launch_gate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        row = HarnessBinding(
+            name="synthetic-unverified-bridge",
+            description="synthetic pinned but unverified bridge",
+            argv_factory=_stub_argv,
+            third_party_acp_bridge=True,
+            package_name="example-scope/synthetic-claude-code-acp",
+            version_range="==1.2.3",
+            package_digest=self._SYNTHETIC_SHA256,
+            approval_mode="deny",
+        )
+        monkeypatch.setitem(harness_module._REGISTRY, row.name, row)
+        with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+            get_binding(row.name, require_verified=True)
+
+    @pytest.mark.parametrize(
+        "package_name",
+        [
+            None,
+            "",
+            "   ",
+            " example-scope/synthetic-claude-code-acp",
+            "example-scope/synthetic-claude-code-acp ",
+            " example-scope/synthetic-claude-code-acp ",
+        ],
+    )
+    def test_missing_or_whitespace_padded_package_name_is_refused(
+        self, package_name: str | None
+    ) -> None:
+        with pytest.raises(ThreadError, match="ACP_BRIDGE_UNPINNED"):
+            HarnessBinding(
+                name="bad-bridge-name",
+                description="missing or whitespace-padded package name",
+                argv_factory=_stub_argv,
+                third_party_acp_bridge=True,
+                package_name=package_name,
+                version_range="==1.2.3",
+                package_digest=self._SYNTHETIC_SHA256,
+                approval_mode="mediated",
+            )
+
+    @pytest.mark.parametrize(
+        "version_range",
+        ["", ">=1.2.3", "<=1.2.3", ">1.0.0", "<2.0.0", ">=1.0.0,<2.0.0"],
+    )
+    def test_missing_or_floating_version_range_is_refused(
+        self, version_range: str
+    ) -> None:
+        with pytest.raises(ThreadError, match="ACP_BRIDGE_UNPINNED"):
+            HarnessBinding(
+                name="bad-bridge-version",
+                description="floating or missing version",
+                argv_factory=_stub_argv,
+                third_party_acp_bridge=True,
+                package_name="example-scope/synthetic-claude-code-acp",
+                version_range=version_range,
+                package_digest=self._SYNTHETIC_SHA256,
+                approval_mode="mediated",
+            )
+
+    @pytest.mark.parametrize(
+        "digest",
+        [
+            None,
+            "",
+            "sha256:short",
+            "md5:" + "0" * 32,
+            "sha256:" + "A" * 64,
+            "sha512:" + "0" * 64,
+        ],
+    )
+    def test_missing_or_malformed_package_digest_is_refused(
+        self, digest: str | None
+    ) -> None:
+        with pytest.raises(ThreadError, match="ACP_BRIDGE_UNPINNED"):
+            HarnessBinding(
+                name="bad-bridge-digest",
+                description="missing or malformed digest",
+                argv_factory=_stub_argv,
+                third_party_acp_bridge=True,
+                package_name="example-scope/synthetic-claude-code-acp",
+                version_range="==1.2.3",
+                package_digest=digest,
+                approval_mode="mediated",
+            )
+
+    def test_missing_approval_mode_is_refused(self) -> None:
+        with pytest.raises(ThreadError, match="ACP_BRIDGE_UNPINNED"):
+            HarnessBinding(
+                name="bad-bridge-approval-missing",
+                description="missing approval mode",
+                argv_factory=_stub_argv,
+                third_party_acp_bridge=True,
+                package_name="example-scope/synthetic-claude-code-acp",
+                version_range="==1.2.3",
+                package_digest=self._SYNTHETIC_SHA256,
+                approval_mode=None,
+            )
+
+    def test_invalid_approval_mode_is_refused(self) -> None:
+        with pytest.raises(ThreadError, match="approval_mode"):
+            HarnessBinding(
+                name="bad-bridge-approval-invalid",
+                description="invalid approval mode",
+                argv_factory=_stub_argv,
+                third_party_acp_bridge=True,
+                package_name="example-scope/synthetic-claude-code-acp",
+                version_range="==1.2.3",
+                package_digest=self._SYNTHETIC_SHA256,
+                approval_mode="yolo",
+            )
+
+    def test_non_bridge_row_still_rejects_malformed_digest_or_approval_mode(
+        self,
+    ) -> None:
+        with pytest.raises(ThreadError, match="ACP_BRIDGE_UNPINNED"):
+            HarnessBinding(
+                name="non-bridge-bad-digest",
+                description="non-bridge with malformed digest",
+                argv_factory=_stub_argv,
+                package_digest="sha256:nothex",
+            )
+        with pytest.raises(ThreadError, match="approval_mode"):
+            HarnessBinding(
+                name="non-bridge-bad-approval",
+                description="non-bridge with invalid approval mode",
+                argv_factory=_stub_argv,
+                approval_mode="unrestricted",
+            )
+

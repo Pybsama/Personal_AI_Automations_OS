@@ -52,7 +52,7 @@ No band-aids: no blanket swallow, no sleep/retry, no `Any` cast, no loop-until-e
 - All tests are deterministic, function-scoped, `tmp_path`/isolated homes, no ports/servers/sleeps/network; daemon test polls via existing `_wait_for` bounded helper.
 
 Fail-without-fix evidence:
-- Runtime-build test: removing the `vector_store=/embedder=` kwargs at `runtime.py:334-336` → `assert isinstance(None, VectorEmbeddingSink)` fails [RAN].
+- Runtime-build test: removing the `vector_store=/embedder=` kwargs at `runtime.py:335-336` → `assert isinstance(None, VectorEmbeddingSink)` fails [RAN].
 - Daemon drain test: removing the `drain_pending_embeddings` block at `daemon.py:158-161` → `_wait_for(indexed, 5s)` times out, fact stays `pending` [RAN limited loop, then restored].
 - Payload keys: removing `object_value/confidence/importance` → `KeyError` / empty-content round-trip (implementer hand-revert, confirmed by TREV temp-worktree 12-fail run).
 - Limit/partial: ignoring `limit` would drain all 3 on first call (limit=2 assertion fails); marking unreturned ids would fail `test_drain_partial_*` / `test_drain_empty_*`.
@@ -86,7 +86,7 @@ Fail-without-fix evidence:
 
 ## 7. Context report (Investigation)
 - Root causes (verified in code):
-  1. Production composition untested — `Runtime.build` at [VERIFIED `src/paa/runtime.py:334-336`] passes vector kwargs to `_build_memory_creator` but tests called the helper directly; daemon drain call at [VERIFIED `src/paa/daemon.py:158-161`] had no test. Deleting either kept the suite green (TREV coverage: `paa.daemon` never imported).
+  1. Production composition untested — `Runtime.build` at [VERIFIED `src/paa/runtime.py:335-336`] passes vector kwargs to `_build_memory_creator` but tests called the helper directly; daemon drain call at [VERIFIED `src/paa/daemon.py:158-161`] had no test. Deleting either kept the suite green (TREV coverage: `paa.daemon` never imported).
   2. Drain log dishonesty — `drain_pending_embeddings` at [VERIFIED `src/paa/memory/creator.py:1228-1272`] logged `pending=len(pending)` where `pending` was the 100-row batch. A 10k backlog looked drained. `FactRepository.pending_embeddings(limit)` at [VERIFIED `src/paa/memory/facts.py:1057-1074`] returns the head batch ordered `created_at,id`; no COUNT API exists.
   3. Degraded noise — [VERIFIED `src/paa/runtime.py:484`] warned on every missing-backend boot, duplicating [VERIFIED `src/paa/runtime.py:409`] `runtime.vector_unavailable` from `_try_vector`, including intentional minimal installs (`enable_optional_backends=False` skips `_try_vector` entirely).
   4. Silent truncation — [VERIFIED `src/paa/memory/creator.py:860`] `zip(strict=False)` in `VectorEmbeddingSink.enqueue` drops overflow facts silently.

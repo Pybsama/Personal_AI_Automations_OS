@@ -91,6 +91,21 @@ _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 #: pins the two regexes to each other.
 _VERSION_COMPARATOR_RE = re.compile(r"(>=|<=|==|>|<)\s*(\d+)\.(\d+)\.(\d+)\Z")
 
+#: Recorded approval postures for third-party ACP bridge bindings (ADR-0060).
+_ACP_BRIDGE_APPROVAL_MODES: tuple[str, ...] = (
+    "interactive",
+    "mediated",
+    "auto-accept",
+    "deny",
+)
+
+#: An exact single-version pin required for third-party ACP bridges — floating
+#: ranges (``>=``, ``<=``, ``>``, ``<``, or comma-separated bounds) are refused.
+_EXACT_VERSION_PIN_RE = re.compile(r"==\s*(\d+)\.(\d+)\.(\d+)\Z")
+
+#: Lowercase hex cryptographic digest for a pinned third-party bridge artifact.
+_PACKAGE_DIGEST_RE = re.compile(r"(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})\Z")
+
 
 @dataclass(frozen=True, slots=True)
 class BindingContext:
@@ -414,6 +429,26 @@ class HarnessBinding:
     continuous (every run of the suite re-checks repo-owned facts), not a
     dated event."""
 
+    third_party_acp_bridge: bool = False
+    """Whether this row launches a third-party ACP bridge package (Issue #311).
+    When ``True``, the binding MUST declare a non-empty ``package_name``, an
+    exact single-version pin in ``version_range`` (``==X.Y.Z``), a valid
+    ``package_digest`` (``sha256:<64 hex>`` or ``sha512:<128 hex>``), and a
+    recorded ``approval_mode`` from :data:`_ACP_BRIDGE_APPROVAL_MODES`.
+    Unpinned bridges are refused fail-closed at construction."""
+
+    package_name: str | None = None
+    """Exact package identifier for a third-party ACP bridge (for example,
+    ``@zed-industries/claude-code-acp``)."""
+
+    package_digest: str | None = None
+    """Pinned lowercase hex cryptographic digest of the third-party ACP bridge
+    artifact (``sha256:<64 hex>`` or ``sha512:<128 hex>``)."""
+
+    approval_mode: str | None = None
+    """Recorded permission/approval posture for a third-party ACP bridge:
+    ``interactive``, ``mediated``, ``auto-accept``, or ``deny``."""
+
     def __post_init__(self) -> None:
         if self.evidence_tier_cap not in _EVIDENCE_TIER_CAPS:
             raise ThreadError(
@@ -452,6 +487,58 @@ class HarnessBinding:
                     "name the sandbox builds itself",
                     harness=self.name,
                     entry=entry,
+                )
+        if self.package_digest is not None and (
+            _PACKAGE_DIGEST_RE.fullmatch(self.package_digest) is None
+        ):
+            raise ThreadError(
+                "ACP_BRIDGE_UNPINNED: package_digest must be a lowercase "
+                "'sha256:<64 hex>' or 'sha512:<128 hex>' digest",
+                harness=self.name,
+                package_digest=self.package_digest,
+            )
+        if (
+            self.approval_mode is not None
+            and self.approval_mode not in _ACP_BRIDGE_APPROVAL_MODES
+        ):
+            raise ThreadError(
+                f"approval_mode {self.approval_mode!r} is not one of "
+                f"{_ACP_BRIDGE_APPROVAL_MODES}",
+                harness=self.name,
+                approval_mode=self.approval_mode,
+            )
+        if self.third_party_acp_bridge:
+            if (
+                self.package_name is None
+                or not self.package_name.strip()
+                or self.package_name != self.package_name.strip()
+            ):
+                raise ThreadError(
+                    "ACP_BRIDGE_UNPINNED: third-party ACP bridge bindings must "
+                    "declare a non-empty package_name without leading or trailing "
+                    "whitespace",
+                    harness=self.name,
+                )
+            if _EXACT_VERSION_PIN_RE.fullmatch(self.version_range.strip()) is None:
+                raise ThreadError(
+                    "ACP_BRIDGE_UNPINNED: third-party ACP bridge bindings must "
+                    "pin an exact version '==X.Y.Z' (floating ranges are refused)",
+                    harness=self.name,
+                    version_range=self.version_range,
+                )
+            if self.package_digest is None:
+                raise ThreadError(
+                    "ACP_BRIDGE_UNPINNED: third-party ACP bridge bindings must "
+                    "pin a cryptographic package_digest",
+                    harness=self.name,
+                    package_name=self.package_name,
+                )
+            if self.approval_mode is None:
+                raise ThreadError(
+                    "ACP_BRIDGE_UNPINNED: third-party ACP bridge bindings must "
+                    "record an explicit approval_mode",
+                    harness=self.name,
+                    package_name=self.package_name,
                 )
         if self.verified_at is not None and not self.verified:
             raise ThreadError(

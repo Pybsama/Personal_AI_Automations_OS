@@ -155,6 +155,7 @@ def _ctx(
     timeout_s: int | None = 600,
     evidence_tier: str = "T1",
     task_prompt: str = "read TASK.md and do the work",
+    thread_id: str | None = None,
 ) -> InvocationContext:
     return InvocationContext(
         invocation_id="inv-1",
@@ -169,6 +170,7 @@ def _ctx(
         timeout_s=timeout_s,
         env_release=env_release if env_release is not None else {"PAA_TEST_VAR": "v"},
         task_context=str(tmp_path),
+        thread_id=thread_id,
     )
 
 
@@ -236,6 +238,41 @@ async def test_the_task_prompt_reaches_the_sandbox_spec(
     await _adapter(sandbox).invoke(ctx)
 
     assert sandbox.specs[0].command == ("brief-carrier", "refactor the parser module")
+
+
+@pytest.mark.parametrize(
+    ("thread_id", "expected_slot"),
+    [(None, "corr-1"), ("thr-1", "thr-1")],
+    ids=["unlinked-falls-back-to-the-correlation", "linked-thread-wins"],
+)
+async def test_the_binding_context_thread_slot_takes_the_linked_thread_id(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, thread_id: str | None, expected_slot: str
+) -> None:
+    # #300: the orchestrator hands the adapter the ThreadEngine thread it
+    # linked under the parent task, and the binding context's thread slot
+    # carries that id; an unlinked child falls back to the correlation id,
+    # an attribution marker with no thread record behind it. The shipped
+    # fake rows ignore the context, so their argv cannot tell the two ids
+    # apart — a row whose factory renders the identity slots can.
+    from paa.thread import harness as harness_module
+
+    marker_row = HarnessBinding(
+        name="thread-marker",
+        description="a row whose argv embeds the binding context's identity slots",
+        argv_factory=lambda context: ("thread-marker", context.thread_id, context.segment_id),
+        verified=True,  # repo-owned facts
+    )
+    monkeypatch.setattr(
+        harness_module,
+        "_REGISTRY",
+        {**dict(harness_module._REGISTRY), "thread-marker": marker_row},
+    )
+    sandbox = _FakeSandbox()
+    ctx = _ctx(tmp_path, thread_id=thread_id)
+    ctx = replace(ctx, manifest=replace(ctx.manifest, binding_id="thread-marker"))
+    await _adapter(sandbox).invoke(ctx)
+
+    assert sandbox.specs[0].command == ("thread-marker", expected_slot, "inv-1")
 
 
 async def test_the_manifest_env_allowlist_never_widens_the_release(tmp_path) -> None:

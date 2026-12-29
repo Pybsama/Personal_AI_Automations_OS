@@ -65,6 +65,7 @@ import asyncio
 import json
 import uuid
 from asyncio import StreamReader
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -118,6 +119,15 @@ _ACP_SCOPE: Final = "acp"
 #: ``CHAT_SESSION_ENDED`` row carries it; the fold's counters ride along.
 _EOF_STOPPED_REASON: Final = "acp-eof"
 
+#: Why a session ended when evicted to keep ``_sessions`` bounded (#347).
+_EVICTED_STOPPED_REASON: Final = "acp-evicted"
+
+#: Per-connection ceiling on live ACP session entries (#347). When full,
+#: the least-recently-used idle session is evicted (and ended in the ledger);
+#: if every session has an in-flight prompt turn, ``session/new`` refuses
+#: with ``-32002`` instead of disrupting active work.
+_MAX_SESSIONS: Final = 64
+
 
 @dataclass
 class _AcpSession:
@@ -153,9 +163,12 @@ class ACPServer:
     shutdown path's synchronization point).
     """
 
-    def __init__(self, *, chat: ChatService) -> None:
+    def __init__(self, *, chat: ChatService, max_sessions: int = _MAX_SESSIONS) -> None:
+        if max_sessions < 1:
+            raise ValueError("max_sessions must be >= 1")
         self._chat = chat
-        self._sessions: dict[str, _AcpSession] = {}
+        self._max_sessions = max_sessions
+        self._sessions: OrderedDict[str, _AcpSession] = OrderedDict()
         self._initialized = False
         self._sink: FrameSink | None = None
         self._sink_lock = asyncio.Lock()
@@ -349,11 +362,40 @@ class ACPServer:
                 INVALID_PARAMS, f"session/new cwd is not a usable directory: {exc}"
             ) from exc
         _validate_mcp_servers(params.get("mcpServers"))
+        if len(self._sessions) >= self._max_sessions and not any(
+            s.prompt_task is None or s.prompt_task.done()
+            for s in self._sessions.values()
+        ):
+            raise AcpError(
+                RESOURCE_NOT_FOUND,
+                f"session limit reached ({self._max_sessions} active sessions on "
+                "this connection)",
+            )
         chat_id = await self._chat.create_session(scope=_ACP_SCOPE)
         session_id = str(chat_id)  # the ACP session id IS the chat session id
-        self._sessions[session_id] = _AcpSession(
-            session_id=session_id, chat_id=chat_id, cwd=cwd
-        )
+        new_session = _AcpSession(session_id=session_id, chat_id=chat_id, cwd=cwd)
+        evicted: list[_AcpSession] = []
+        while len(self._sessions) >= self._max_sessions:
+            evictable = next(
+                (
+                    s
+                    for s in self._sessions.values()
+                    if s.prompt_task is None or s.prompt_task.done()
+                ),
+                None,
+            )
+            if evictable is None:
+                await self._end_session_best_effort(new_session, _EVICTED_STOPPED_REASON)
+                raise AcpError(
+                    RESOURCE_NOT_FOUND,
+                    f"session limit reached ({self._max_sessions} active sessions on "
+                    "this connection)",
+                )
+            self._sessions.pop(evictable.session_id, None)
+            evicted.append(evictable)
+        self._sessions[session_id] = new_session
+        for old in evicted:
+            await self._end_session_best_effort(old, _EVICTED_STOPPED_REASON)
         return result_response(request_id, {"sessionId": session_id})
 
     def _handle_fs_read(self, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -455,10 +497,15 @@ class ACPServer:
                 error_response(request_id, INTERNAL_ERROR, f"internal error: {type(exc).__name__}"),
             )
             return
-        stop = STOP_END_TURN if turn.status == "completed" else STOP_REFUSAL
-        await self._answer(
-            session, request_id, result_response(request_id, stop_reason_result(stop))
-        )
+        else:
+            stop = STOP_END_TURN if turn.status == "completed" else STOP_REFUSAL
+            await self._answer(
+                session, request_id, result_response(request_id, stop_reason_result(stop))
+            )
+        finally:
+            if session.prompt_task is asyncio.current_task():
+                session.prompt_task = None
+                session.prompt_request_id = None
 
     async def _answer(
         self, session: _AcpSession, request_id: Any, response: dict[str, Any]
@@ -506,6 +553,7 @@ class ACPServer:
                 f"no session {session_id!r} on this connection",
                 sessionId=session_id,
             )
+        self._sessions.move_to_end(session_id)
         return session
 
     async def _send(self, message: dict[str, Any]) -> None:
@@ -515,6 +563,17 @@ class ACPServer:
         async with self._sink_lock:
             self._sink.write(encode_frame(message))
             await self._sink.drain()
+
+    async def _end_session_best_effort(self, session: _AcpSession, stopped_reason: str) -> None:
+        """End one chat session in the ledger without failing teardown or eviction."""
+        try:
+            await self._chat.end_session(session.chat_id, stopped_reason=stopped_reason)
+        except Exception as exc:  # teardown/eviction is best-effort by contract
+            log.warning(
+                "acp_server.session_end_failed",
+                session_id=session.session_id,
+                error=redact(str(exc)),
+            )
 
     async def quiesce(self) -> None:
         """Await every in-flight prompt turn (tests and shutdown)."""
@@ -540,14 +599,7 @@ class ACPServer:
                 session.prompt_task.cancel()
         await self.quiesce()
         for session in self._sessions.values():
-            try:
-                await self._chat.end_session(session.chat_id, stopped_reason=_EOF_STOPPED_REASON)
-            except Exception as exc:  # teardown is best-effort by contract
-                log.warning(
-                    "acp_server.session_end_failed",
-                    session_id=session.session_id,
-                    error=redact(str(exc)),
-                )
+            await self._end_session_best_effort(session, _EOF_STOPPED_REASON)
         self._sessions.clear()
 
 

@@ -26,7 +26,7 @@ from tests.backup.conftest import reset_to_booted_empty as _reset_to_booted_empt
 
 from paa.backup.errors import BackupRefusal, BackupVerificationError
 from paa.backup.exporter import export_backup
-from paa.backup.importer import JOURNAL_PATH, import_backup
+from paa.backup.importer import JOURNAL_PATH, _Journal, _rebuild_heads, import_backup
 from paa.config import Settings, get_settings
 from paa.core.types import EventType
 from paa.ledger.events import LedgerEvent
@@ -372,6 +372,117 @@ class TestRestore:
                 "SELECT COUNT(*) FROM system_state_correlation_head"
             )
             assert int(heads) == len(seeded_home.correlation_ids)
+        finally:
+            await db.close()
+
+    async def test_rebuild_heads_streams_interleaved_lineages_across_batches(
+        self, paa_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """_rebuild_heads streams via keyset cursor with bounded batch sizes."""
+        await _reset_to_booted_empty(paa_home)
+        settings = get_settings()
+        db = Database(settings.storage.sqlite_path)
+        await db.connect()
+        try:
+            store = LedgerStore(db)
+            cid_a = _cid("interleaved-a")
+            cid_b = _cid("interleaved-b")
+            cid_c = _cid("interleaved-c")
+
+            # Interleave 7 events across 3 lineages so each lineage spans batches.
+            plan = [
+                (cid_a, EventType.TASK_REQUESTED, _cid("sess-a")),
+                (cid_b, EventType.TASK_REQUESTED, None),
+                (cid_c, EventType.TASK_REQUESTED, _cid("sess-c")),
+                (cid_a, EventType.EXECUTION_STARTED, None),
+                (cid_b, EventType.EXECUTION_STARTED, _cid("sess-b")),
+                (cid_a, EventType.MUTATION_COMMITTED, None),
+                (cid_c, EventType.EXECUTION_FAILED, None),
+            ]
+            for cid, ev_type, session_id in plan:
+                await store.append(
+                    LedgerEvent.create(
+                        cid,
+                        ev_type,
+                        session_id=session_id,
+                        payload={"event": ev_type.value},
+                    )
+                )
+
+            expected_heads = {
+                str(cid): await store.head(cid) for cid in (cid_a, cid_b, cid_c)
+            }
+            for head in expected_heads.values():
+                assert head is not None
+
+            await db.execute("DELETE FROM system_state_correlation_head")
+            assert (
+                int(await db.fetch_value("SELECT COUNT(*) FROM system_state_correlation_head"))
+                == 0
+            )
+
+            fetch_sizes: list[int] = []
+            real_fetch_all = db.fetch_all
+
+            async def tracking_fetch_all(sql: str, params: tuple[object, ...] = ()) -> list[object]:
+                assert "LIMIT ?" in sql
+                rows = await real_fetch_all(sql, params)
+                fetch_sizes.append(len(rows))
+                assert len(rows) <= 2
+                return rows
+
+            monkeypatch.setattr(db, "fetch_all", tracking_fetch_all)
+
+            journal = _Journal(
+                path=tmp_path / "journal.json",
+                manifest_sha256="a" * 64,
+                phases={},
+                fresh=True,
+            )
+            await _rebuild_heads(db, journal, batch_size=2)
+
+            assert journal.phases["rebuild"] is True
+            # 7 rows / batch_size 2 -> 4 non-empty batches + 1 terminating empty batch.
+            assert fetch_sizes == [2, 2, 2, 1, 0]
+
+            for cid in (cid_a, cid_b, cid_c):
+                rebuilt = await store.head(cid)
+                expected = expected_heads[str(cid)]
+                assert rebuilt is not None
+                assert expected is not None
+                assert rebuilt.session_id == expected.session_id
+                assert rebuilt.latest_sequence_id == expected.latest_sequence_id
+                assert rebuilt.latest_state_version == expected.latest_state_version
+                assert rebuilt.latest_event_type == expected.latest_event_type
+                assert rebuilt.execution_mode == expected.execution_mode
+                assert rebuilt.is_terminal == expected.is_terminal
+                assert rebuilt.opened_at == expected.opened_at
+                assert rebuilt.updated_at == expected.updated_at
+                rebuilt_hash = await db.fetch_value(
+                    "SELECT latest_event_hash FROM system_state_correlation_head "
+                    "WHERE correlation_id = ?",
+                    (str(cid),),
+                )
+                expected_hash = await db.fetch_value(
+                    "SELECT event_hash FROM system_state_ledger WHERE sequence_id = ?",
+                    (expected.latest_sequence_id,),
+                )
+                assert rebuilt_hash == expected_hash
+
+            # Re-running is idempotent and preserves every field.
+            await _rebuild_heads(db, journal, batch_size=2)
+            for cid in (cid_a, cid_b, cid_c):
+                rebuilt_again = await store.head(cid)
+                expected = expected_heads[str(cid)]
+                assert rebuilt_again is not None
+                assert expected is not None
+                assert rebuilt_again.latest_sequence_id == expected.latest_sequence_id
+                assert rebuilt_again.opened_at == expected.opened_at
+                assert rebuilt_again.updated_at == expected.updated_at
+                assert rebuilt_again.session_id == expected.session_id
+
+            with pytest.raises(ValueError, match="batch_size must be positive"):
+                await _rebuild_heads(db, journal, batch_size=0)
         finally:
             await db.close()
 

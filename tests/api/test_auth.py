@@ -132,6 +132,43 @@ class TestTheBearerRequirement:
             resp = client.get(path)
             assert resp.status_code != 401, f"{path}: {resp.text}"
 
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [
+            ("/threads/00000000-0000-0000-0000-000000000000/swap", {"to_harness": "x"}),
+            (
+                "/tasks/00000000-0000-0000-0000-000000000000/message",
+                {"target": "planner", "content": "x"},
+            ),
+        ],
+    )
+    def test_the_door_routes_refuse_missing_or_wrong_token(
+        self, fresh_home: Path, path: str, body: dict[str, str]
+    ) -> None:
+        """#306: the two routes the chat task-tools door calls carry the bearer."""
+        rt = _StubRuntime(Settings())
+        with TestClient(create_app(rt)) as client:
+            missing = client.post(path, json=body)
+            assert missing.status_code == 401, f"{path}: {missing.text}"
+            assert "bearer token" in missing.json()["detail"].lower()
+
+            wrong = client.post(
+                path, json=body, headers={"Authorization": "Bearer not-the-token"}
+            )
+            assert wrong.status_code == 401, f"{path}: {wrong.text}"
+
+    @pytest.mark.parametrize(
+        "path", ["/threads/not-a-uuid/swap", "/tasks/not-a-uuid/message"]
+    )
+    def test_the_door_routes_reject_before_param_validation(
+        self, fresh_home: Path, path: str
+    ) -> None:
+        """Auth runs before the UUID parse or the body model (401, not 400/422)."""
+        rt = _StubRuntime(Settings())
+        with TestClient(create_app(rt)) as client:
+            resp = client.post(path, json={})
+            assert resp.status_code == 401, f"{path}: {resp.status_code} {resp.text}"
+
     def test_a_gate_approval_without_the_token_is_refused(
         self, fresh_home: Path
     ) -> None:
@@ -235,6 +272,53 @@ class TestTheNonLoopbackRule:
         monkeypatch.delenv("PAA_API_TOKEN", raising=False)
         reset_settings_cache()
         assert Settings().api_token is None
+
+    def test_the_door_refuses_an_off_host_base_url(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#306: the door sends the API bearer to its base URL — a non-loopback
+        one is a bind by another name, and the same override governs it."""
+        from pydantic import ValidationError
+
+        for key in ("PAA_ALLOW_NON_LOOPBACK", "PAA_API_TOKEN"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("PAA_CHAT__TASK_TOOLS_ENABLED", "true")
+        monkeypatch.setenv("PAA_CHAT__API_BASE_URL", "https://api.example.com")
+        reset_settings_cache()
+        with pytest.raises(ValidationError, match="PAA_ALLOW_NON_LOOPBACK"):
+            Settings()
+
+    def test_the_door_accepts_an_off_host_base_url_under_the_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PAA_CHAT__TASK_TOOLS_ENABLED", "true")
+        monkeypatch.setenv("PAA_CHAT__API_BASE_URL", "https://api.example.com")
+        monkeypatch.setenv("PAA_ALLOW_NON_LOOPBACK", "1")
+        monkeypatch.setenv("PAA_API_TOKEN", "explicit")
+        reset_settings_cache()
+        assert Settings().chat.api_base_url == "https://api.example.com"
+
+    def test_an_inert_off_host_base_url_is_not_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A URL the disabled door never sends to is not a bind."""
+        for key in ("PAA_ALLOW_NON_LOOPBACK", "PAA_API_TOKEN"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("PAA_CHAT__TASK_TOOLS_ENABLED", "false")
+        monkeypatch.setenv("PAA_CHAT__API_BASE_URL", "https://api.example.com")
+        reset_settings_cache()
+        assert Settings().chat.api_base_url == "https://api.example.com"
+
+    def test_a_non_http_base_url_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only the schemes that carry the bearer are admitted."""
+        from pydantic import ValidationError
+
+        monkeypatch.setenv("PAA_CHAT__API_BASE_URL", "ftp://127.0.0.1")
+        reset_settings_cache()
+        with pytest.raises(ValidationError, match="absolute http"):
+            Settings()
 
 
 class _StubRuntime:

@@ -14,7 +14,7 @@ READ-ONLY review. No source edited. Code commits reviewed: `c9253c8` (ADR-0045 +
 
 ## 0. Method
 
-Blind pass first: read the ADR, `workspace.py`, the two reference jails (`sandbox/base.py:495-532`, `validation/patch.py:270-322`), `config.py:49-57,805,926-933`, and `core/errors.py:34-55`, then probed the shipped module in OS-temp dirs before opening either implementer report. Commands re-run by me: `ruff check src tests`, `mypy src`, `pytest tests/conventions`, plus ~30 throwaway probes (see §5). Full suite not run (standing order 16; out of scope for this wave).
+Blind pass first: read the ADR, `workspace.py`, the two reference jails (`sandbox/base.py:495-532`, `validation/patch.py:270-322`), `config.py:50-58,805,926-933`, and `core/errors.py:34-55`, then probed the shipped module in OS-temp dirs before opening either implementer report. Commands re-run by me: `ruff check src tests`, `mypy src`, `pytest tests/conventions`, plus ~30 throwaway probes (see §5). Full suite not run (standing order 16; out of scope for this wave).
 
 ## 1. Blind-pass findings
 
@@ -31,7 +31,7 @@ C3 `WorkspaceViolation(message, *, path, workspace_path, reason, **details)`, st
 C4 `resolve_workspace(raw: str) -> Path`, never returns `Workspace` [VERIFIED workspace.py:198; wrapping idiom intact].
 C5 `assert_inside_workspace(ws, target: Path)` is ws-first (reverse of `sandbox.base`) [VERIFIED workspace.py:239; ADR:210-213].
 C6 `is_protected(ws, target) -> str | None`, returns one of the 3 frozen strings or `None` [VERIFIED workspace.py:73-75,279; probes for all 3 + `None`].
-C7 Fresh `PAA_HOME` per call via `get_settings().home`, not cached at import, not `paa_home` [VERIFIED config.py:835,926-933; workspace.py:355. The `paa_home` mis-name caught by IMPL-01 is fixed].
+C7 Fresh `PAA_HOME` per call via `get_settings().home`, not cached at import, not `paa_home` [VERIFIED config.py:836,926-933; workspace.py:355. The `paa_home` mis-name caught by IMPL-01 is fixed].
 C8 Reasons for workspace resolution (does-not-exist / not-a-directory / cannot-be-canonicalised) [RAN probes for all three + blank + UNC + drive-relative + NUL].
 C9 `is_protected` resolves before matching (symlink into a protected subtree is itself protected) [RAN: symlink to `.env` → `protected path: env`; symlink to `.git/HEAD` → `protected path: git`].
 C10 Conventions still green after the docs edits [RAN pytest tests/conventions → 34 passed].
@@ -74,7 +74,7 @@ ADR says both sides are canonicalised "plus the Windows pre-checks". This module
 
 ### MINOR-3 — `is_protected` wraps the `PAA_HOME` resolve but not the settings load (workspace.py:354-359)
 
-If `get_settings()` raises (e.g. malformed env — a `PAA_HOME` containing a NUL fails inside `config.py:56` during `Settings()` construction), the exception escapes as a non-`WorkspaceViolation` before `_canonicalise`'s guard. ADR's rule is that an un-canonicalisable `PAA_HOME` denies; the wrap only covers canonicalisation of the already-loaded value. Edge case, but the fail-closed guarantee has a hole at the seam.
+If `get_settings()` raises (e.g. malformed env — a `PAA_HOME` containing a NUL fails inside `config.py:57` during `Settings()` construction), the exception escapes as a non-`WorkspaceViolation` before `_canonicalise`'s guard. ADR's rule is that an un-canonicalisable `PAA_HOME` denies; the wrap only covers canonicalisation of the already-loaded value. Edge case, but the fail-closed guarantee has a hole at the seam.
 
 ### MINOR-4 — `docs/architecture/overview.md:205-206` is now stale (`0036–0044`)
 
@@ -148,7 +148,7 @@ NOT-WORTH-IT (2): removing the redundant equality guard (NIT-1 — mirrors sandb
 - **Hypothesis sweep**: IMPL-02's property invariant was not re-run by me (no committed test artifact). Mitigation: structural implication + my manual generated-part probes across `.`/`..`/`.git`/`.env`/`.ENV`/`empty`/`sub` agreed.
 - **Windows 8.3 short names / non-Latin / case-insensitive host semantics**: I ran on Windows (dev box), but the 8.3 ambiguity path (`OSError` during `resolve()`) was not triggered; the module denies on any such failure rather than guessing, which is the ADR-chosen behaviour. Over-denial risk on exotic Windows resolvers remains.
 - **Full test suite**: not run per standing order 16; ruff/mypy/conventions are the scoped gate for this wave.
-- **PAA_HOME load failure via settings construction** (MINOR-3): reasoned from `config.py:49-57,926-933`; not triggered with a live malformed env because that would poison the shared settings cache for the session.
+- **PAA_HOME load failure via settings construction** (MINOR-3): reasoned from `config.py:50-58,926-933`; not triggered with a live malformed env because that would poison the shared settings cache for the session.
 - **TOCTOU symlink swap between check and use**: by design best-effort (ADR-0045 + docstring); requires a concurrent attacker with filesystem write access inside the workspace. Not closable at this layer; acknowledged in the ADR.
 
 ## What I did NOT verify (stated plainly)
