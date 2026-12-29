@@ -21,11 +21,11 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "/home/z/my-project/Personal_AI_Automations_OS/src")
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
 
 from paa.evals.routing_corpus import load_corpus, run_corpus
 
-REPO = Path("/home/z/my-project/Personal_AI_Automations_OS")
 REPORT_MD = REPO / "docs/agent-ops/reports/routing-corpus-20261221.md"
 REPORT_JSON = REPORT_MD.with_suffix(".json")
 

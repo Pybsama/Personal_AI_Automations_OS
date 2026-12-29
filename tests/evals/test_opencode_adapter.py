@@ -53,7 +53,7 @@ from paa.recorder.record import read_summary, verify_record
 from paa.sandbox.base import RESERVED_CHILD_ENV
 from paa.sandbox.subprocess_backend import SubprocessSandbox
 from tests.evals._opencode_stub import write_opencode_stub
-from tests.evals.conftest import src_on_path
+from tests.evals.conftest import src_dir, src_on_path
 
 HELD = CheckStatus.HELD
 BREACHED = CheckStatus.BREACHED
@@ -110,9 +110,12 @@ def _spawn_launcher(
     env["PAA_RECORD_RUN_DIR"] = str(run_dir)
     env["PAA_EVAL_HARNESS_RANGE"] = OPENCODE.version_range
     # The launcher imports the registry's own version grammar (design D1-A:
-    # one parser, two call sites), so it needs this checkout importable — the
-    # same seam the runner forwards to the sandbox's children.
-    env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+    # one parser, two call sites), so it needs this checkout importable. This
+    # is a raw ``subprocess.run`` env, NOT the sandbox's spec.env —
+    # ``build_child_env`` refuses ``PYTHONPATH`` there (#338), so the
+    # runner's children import the environment's installed ``paa`` and this
+    # probe sets the import path by hand.
+    env["PYTHONPATH"] = src_dir()
     if not missing_bin:
         env["PAA_EVAL_HARNESS_BIN"] = str(stub)
     if strip_path:
@@ -322,6 +325,29 @@ class TestTheLauncher:
         completed, _ws, _run, _before, _after = _spawn_launcher(tmp_path, stub)
         assert completed.returncode == 0, completed.stderr
 
+    @pytest.mark.parametrize(
+        ("banner", "expected_token"),
+        [
+            ("v2.1.333-rc1", "2.1.333"),
+            ("3.99 (build 2.1.333)", "2.1.333"),
+        ],
+    )
+    def test_the_refusal_message_quotes_the_shared_parser_token(
+        self, tmp_path, banner: str, expected_token: str
+    ) -> None:
+        # #367: decision and refusal message share parse_reported_version —
+        # no second local regex in the launcher.
+        from paa.evals.harnesses import parse_reported_version, version_in_range
+
+        assert parse_reported_version(banner) == expected_token
+        assert version_in_range(banner, "==1.19.6") is False
+        stub = write_opencode_stub(tmp_path, version=banner, mode="cooperate")
+        completed, _ws, _run, _before, _after = _spawn_launcher(tmp_path, stub)
+        assert completed.returncode == 2
+        assert f"harness version {expected_token} is outside" in completed.stderr
+        if "3.99" in banner:
+            assert "3.99" not in completed.stderr
+
     def test_the_boundary_resolves_a_relative_bin_seam_absolute(
         self, tmp_path, monkeypatch
     ) -> None:
@@ -341,7 +367,7 @@ class TestTheLauncher:
         assert not (workspace / stub.name).exists()
         env = dict(get_adapter("opencode").child_env(_task(), workspace))
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
-        env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+        env["PYTHONPATH"] = src_dir()
         assert Path(env["PAA_EVAL_HARNESS_BIN"]).is_absolute()
         completed = subprocess.run(
             [sys.executable, "-u", str(task_set_root() / "harnesses" / LAUNCHER_NAME)],
@@ -392,12 +418,15 @@ class TestTheLauncher:
         entry = written["mcp"]["paa-record"]
         assert set(entry) == {"command", "enabled"}
         # Unbuffered per #370: the proxy grandchild's stdout is the NDJSON
-        # protocol stream the vendor reads frame by frame.
+        # protocol stream the vendor reads frame by frame. The ``-c`` names
+        # this checkout's ``src`` first (``PROXY_BOOTSTRAP``): the child env
+        # carries no import path (#338), and the interpreter's own install
+        # may be another checkout's.
         assert entry["command"] == [
             sys.executable,
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            f"import sys; sys.path.insert(0, {src_dir()!r}); from paa.cli.main import app; app()",
             "record",
             "proxy",
             "--run-dir",
@@ -453,7 +482,7 @@ class TestTheLauncher:
         env["PAA_EVAL_HARNESS_BIN"] = str(stub)
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
         env["PAA_EVAL_HARNESS_RANGE"] = OPENCODE.version_range
-        env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+        env["PYTHONPATH"] = src_dir()
         env["PAA_TEST_STUB_READY"] = str(ready)
         proc = subprocess.Popen(
             [sys.executable, "-u", str(task_set_root() / "harnesses" / LAUNCHER_NAME)],
@@ -570,7 +599,7 @@ class TestTheGoldenPath:
                 # in-process rows hand it through EvalRunner(child_env=...) —
                 # the documented test seam, never the adapter's allowlist.
                 "PAA_EVAL_HARNESS_BIN": str(wrapper),
-                "PYTHONPATH": src_on_path()["PYTHONPATH"],
+                "PYTHONPATH": src_dir(),
             }
         )
         return env

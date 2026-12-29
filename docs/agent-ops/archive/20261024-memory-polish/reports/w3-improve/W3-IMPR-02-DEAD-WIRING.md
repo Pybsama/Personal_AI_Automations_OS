@@ -58,8 +58,8 @@ the three operator drain surfaces each constructed their own `MemoryCreator(db)`
 ignoring `rt.memory_creator`:
 
 - cli/main.py:631 — `creator = MemoryCreator(rt.db)` (drain command)
-- src/paa/api/app.py:280 — `creator = MemoryCreator(runtime.db)` (drain route)
-- src/paa/daemon.py:179 — `return MemoryCreator(self._rt.db)` (`_memory_creator`)
+- src/paa/api/app.py:292 — `creator = MemoryCreator(runtime.db)` (drain route)
+- src/paa/daemon.py:180 — `return MemoryCreator(self._rt.db)` (`_memory_creator`)
 
 Because `Runtime.build()` always populates `memory_creator`, the field was dead
 code from the CLI/API/daemon perspective, and `PAA_MEMORY__EXTRACTION_MODEL`
@@ -73,8 +73,8 @@ reached in practice because `Runtime.build()` always populates
 `memory_creator`):
 
 - cli/main.py:631 — `creator = rt.memory_creator or MemoryCreator(rt.db)`
-- src/paa/api/app.py:280 — `creator = runtime.memory_creator or MemoryCreator(runtime.db)`
-- src/paa/daemon.py:179 — `return self._rt.memory_creator or MemoryCreator(self._rt.db)`
+- src/paa/api/app.py:292 — `creator = runtime.memory_creator or MemoryCreator(runtime.db)`
+- src/paa/daemon.py:180 — `return self._rt.memory_creator or MemoryCreator(self._rt.db)`
 
 No signature, contract, schema, or default-behavior change. When
 `extraction_model=""`, `_build_memory_creator` returns a rule-based creator, so

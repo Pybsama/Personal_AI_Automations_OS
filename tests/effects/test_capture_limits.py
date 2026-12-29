@@ -7,6 +7,14 @@ What is pinned here
   :class:`~paa.effects.files.CaptureCapExceeded` carrying ``size`` and
   ``cap`` as data, and the blob store receives nothing (a spy counts the
   puts). A prior exactly at the cap is captured.
+* The open-time re-validation of that cap (the ``lstat``→read TOCTOU): a
+  target grown, or swapped for a symlink, FIFO, socket or directory, AFTER
+  the ``os.lstat`` is refused rather than read — ``CaptureCapExceeded`` for
+  growth (blob store still empty), ``ELOOP`` for the link, the non-file
+  ``SandboxError`` for the FIFO and the directory, ``ENXIO`` at open for
+  the socket — the read loop never takes more than ``cap + 1`` bytes even
+  when ``fstat`` under-reports, and the delete vocabulary's ``prior_mode``
+  is the opened descriptor's, not the stale ``lstat``'s.
 * The posture two-branch seam ``capture_prior_for_mutation``: under the cap
   the posture is not observable (both capture identically); over it, a
   rollback-required posture refuses the mutation (the named exception), any
@@ -29,8 +37,10 @@ What is pinned here
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
+import socket
 import stat
 import threading
 import time
@@ -127,6 +137,261 @@ class TestTheCaptureCap:
             assert blob_store.puts == [spec.prior_sha256]
         finally:
             reset_settings_cache()
+
+    def test_file_growing_after_lstat_refuses_for_capture_prior(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "grow.txt"
+        target.write_bytes(b"1234")
+        real_open = os.open
+
+        def open_after_grow(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.write_bytes(b"X" * 64)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_grow)
+        with pytest.raises(CaptureCapExceeded, match="exceeds the capture cap") as exc:
+            capture_prior(tmp_path, "grow.txt", blob_store, max_bytes=8)
+        assert exc.value.details["size"] > 8
+        assert exc.value.details["cap"] == 8
+        assert blob_store.puts == []
+
+    def test_file_growing_after_lstat_refuses_for_delete(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "grow_del.txt"
+        target.write_bytes(b"1234")
+        real_open = os.open
+
+        def open_after_grow(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.write_bytes(b"Y" * 64)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_grow)
+        with pytest.raises(CaptureCapExceeded, match="exceeds the capture cap") as exc:
+            capture_prior_for_delete(tmp_path, "grow_del.txt", blob_store, max_bytes=8)
+        assert exc.value.details["size"] > 8
+        assert exc.value.details["cap"] == 8
+        assert blob_store.puts == []
+
+    def test_bounded_read_caps_bytes_even_if_fstat_reports_under_cap(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "stream.bin"
+        target.write_bytes(b"Z" * 100)
+        real_lstat = os.lstat
+        real_fstat = os.fstat
+        real_read = os.read
+        bytes_read = 0
+
+        def fake_lstat(path: os.PathLike[str] | str) -> os.stat_result:
+            st = real_lstat(path)
+            if Path(path) == target:
+                return os.stat_result(
+                    (
+                        st.st_mode,
+                        st.st_ino,
+                        st.st_dev,
+                        st.st_nlink,
+                        st.st_uid,
+                        st.st_gid,
+                        4,
+                        st.st_atime,
+                        st.st_mtime,
+                        st.st_ctime,
+                    )
+                )
+            return st
+
+        def fake_fstat(fd: int) -> os.stat_result:
+            st = real_fstat(fd)
+            return os.stat_result(
+                (
+                    st.st_mode,
+                    st.st_ino,
+                    st.st_dev,
+                    st.st_nlink,
+                    st.st_uid,
+                    st.st_gid,
+                    4,
+                    st.st_atime,
+                    st.st_mtime,
+                    st.st_ctime,
+                )
+            )
+
+        def spy_read(fd: int, n: int) -> bytes:
+            nonlocal bytes_read
+            chunk = real_read(fd, n)
+            bytes_read += len(chunk)
+            return chunk
+
+        monkeypatch.setattr("paa.effects.files.os.lstat", fake_lstat)
+        monkeypatch.setattr("paa.effects.files.os.fstat", fake_fstat)
+        monkeypatch.setattr("paa.effects.files.os.read", spy_read)
+        with pytest.raises(CaptureCapExceeded, match="exceeds the capture cap") as exc:
+            capture_prior(tmp_path, "stream.bin", blob_store, max_bytes=8)
+        assert bytes_read == 9
+        assert exc.value.details["size"] == 9
+        assert exc.value.details["cap"] == 8
+        assert blob_store.puts == []
+        bytes_read = 0
+        with pytest.raises(CaptureCapExceeded, match="exceeds the capture cap") as exc:
+            capture_prior_for_delete(tmp_path, "stream.bin", blob_store, max_bytes=8)
+        assert bytes_read == 9
+        assert exc.value.details["size"] == 9
+        assert exc.value.details["cap"] == 8
+        assert blob_store.puts == []
+
+    @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires O_NOFOLLOW")
+    def test_symlink_swapped_after_lstat_is_not_followed(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap.txt"
+        real_file = tmp_path / "real.txt"
+        target.write_bytes(b"ok")
+        real_file.write_bytes(b"secret")
+        real_open = os.open
+
+        def open_after_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                target.symlink_to(real_file)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_swap)
+        with pytest.raises(OSError) as exc:
+            capture_prior(tmp_path, "swap.txt", blob_store, max_bytes=8)
+        assert exc.value.errno == errno.ELOOP
+        assert blob_store.puts == []
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX-only FIFO")
+    def test_fifo_swapped_after_lstat_fails_fast_with_sandbox_error(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap_fifo"
+        target.write_bytes(b"ok")
+        real_open = os.open
+
+        def open_after_fifo_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                os.mkfifo(target)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_fifo_swap)
+        with pytest.raises(SandboxError, match="non-file"):
+            capture_prior(tmp_path, "swap_fifo", blob_store, max_bytes=8)
+        assert blob_store.puts == []
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="open(2) on a directory yields a descriptor only on POSIX"
+    )
+    def test_directory_swapped_after_lstat_is_the_non_file_refusal(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap_dir"
+        target.write_bytes(b"ok")
+        real_open = os.open
+
+        def open_after_dir_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                target.mkdir()
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_dir_swap)
+        with pytest.raises(SandboxError, match="non-file"):
+            capture_prior(tmp_path, "swap_dir", blob_store, max_bytes=8)
+        assert target.is_dir()
+        assert blob_store.puts == []
+
+    @pytest.mark.skipif(
+        not hasattr(socket, "AF_UNIX"), reason="requires AF_UNIX socket files"
+    )
+    def test_unix_socket_swapped_after_lstat_is_refused_at_open(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap_sock"
+        target.write_bytes(b"ok")
+        real_open = os.open
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+
+        def open_after_socket_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                listener.bind(str(target))
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_socket_swap)
+        try:
+            # open(2) on a socket file has no reader semantics at all: ENXIO,
+            # before any fstat — an OSError, so the producer seam's
+            # ``except (SandboxError, OSError, ValueError)`` refusal catches it.
+            with pytest.raises(OSError) as exc:
+                capture_prior(tmp_path, "swap_sock", blob_store, max_bytes=8)
+            assert exc.value.errno == errno.ENXIO
+            assert blob_store.puts == []
+        finally:
+            listener.close()
+
+    def test_multi_chunk_bounded_read_accumulates_and_terminates(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "chunks.bin"
+        payload = b"0123456789"
+        target.write_bytes(payload)
+        real_read = os.read
+        read_sizes: list[int] = []
+
+        def spy_read(fd: int, n: int) -> bytes:
+            chunk = real_read(fd, n)
+            read_sizes.append(len(chunk))
+            return chunk
+
+        monkeypatch.setattr("paa.effects.files._READ_CHUNK_SIZE", 4)
+        monkeypatch.setattr("paa.effects.files.os.read", spy_read)
+        spec = capture_prior(tmp_path, "chunks.bin", blob_store, max_bytes=10)
+        assert spec.action is CompensationAction.RESTORE
+        assert spec.prior_sha256 == _sha_bytes(payload)
+        # Chunks read: 4, 4, 2, then 0 (EOF).
+        assert read_sizes == [4, 4, 2, 0]
+
+    def test_capture_prior_for_delete_uses_fstat_mode(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "chmod_race.txt"
+        target.write_bytes(b"data")
+        os.chmod(target, 0o644)
+        real_open = os.open
+
+        def open_after_chmod(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                os.chmod(target, 0o600)
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_chmod)
+        spec = capture_prior_for_delete(
+            tmp_path, "chmod_race.txt", blob_store, max_bytes=8
+        )
+        assert spec.action is CompensationAction.RECREATE
+        assert spec.prior_mode == 0o600
 
 
 class TestThePostureSeam:
