@@ -123,8 +123,10 @@ class TestStartManifestTruth:
         digest = start["manifest_sha256"]
         assert isinstance(digest, str) and len(digest) == 64
         # The baseline is captured *before* the spawn: exactly the one file
-        # the test planted — what the stint starts from, not what it leaves.
-        assert start["file_count"] == 1
+        # the test planted plus the TASK.md work order the engine
+        # materialized before the capture (#414) — what the stint starts
+        # from, not what it leaves.
+        assert start["file_count"] == 2
         assert start["error"] is None
 
         # The artifact exists, is tagged, and its entries hash back to the

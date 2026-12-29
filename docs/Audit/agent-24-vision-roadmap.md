@@ -401,7 +401,7 @@ beyond existence.
   real-editor (Zed) run exists anywhere in the tree.
 - `tests/recorder/` (4 files, 50 tests incl. proxy policy denials and grandchild
   kill), `tests/observe/` (4 files, 59), `tests/thread/` (6 files, 99 incl. the
-  harness-swap line `tests/thread/test_engine.py:61`).
+  harness-swap line `tests/thread/test_engine.py:63`).
 - `tests/conventions/` (37 tests): markdown links + import conventions — checks
   links, not status claims (relevant to F-24-01/02/03).
 - Overall judgment: the W7/W9 evidence-surface tests are unusually honest (refusals
