@@ -151,6 +151,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   `Broker.release` now refuse such a pair with `CREDENTIAL_ENV_KEY_COLLISION` (naming the other
   credential and the shared key, never a value); a pair that reached disk by hand is refused at
   release (#342).
+- `paa backup import` rebuilds the correlation heads by streaming the restored ledger in
+  batches through a keyset cursor (`sequence_id > ? … LIMIT ?`) instead of loading every ledger row
+  into memory at once, so a large restore no longer risks running out of memory at the head-rebuild
+  step after the ledger had already been restored (#344). A non-positive `batch_size` is now
+  refused before the journal, the lock, or any write exists.
 
 ### Removed
 
