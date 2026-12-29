@@ -37,6 +37,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `paa record run`'s summary item 5 no longer reports "version unclaimed" for a command that
+  asked its binary for the version (`--version`, `-V` or a `version` subcommand) and exited 0
+  with a parseable `X.Y.Z` in its output: it now reports `observed version <X.Y.Z>` (only the
+  parsed token reaches the report, never the raw banner), and says "version could not be
+  determined" when the version query failed or printed nothing parseable (#326).
 
 ### Removed
 

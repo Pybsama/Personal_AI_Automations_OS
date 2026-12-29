@@ -17,6 +17,7 @@ The renderer is pure: every test here builds a model through the builders
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -721,3 +722,33 @@ class TestObservedHarnessVersion:
             stdout="match 1.2.3\n",
         )
         assert "unregistered command; version unclaimed" in line
+
+    def test_overlong_version_token_says_could_not_be_determined(
+        self, tmp_path: Path
+    ) -> None:
+        """Only a bounded ``X.Y.Z`` token reaches the report: the parser's
+        ``\\d+`` is unbounded and the stream behind it is capped at 1 MiB,
+        so a "banner" that is a wall of digits must be refused, not
+        quoted whole into a one-line item."""
+        line = self._run_with_harness(
+            tmp_path,
+            ("codex", "--version"),
+            stdout="codex-cli " + "7" * 5000 + ".0.0\n",
+        )
+        assert "unregistered command; version could not be determined" in line
+        assert "observed version" not in line
+
+    def test_a_non_string_harness_element_renders_instead_of_raising(
+        self, tmp_path: Path
+    ) -> None:
+        """The record summary's ``harness`` is read as raw JSON: a list
+        where a flag belongs must render item 5, not traceback the whole
+        report — and the scan carries on past it to a real flag."""
+        outcome = _outcome(tmp_path, attest="failed")
+        summary_path = outcome.run_dir / "record.json"
+        raw = json.loads(summary_path.read_text(encoding="utf-8"))
+        raw["harness"] = ["codex", ["not-a-flag"], "--version"]
+        summary_path.write_text(json.dumps(raw), encoding="utf-8")
+        lines = render_text(from_record_outcome(outcome)).splitlines()
+        assert len(lines) == 11
+        assert "codex (unregistered command; version could not be determined)" in lines[4]
