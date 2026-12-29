@@ -145,6 +145,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   answers), so a daemon socket blip at boot no longer selects the process backend for a whole
   `auto` session nor makes every later `run()` raise "docker backend is not available" while
   Docker is fine (#341).
+- The credential broker refuses two stored credentials that would release under the same
+  environment variable: `env_key` maps `stripe.key` and `stripe_key` to one name, so a consumer
+  asking for both used to get one entry whose value depended on iteration order. `put` and
+  `Broker.release` now refuse such a pair with `CREDENTIAL_ENV_KEY_COLLISION` (naming the other
+  credential and the shared key, never a value); a pair that reached disk by hand is refused at
+  release (#342).
 
 ### Removed
 
