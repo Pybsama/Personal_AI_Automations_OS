@@ -2836,3 +2836,55 @@ def hierarchy(
             await rt.close()
 
     _run(_do())
+
+
+@app.command()
+def inbox(
+    include_terminal: bool = typer.Option(
+        False,
+        "--all",
+        help="Include completed/terminal tasks alongside active and blocked ones.",
+    ),
+    limit: int = typer.Option(50, "--limit", help="Maximum inbox items to return."),
+    as_json: bool = typer.Option(False, "--json", help="Emit the task inbox as JSON."),
+) -> None:
+    """Show the centralized ledger-backed task inbox (status, owner, blockers) (#382)."""
+
+    async def _do() -> None:
+        from paa.ledger.inbox import list_inbox_items
+
+        rt = await _build_runtime()
+        try:
+            items = await list_inbox_items(
+                rt.ledger, include_terminal=include_terminal, limit=limit
+            )
+            if as_json:
+                typer.echo(
+                    json.dumps(
+                        {"items": [it.to_dict() for it in items], "total": len(items)},
+                        indent=2,
+                    )
+                )
+                return
+            if not items:
+                console.print("[dim]inbox is empty[/dim]")
+                return
+            table = Table(title=f"Task inbox ({len(items)})")
+            table.add_column("id")
+            table.add_column("status")
+            table.add_column("active_role")
+            table.add_column("next_action")
+            table.add_column("blockers")
+            for it in items:
+                table.add_row(
+                    it.correlation_id[:8],
+                    it.status,
+                    it.active_role,
+                    it.next_action,
+                    "; ".join(it.blockers) if it.blockers else "-",
+                )
+            console.print(table)
+        finally:
+            await rt.close()
+
+    _run(_do())
