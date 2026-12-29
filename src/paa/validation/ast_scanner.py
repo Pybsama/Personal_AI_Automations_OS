@@ -126,6 +126,10 @@ _DEFAULT_DENIED_MODULES: frozenset[str] = frozenset(
     {
         # process execution
         "subprocess",
+        # The C entry point ``subprocess.Popen`` itself calls: denying
+        # ``subprocess`` and leaving this reachable is the same spawn by
+        # another door (#339).
+        "_posixsubprocess",
         "pty",
         "commands",
         # native code / memory
@@ -198,6 +202,7 @@ _DEFAULT_DENIED_ATTRIBUTES: frozenset[str] = frozenset(
         "os.spawnve",
         "os.spawnvp",
         "os.spawnvpe",
+        "os.spawnv_passfds",
         "os.posix_spawn",
         "os.posix_spawnp",
         "os.execl",
