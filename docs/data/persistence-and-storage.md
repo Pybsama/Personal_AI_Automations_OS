@@ -178,7 +178,7 @@ Degradation impact:
 - Task projections are derived by replay; snapshots are a cache optimisation
   (`ledger/replay.py:93`).
 - Queue (Redis) is volatile; the ledger is authoritative for recovery
-  (`recovery.py:11`, `src/paa/agents/orchestrator.py:826`).
+  (`recovery.py:11`, `src/paa/agents/orchestrator.py:833`).
 
 ## Related documents
 
