@@ -326,9 +326,7 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 | Credential broker v0 + connector manifests + the harness engineer's config gate (ADR-0062) | Tested | 80 (credentials 23 + connectors 26 + harness_engineer 31) |
 
 <!-- STATUS:BEGIN -->
-**Generated status** (`scripts/status.py`): 340 `src/**/*.py` files, 191,962 physical lines; 11,903 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,884 physical lines; 11,529 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 186,177 physical lines; 11,523 tests collected.
+**Generated status** (`scripts/status.py`): 340 `src/**/*.py` files, 191,983 physical lines; 11,908 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 
