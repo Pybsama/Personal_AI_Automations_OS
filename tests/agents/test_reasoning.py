@@ -216,7 +216,7 @@ class TestPlannerAsksForCommands:
 
     def test_the_prompt_asks_the_model_for_an_argv_per_step(self) -> None:
         planner = StrategicPlanner(model=None)
-        prompt = planner._prompt("fix the login bug", {}, 7)
+        prompt = planner._prompt("fix the login bug", {}, 7, False)
         assert "command" in prompt, "the prompt never asks for an argv list"
 
 
@@ -252,9 +252,26 @@ class TestPlannerAsksForSubtasks:
 
     def test_the_prompt_offers_the_declaration_to_the_model(self) -> None:
         planner = StrategicPlanner(model=None)
-        prompt = planner._prompt("fix the login bug", {}, 7)
+        prompt = planner._prompt("fix the login bug", {}, 7, True)
         assert "subtasks" in prompt, "the prompt never offers the declaration"
         assert "at most 3" in prompt, "the declaration is offered unbounded"
+
+    def test_the_prompt_withholds_the_declaration_unless_the_run_may_fan_out(
+        self,
+    ) -> None:
+        """The invitation is conditional (issue #402's review).
+
+        Unconditional, it invited every plan to declare subtasks, and the
+        default run — STANDARD, ceiling 1, and an implicit grant with
+        ``spawn_children`` false — refuses a worker's child at depth 2 on
+        every retry: a model that took the invitation failed its task. The
+        run context's ``SUBTASKS_ALLOWED_KEY`` is the grant's word, and the
+        prompt names ``subtasks`` only when it is set.
+        """
+        planner = StrategicPlanner(model=None)
+        prompt = planner._prompt("fix the login bug", {}, 7, False)
+        assert "subtasks" not in prompt, "the prompt offers what the grant refuses"
+        assert "command" in prompt, "the step's own contract is still asked for"
 
     async def test_a_declared_subtask_survives_normalisation(self) -> None:
         declared = [{"agent": "coding", "goal": "refactor the module"}]

@@ -250,6 +250,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   the lineage and the resumed steps need the earlier steps' files; such a jail is bounded by the
   cap. `daemon.started` now carries a `cleanup` field stating who owns the lifecycle and that
   platform temp-dir cleanup is only the fallback for a directory leaked by a crash (#412).
+- A plan step may declare `subtasks: [{agent, goal}, ...]` (at most 3) and `WorkerCell` now
+  produces each one through `Agent.delegate` before the step's own command runs, so the subagent
+  registry, budget reservation, recursion guard and ACP/COMMAND adapters are reachable from a
+  wired run; a refused, failed or malformed subtask is the step's own failure, journaled per
+  attempt, never skipped. The planner's prompt offers the declaration **only when the run may
+  fan out** — the mandate's `spawn_children` set and the modality's recursion ceiling admitting a
+  child at depth 2 — because the default grant (implicit, `spawn_children` false) and the default
+  STANDARD modality both refuse a worker's child, and a model invited to declare what the mediator
+  must refuse failed its task on every retry (#402).
 
 ### Removed
 
