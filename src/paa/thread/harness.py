@@ -928,6 +928,47 @@ FAKE_RECORDED = HarnessBinding(
     verified=True,  # repo-owned facts: the recorder integration test re-proves them
 )
 
+
+def _codex_acp_argv(context: BindingContext) -> tuple[str, ...]:
+    """Fail-closed resolver for the unpinned ``codex-acp`` adapter (#303)."""
+    from paa.acp.codex import resolve_codex_acp_command
+
+    return resolve_codex_acp_command()
+
+
+#: ``codex-acp``: unverified fail-closed placeholder for the Codex ACP bridge
+#: (#303). Per ADR-0060 §5, no third-party npm/Go version or SHA-256 digest is
+#: fabricated here: ``verified=False`` refuses launch under ``require_verified``,
+#: and :func:`paa.acp.codex.resolve_codex_acp_command` refuses launch until both
+#: version and SHA-256 digest pins are verified against an actual release.
+#: The verified ``codex`` command binding remains the fallback.
+CODEX_ACP = HarnessBinding(
+    name="codex-acp",
+    description=(
+        "Codex ACP adapter (unpinned/unverified — ADR-0060 §5 fail-closed placeholder; "
+        "use 'codex' exec fallback until version and SHA-256 digest are verified)"
+    ),
+    argv_factory=_codex_acp_argv,
+    env_factory=_marker_env,
+    host_path_argv=True,
+    env_allowlist=("OPENAI_API_KEY", "CODEX_HOME"),
+    version_range="",
+    evidence_tier_cap="T1",
+    known_bypass_paths=(
+        (
+            "adapter package version and SHA-256 digest are unpinned and unverified; "
+            "fails closed under require_verified and resolve_codex_acp_command (ADR-0060 §5)"
+        ),
+        (
+            "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
+            "unless the agent asks permission"
+        ),
+        "network egress: the model API and any URL a tool fetches leave unmediated",
+    ),
+    verified=False,
+    verified_at=None,
+)
+
 #: The registry itself. Grow-by-one-row: adding a real harness is a named
 #: binding here plus whatever facts its row can verify — nothing else in
 #: the control plane changes.
@@ -937,6 +978,7 @@ _REGISTRY: dict[str, HarnessBinding] = {
     FAKE_RECORDED.name: FAKE_RECORDED,
     CLAUDE_CODE.name: CLAUDE_CODE,
     CODEX.name: CODEX,
+    CODEX_ACP.name: CODEX_ACP,
     OPENCODE.name: OPENCODE,
     OPENCODE_ACP.name: OPENCODE_ACP,
 }

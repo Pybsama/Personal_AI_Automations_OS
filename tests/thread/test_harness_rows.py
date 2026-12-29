@@ -46,6 +46,7 @@ _CONTEXT = BindingContext(
 )
 
 _REAL_ROWS = ("claude-code", "codex", "opencode", "opencode-acp")
+_UNVERIFIED_ROWS = ("codex-acp",)
 _FAKE_ROWS = ("fake-alpha", "fake-beta", "fake-recorded")
 
 
@@ -59,7 +60,16 @@ def _binding(name: str) -> HarnessBinding:
 
 class TestTheRealRowsExist:
     def test_the_registry_holds_three_real_rows_beside_the_fakes(self) -> None:
-        assert set(known_harnesses()) == set(_REAL_ROWS + _FAKE_ROWS)
+        assert set(known_harnesses()) == set(_REAL_ROWS + _UNVERIFIED_ROWS + _FAKE_ROWS)
+
+    def test_codex_acp_row_is_honestly_unverified_and_fails_closed(self) -> None:
+        binding = _binding("codex-acp")
+        assert binding.verified is False
+        assert binding.verified_at is None
+        assert binding.evidence_tier_cap == "T1"
+        assert binding.known_bypass_paths
+        with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+            get_binding("codex-acp", require_verified=True)
 
     def test_the_recorded_row_is_the_one_cap_above_t1(self) -> None:
         # The repo-owned T3 row (INV-07, ADR-0060 §5): its cap is backed by
@@ -343,7 +353,11 @@ class TestTheLaunchTimeVerificationGate:
 
     def test_every_shipped_row_passes_the_gate(self) -> None:
         for name in known_harnesses():
-            assert get_binding(name, require_verified=True).name == name
+            if name in _UNVERIFIED_ROWS:
+                with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+                    get_binding(name, require_verified=True)
+            else:
+                assert get_binding(name, require_verified=True).name == name
 
     def test_the_gate_is_also_reachable_on_the_binding_itself(
         self, monkeypatch: pytest.MonkeyPatch

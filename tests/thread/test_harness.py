@@ -61,6 +61,7 @@ class TestTheRegistry:
         assert known_harnesses() == (
             "claude-code",
             "codex",
+            "codex-acp",
             "fake-alpha",
             "fake-beta",
             "fake-recorded",
