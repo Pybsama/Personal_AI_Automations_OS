@@ -130,6 +130,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
   `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
   ignored there (#353).
+- An external child (an ACP or COMMAND harness) no longer starts from a bare goal string: its
+  work order is composed from the delegation's goal, the lineage's hydrated context packet (the
+  same `CONTEXT_HYDRATED` material the in-process planner receives, at most 8 elements) and a
+  bounded recall over the memory hub (at most 5 facts, the same `FactRepository` rungs the coder's
+  `recall_facts` tool walks), capped at 4000 characters. A lineage that never hydrated, a
+  hand-wired host with no memory hub, or a hub or ledger outage degrade to the goal alone — the
+  composition never raises and a cancellation during it leaves no child-start row behind (#408).
 
 ### Removed
 
