@@ -346,13 +346,19 @@ class TestTheTrustedGate:
         self,
     ):
         text = _workflow_text()
-        # The trusted ref: the event-time tip of the pull_request target
-        # branch (base-repo history, authored by writers only) — falling back
-        # to the dispatched commit on workflow_dispatch.
-        assert "ref: ${{ github.event.pull_request.base.sha || github.sha }}" in text
+        # The trusted ref: the live head of the base repository's default
+        # branch on pull_request (matching bundle-verify-required.yml so aged
+        # PRs never grade against a stale event-time base.sha, and staying
+        # outside PR-author control) — falling back to the dispatched commit
+        # on workflow_dispatch.
+        assert (
+            "ref: ${{ github.event_name == 'pull_request' "
+            "&& github.event.repository.default_branch || github.sha }}"
+        ) in text
+        assert "github.event.pull_request.base.sha" not in _code_text(WORKFLOW)
         assert f"path: {TRUSTED_CHECKOUT_DIR}" in text
         assert "persist-credentials: false" in text
-        # Full history so the base sha is reachable on a fork pull_request.
+        # Full history kept for the trusted checkout.
         assert "fetch-depth: 0" in text
 
     def test_the_trusted_checkout_holds_the_real_action_files(self):
@@ -395,9 +401,9 @@ class TestTheNamedSkipVocabulary:
     """A-010 (live CI evidence: run 49365261397, job 151923072878).
 
     The shipped pull_request path failed raw in two real cases. (1) BOOTSTRAP:
-    the trusted checkout is the event-time tip of the base branch, so the pull
-    request that INTRODUCES the action cannot run it -- its base predates it
-    and GitHub dies with "Can't find 'action.yml' ... under
+    the trusted checkout is the live head of the base repository's default branch,
+    so the pull request that INTRODUCES the action cannot run it -- its base
+    predates it and GitHub dies with "Can't find 'action.yml' ... under
     'paa-verify-trusted/.github/actions/paa-verify'". (2) EVERY ordinary PR of
     this bundle-less repo carries no attested-bundle/ in its tree, and the
     shipped design failed it closed -- a check that is ALWAYS red is a
@@ -732,4 +738,104 @@ class TestTheTrustedWorkflowRunGate:
         secrets = re.findall(r"secrets\.([A-Z0-9_]+)", text)
         assert secrets == ["ATTEST_SIGNER_PUBLIC_KEY_B64"], (
             f"the trusted gate carries only the trust material, got {secrets}"
+        )
+
+
+def _workflow_jobs(text: str) -> dict[str, str]:
+    """Extract top-level job blocks under ``jobs:`` using 2-space YAML indentation."""
+    match = re.search(r"^jobs:\s*(?:#.*)?\n((?:(?:[ \t]+.*|#.*)?\n)*)", text, re.M)
+    if match is None:
+        return {}
+    block = match.group(1)
+    jobs: dict[str, str] = {}
+    current_id: str | None = None
+    current_lines: list[str] = []
+    for line in block.splitlines():
+        job_header = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if job_header is not None:
+            if current_id is not None:
+                jobs[current_id] = "\n".join(current_lines)
+            current_id = job_header.group(1)
+            current_lines = []
+        elif current_id is not None:
+            current_lines.append(line)
+    if current_id is not None:
+        jobs[current_id] = "\n".join(current_lines)
+    return jobs
+
+
+class TestWorkflowJobTimeouts:
+    """Every job across ``.github/workflows/*.{yml,yaml}`` declares ``timeout-minutes``."""
+
+    def test_every_workflow_job_declares_timeout_minutes(self):
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        workflows = sorted(
+            p for pattern in ("*.yml", "*.yaml") for p in workflows_dir.glob(pattern)
+        )
+        assert workflows, "expected at least one workflow file"
+        missing: list[str] = []
+        seen_jobs = 0
+        for wf in workflows:
+            jobs = _workflow_jobs(wf.read_text(encoding="utf-8"))
+            assert jobs, f"{wf.name}: failed to parse any jobs under jobs:"
+            for job_id, body in jobs.items():
+                seen_jobs += 1
+                timeout_match = re.search(r"^    timeout-minutes:\s*(\d+)\s*(?:#.*)?$", body, re.M)
+                if timeout_match is None or int(timeout_match.group(1)) <= 0:
+                    missing.append(f"{wf.name}:{job_id}")
+        assert seen_jobs > 0
+        assert not missing, f"workflow jobs missing explicit timeout-minutes: {missing}"
+DEPLOY_WF = REPO_ROOT / ".github" / "workflows" / "deploy.yml"
+
+
+class TestDeployDockerBuildRetry:
+    """Issue #359: deploy.yml image builds must carry the retry() loop.
+
+    ci.yml's embed-image job wraps both ``docker build`` invocations in a
+    5-attempt ``retry()`` loop with growing backoff to cover transient
+    base-image pull failures. deploy.yml builds the same two Dockerfiles and
+    must follow the exact same convention.
+    """
+
+    BUILD_STEPS = (
+        "build the base runtime image",
+        "build the embed image",
+    )
+
+    def test_every_deploy_docker_build_step_is_wrapped_in_retry(self):
+        from tests.ci.test_action_steps import _step_run_block
+
+        text = DEPLOY_WF.read_text(encoding="utf-8")
+        for step_name in self.BUILD_STEPS:
+            block = _step_run_block(text, step_name)
+            assert "retry()" in block, (
+                f"deploy.yml step {step_name!r} must define retry()"
+            )
+            assert 'if [ "$attempt" -ge 5 ]; then' in block, (
+                f"deploy.yml step {step_name!r} must retry up to 5 attempts"
+            )
+            assert "sleep $((attempt * 10))" in block, (
+                f"deploy.yml step {step_name!r} must use growing backoff"
+            )
+            assert re.search(r"^\s*retry docker build\b", block, re.M), (
+                f"deploy.yml step {step_name!r} must invoke 'retry docker build'"
+            )
+            assert not re.search(r"^\s*docker build\b", block, re.M), (
+                f"deploy.yml step {step_name!r} must not call bare 'docker build'"
+            )
+
+    def test_no_bare_docker_build_anywhere_in_deploy_workflow(self):
+        code = _code_text(DEPLOY_WF)
+        build_lines = [
+            line.strip()
+            for line in code.splitlines()
+            if re.search(r"\bdocker\s+build\b", line)
+        ]
+        assert build_lines, "expected docker build invocations in deploy.yml"
+        bare = [
+            line for line in build_lines
+            if not re.search(r"\bretry\s+docker\s+build\b", line)
+        ]
+        assert not bare, (
+            f"deploy.yml contains bare 'docker build' invocation(s) without retry: {bare}"
         )

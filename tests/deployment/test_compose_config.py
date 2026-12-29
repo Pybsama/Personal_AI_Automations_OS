@@ -505,6 +505,87 @@ def test_paa_init_builds_the_base_the_embed_image_derives_from() -> None:
     )
 
 
+def test_paa_init_chown_matches_dockerfile_paa_uid_and_gid() -> None:
+    """``paa-init`` must chown ``/data`` to the exact uid:gid ``Dockerfile`` creates.
+
+    ``paa-init`` runs as root once before ``paa`` starts and chowns the
+    bind-mounted ``/data`` directory to a hard-coded ``uid:gid`` literal.
+    ``Dockerfile`` creates the ``paa`` user with a fixed uid and gid (and
+    ``Dockerfile.embed`` inherits that user wholesale). If either side moves
+    without the other, ``paa`` loses write access to its own state directory
+    and crash-loops with ``PermissionError`` at boot (issue #364).
+    """
+    dockerfile_text = "\n".join(
+        line
+        for line in (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    useradd_matches = re.findall(
+        r"^\s*(?:RUN\s+|&&\s*)useradd\b([^\n]*)",
+        dockerfile_text,
+        re.MULTILINE,
+    )
+    assert len(useradd_matches) == 1, (
+        f"expected exactly one useradd line in Dockerfile, found {useradd_matches!r}"
+    )
+    useradd_args = useradd_matches[0]
+    uid_match = re.search(r"--uid[= ](\d+)\b", useradd_args)
+    assert uid_match is not None, (
+        f"Dockerfile useradd line declares no numeric --uid: {useradd_args!r}"
+    )
+    expected_uid = uid_match.group(1)
+
+    gid_arg_match = re.search(r"--gid[= ](\S+)", useradd_args)
+    assert gid_arg_match is not None, (
+        f"Dockerfile useradd line declares no --gid: {useradd_args!r}"
+    )
+    gid_token = gid_arg_match.group(1)
+    if gid_token.isdigit():
+        expected_gid = gid_token
+    else:
+        # ``groupadd`` accepts the group name and its flags in any order
+        # (``--gid 10001 paa`` and ``paa --gid 10001`` are equally legal), so
+        # the groupadd line is matched first and the ``--gid <n>`` and
+        # group-name tokens are extracted from it independently — never by
+        # assuming one rides before the other.
+        groupadd_lines = re.findall(r"\bgroupadd\b[^\n]*", dockerfile_text)
+        naming_the_group = [
+            line
+            for line in groupadd_lines
+            if re.search(rf"(?:\s|=){re.escape(gid_token)}(?:\s|\\|$)", line)
+        ]
+        assert len(naming_the_group) == 1, (
+            f"expected exactly one groupadd for group {gid_token!r} in "
+            f"Dockerfile, found {groupadd_lines!r}"
+        )
+        groupadd_gid_match = re.search(r"--gid[= ](\d+)\b", naming_the_group[0])
+        assert groupadd_gid_match is not None, (
+            f"groupadd for group {gid_token!r} declares no numeric --gid: "
+            f"{naming_the_group[0]!r}"
+        )
+        expected_gid = groupadd_gid_match.group(1)
+
+    init_code = "\n".join(
+        line
+        for line in _service_block(COMPOSE, "paa-init").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    chown_matches = re.findall(
+        r"\bchown\s+(?:-R\s+)?(\d+):(\d+)\s+/data\b",
+        init_code,
+    )
+    assert len(chown_matches) == 1, (
+        f"expected exactly one numeric chown <uid>:<gid> /data in paa-init "
+        f"command, found {chown_matches!r}"
+    )
+    chown_uid, chown_gid = chown_matches[0]
+    assert (chown_uid, chown_gid) == (expected_uid, expected_gid), (
+        f"paa-init chowns /data to {chown_uid}:{chown_gid}, but Dockerfile "
+        f"creates paa with {expected_uid}:{expected_gid} — the runtime "
+        "container would crash-loop with PermissionError on /data (issue #364)"
+    )
+
+
 def test_the_boot_probe_bound_is_longer_than_the_backends_own_timeout() -> None:
     """Cancellation must be the *rare* path, not the normal one.
 
@@ -902,4 +983,46 @@ def test_the_deployment_guide_agrees_the_daemon_stays_off_runsc() -> None:
         "docs/deployment/docker.md still claims the override runs the paa "
         "daemon under runsc — the daemon stays on the default runtime (issue "
         "#52)"
+    )
+
+
+def test_the_postgres_healthcheck_quotes_variable_interpolations() -> None:
+    """The postgres healthcheck must quote its user and db variable expansions.
+
+    Unquoted interpolations in a ``CMD-SHELL`` healthcheck let shell
+    metacharacters in ``POSTGRES_USER`` or ``POSTGRES_DB`` be reinterpreted
+    by ``/bin/sh`` (issue #368). Using ``"$$POSTGRES_USER"`` and
+    ``"$$POSTGRES_DB"`` keeps Compose from splicing values into shell source
+    and quotes the container-side expansions so ``pg_isready`` receives the
+    literal values as single arguments.
+    """
+    block = _service_block(COMPOSE, "postgres")
+    match = re.search(
+        r"""test:\s*\["CMD-SHELL",\s*(?:'([^']*)'|"((?:[^"\\]|\\.)*)")\]""",
+        block,
+    )
+    assert match is not None, (
+        "the postgres service has no CMD-SHELL healthcheck"
+    )
+    raw = match.group(1)
+    if raw is None:
+        raw = match.group(2).replace(r"\"", '"').replace(r"\\", "\\")
+
+    assert "pg_isready" in raw, (
+        f"the postgres healthcheck no longer invokes pg_isready: {raw!r}"
+    )
+
+    quoted_token = re.compile(
+        r'"\$\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"'
+    )
+    for var in ("POSTGRES_USER", "POSTGRES_DB"):
+        pattern = rf'"\$\$(?:\{{{var}\}}|{var})"'
+        assert re.search(pattern, raw), (
+            f"the postgres healthcheck does not use double-quoted $${var}: {raw!r}"
+        )
+
+    remainder = quoted_token.sub("", raw)
+    assert "$" not in remainder, (
+        f"the postgres healthcheck contains unquoted or improperly quoted "
+        f"variable interpolation(s): {raw!r}"
     )

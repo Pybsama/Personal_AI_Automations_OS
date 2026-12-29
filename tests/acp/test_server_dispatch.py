@@ -760,3 +760,147 @@ class TestTheHarnessFactoryBuildsTwice:
         # Both harnesses are usable: each answers a handshake of its own.
         await first.initialize()
         await second.initialize()
+
+
+class TestSessionBounds:
+    """Issue #347: ``ACPServer._sessions`` is bounded with LRU idle eviction
+    and ``-32002`` refusal when every slot has an in-flight turn."""
+
+    async def test_rejects_non_positive_max_sessions(self, acp) -> None:
+        from paa.acp.server import ACPServer
+
+        h = acp()
+        with pytest.raises(ValueError, match="max_sessions"):
+            ACPServer(chat=h.service, max_sessions=0)
+
+    async def test_evicts_lru_idle_session_when_cap_reached(self, acp) -> None:
+        from paa.acp.server import ACPServer
+
+        base = acp()
+        server = ACPServer(chat=base.service, max_sessions=2)
+
+        async def call(method: str, params: dict[str, Any], req_id: int) -> dict[str, Any]:
+            resp = await server.handle_message(
+                {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+            )
+            assert resp is not None
+            return resp
+
+        await call("initialize", {"protocolVersion": wire.PROTOCOL_VERSION}, 1)
+        s1 = (await call("session/new", {"cwd": str(base.workspace)}, 2))["result"]["sessionId"]
+        s2 = (await call("session/new", {"cwd": str(base.workspace)}, 3))["result"]["sessionId"]
+
+        target = base.workspace / "note.txt"
+        target.write_text("ok")
+        # Touch s1 so s2 becomes the least-recently-used idle session.
+        read_s1 = await call("fs/read_text_file", {"sessionId": s1, "path": str(target)}, 4)
+        assert "error" not in read_s1
+
+        s3 = (await call("session/new", {"cwd": str(base.workspace)}, 5))["result"]["sessionId"]
+        assert len(server._sessions) == 2
+        assert s1 in server._sessions
+        assert s3 in server._sessions
+        assert s2 not in server._sessions
+
+        evicted_events = await base.events(uuid.UUID(s2))
+        ended = [e for e in evicted_events if e.event_type is EventType.CHAT_SESSION_ENDED]
+        assert ended, "evicted session must record CHAT_SESSION_ENDED"
+        assert ended[-1].payload["stopped_reason"] == "acp-evicted"
+
+        missing = await call("fs/read_text_file", {"sessionId": s2, "path": str(target)}, 6)
+        assert missing["error"]["code"] == wire.RESOURCE_NOT_FOUND
+        assert missing["error"]["data"]["sessionId"] == s2
+
+    async def test_refuses_new_session_when_all_sessions_have_inflight_prompts(
+        self, acp
+    ) -> None:
+        from paa.acp.server import ACPServer
+
+        held = _Held()
+        base = acp(model=held)
+        server = ACPServer(chat=base.service, max_sessions=2)
+
+        async def call(method: str, params: dict[str, Any], req_id: int) -> dict[str, Any]:
+            resp = await server.handle_message(
+                {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+            )
+            assert resp is not None
+            return resp
+
+        await call("initialize", {"protocolVersion": wire.PROTOCOL_VERSION}, 1)
+        s1 = (await call("session/new", {"cwd": str(base.workspace)}, 2))["result"]["sessionId"]
+        s2 = (await call("session/new", {"cwd": str(base.workspace)}, 3))["result"]["sessionId"]
+
+        for req_id, sid in ((4, s1), (5, s2)):
+            resp = await server.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "session/prompt",
+                    "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "hold"}]},
+                }
+            )
+            assert resp is None
+
+        refused = await call("session/new", {"cwd": str(base.workspace)}, 6)
+        assert refused["error"]["code"] == wire.RESOURCE_NOT_FOUND
+        assert "session limit reached" in refused["error"]["message"]
+        assert set(server._sessions) == {s1, s2}
+
+        held.release.set()
+        await server.quiesce()
+        assert server._sessions[s1].prompt_task is None
+        assert server._sessions[s2].prompt_task is None
+
+        s3 = (await call("session/new", {"cwd": str(base.workspace)}, 7))["result"]["sessionId"]
+        assert len(server._sessions) == 2
+        assert s3 in server._sessions
+        assert s1 not in server._sessions
+        assert s2 in server._sessions
+
+    async def test_completed_prompt_clears_done_task_reference(self, acp) -> None:
+        h = acp()
+        await h.initialize()
+        session_id = await h.new_session()
+        resp = await h.server.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hi"}]},
+            }
+        )
+        assert resp is None
+        await h.server.quiesce()
+        session = h.server._sessions[session_id]
+        assert session.prompt_task is None
+        assert session.prompt_request_id is None
+
+    async def test_failed_create_session_preserves_existing_sessions(
+        self, acp, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.acp.server import ACPServer
+
+        base = acp()
+        server = ACPServer(chat=base.service, max_sessions=1)
+
+        async def call(method: str, params: dict[str, Any], req_id: int) -> dict[str, Any]:
+            resp = await server.handle_message(
+                {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+            )
+            assert resp is not None
+            return resp
+
+        await call("initialize", {"protocolVersion": wire.PROTOCOL_VERSION}, 1)
+        s1 = (await call("session/new", {"cwd": str(base.workspace)}, 2))["result"]["sessionId"]
+
+        async def _boom(*, scope: str) -> uuid.UUID:
+            raise RuntimeError("ledger unavailable")
+
+        monkeypatch.setattr(base.service, "create_session", _boom)
+        failed = await call("session/new", {"cwd": str(base.workspace)}, 3)
+        assert failed["error"]["code"] == wire.INTERNAL_ERROR
+        assert list(server._sessions) == [s1]
+        events = await base.events(uuid.UUID(s1))
+        assert not any(e.event_type is EventType.CHAT_SESSION_ENDED for e in events)
+

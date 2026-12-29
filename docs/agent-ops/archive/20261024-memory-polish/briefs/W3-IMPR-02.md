@@ -13,9 +13,9 @@ Mission (2 sentences): Fix the MAJOR dead-wiring defect: `Runtime.memory_creator
 7. docs/agent-ops/archive/20261024-memory-polish/COMMS.md (read from last WAVE-IMPR-START)
 8. Source entry points:
    - cli/main.py:319-357 (drain command — builds MemoryCreator(rt.db) at ~630)
-   - src/paa/api/app.py:86-93 (POST /memory/drain — builds MemoryCreator(runtime.db) at ~280)
+   - src/paa/api/app.py:98-105 (POST /memory/drain — builds MemoryCreator(runtime.db) at ~280)
    - src/paa/daemon.py:170-179 (_memory_creator — returns MemoryCreator(self._rt.db) at ~179)
-   - src/paa/runtime.py:181,333,375 (memory_creator field, build, constructor pass)
+   - src/paa/runtime.py:182,333,375 (memory_creator field, build, constructor pass)
    - src/paa/memory/creator.py:700-721 (MemoryCreator.__init__ — extractor parameter)
 
 ## 3. Task and acceptance criteria

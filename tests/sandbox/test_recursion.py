@@ -335,17 +335,16 @@ class TestTheCrossProcessWiring:
     def test_the_reserved_depth_name_cannot_be_forged_through_the_spec_env(
         self, tmp_path, monkeypatch
     ) -> None:
-        """The caller allowlist wins for credentials, but not for the depth:
-        a Python-API caller forging ``PAA_RECURSION_DEPTH`` through
-        ``spec.env`` hands the next PAA process a lie about the chain —
-        the sandbox re-asserts its own count after the update."""
+        """A Python-API caller forging ``PAA_RECURSION_DEPTH`` through
+        ``spec.env`` is refused at the ``build_child_env`` boundary (#338)."""
+        from paa.core.errors import SandboxError
         from paa.sandbox.base import RECURSION_DEPTH_ENV, build_child_env
 
         monkeypatch.setenv(RECURSION_DEPTH_ENV, "1")
-        env = build_child_env(
-            self._spec(tmp_path, env={RECURSION_DEPTH_ENV: "0"})
-        )
-        assert env[RECURSION_DEPTH_ENV] == "2"
+        with pytest.raises(SandboxError, match=RECURSION_DEPTH_ENV):
+            build_child_env(
+                self._spec(tmp_path, env={RECURSION_DEPTH_ENV: "0"})
+            )
 
     def test_a_malformed_depth_in_the_parent_env_is_refused(
         self, tmp_path, monkeypatch
