@@ -14,6 +14,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa tui`: command errors are shown in the error colour without literal `[red]` tags, and a failed
   `drive` now shows its error (#118).
 
+- A prior-state capture for the coder's file tools (`capture_prior` / `capture_prior_for_delete`) no
+  longer trusts its `os.lstat` size check alone: the target is opened `O_NOFOLLOW | O_NONBLOCK` and
+  `fstat`ed on the descriptor, and the read stops at `cap + 1` bytes, so a file that grows or is
+  swapped for a symlink, FIFO, socket or directory between the `lstat` and the read is refused
+  instead of read unbounded, followed, or blocked on (#348).
+
 ### Changed
 
 - The composition manager runs its independent delegations concurrently instead of one after

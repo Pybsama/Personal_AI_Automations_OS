@@ -7,6 +7,14 @@ What is pinned here
   :class:`~paa.effects.files.CaptureCapExceeded` carrying ``size`` and
   ``cap`` as data, and the blob store receives nothing (a spy counts the
   puts). A prior exactly at the cap is captured.
+* The open-time re-validation of that cap (the ``lstat``→read TOCTOU): a
+  target grown, or swapped for a symlink, FIFO, socket or directory, AFTER
+  the ``os.lstat`` is refused rather than read — ``CaptureCapExceeded`` for
+  growth (blob store still empty), ``ELOOP`` for the link, the non-file
+  ``SandboxError`` for the FIFO and the directory, ``ENXIO`` at open for
+  the socket — the read loop never takes more than ``cap + 1`` bytes even
+  when ``fstat`` under-reports, and the delete vocabulary's ``prior_mode``
+  is the opened descriptor's, not the stale ``lstat``'s.
 * The posture two-branch seam ``capture_prior_for_mutation``: under the cap
   the posture is not observable (both capture identically); over it, a
   rollback-required posture refuses the mutation (the named exception), any
@@ -32,6 +40,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import socket
 import stat
 import threading
 import time
@@ -284,6 +293,61 @@ class TestTheCaptureCap:
         with pytest.raises(SandboxError, match="non-file"):
             capture_prior(tmp_path, "swap_fifo", blob_store, max_bytes=8)
         assert blob_store.puts == []
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="open(2) on a directory yields a descriptor only on POSIX"
+    )
+    def test_directory_swapped_after_lstat_is_the_non_file_refusal(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap_dir"
+        target.write_bytes(b"ok")
+        real_open = os.open
+
+        def open_after_dir_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                target.mkdir()
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_dir_swap)
+        with pytest.raises(SandboxError, match="non-file"):
+            capture_prior(tmp_path, "swap_dir", blob_store, max_bytes=8)
+        assert target.is_dir()
+        assert blob_store.puts == []
+
+    @pytest.mark.skipif(
+        not hasattr(socket, "AF_UNIX"), reason="requires AF_UNIX socket files"
+    )
+    def test_unix_socket_swapped_after_lstat_is_refused_at_open(
+        self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "swap_sock"
+        target.write_bytes(b"ok")
+        real_open = os.open
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+
+        def open_after_socket_swap(
+            path: os.PathLike[str] | str, flags: int, mode: int = 0o777
+        ) -> int:
+            if Path(path) == target:
+                target.unlink()
+                listener.bind(str(target))
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr("paa.effects.files.os.open", open_after_socket_swap)
+        try:
+            # open(2) on a socket file has no reader semantics at all: ENXIO,
+            # before any fstat — an OSError, so the producer seam's
+            # ``except (SandboxError, OSError, ValueError)`` refusal catches it.
+            with pytest.raises(OSError) as exc:
+                capture_prior(tmp_path, "swap_sock", blob_store, max_bytes=8)
+            assert exc.value.errno == errno.ENXIO
+            assert blob_store.puts == []
+        finally:
+            listener.close()
 
     def test_multi_chunk_bounded_read_accumulates_and_terminates(
         self, tmp_path: Path, blob_store: FakeBlobStore, monkeypatch: pytest.MonkeyPatch
