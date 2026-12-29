@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import subprocess
 from pathlib import Path
 
@@ -172,6 +173,7 @@ class TestSchedulerConcurrencyAndMergeGate:
         active = 0
         peak = 0
         seen_worktrees: list[Path] = []
+        two_running = asyncio.Event()
 
         async def runner(seg: ScheduledSegment, wt: Path) -> None:
             nonlocal active, peak
@@ -179,7 +181,14 @@ class TestSchedulerConcurrencyAndMergeGate:
             peak = max(peak, active)
             seen_worktrees.append(wt)
             try:
-                await asyncio.sleep(0.05)
+                if active == 2:
+                    two_running.set()
+                # Deterministic overlap: a lone runner waits (bounded) for a second
+                # one to start, which only the per-harness limit of two allows. A
+                # sleep here made the assertion depend on how long git takes to add
+                # the next worktree under the per-repo lock.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(two_running.wait(), timeout=10)
                 _commit_file(wt, f"{seg.segment_id}.txt", f"from {seg.segment_id}\n", seg.summary)
             finally:
                 active -= 1
