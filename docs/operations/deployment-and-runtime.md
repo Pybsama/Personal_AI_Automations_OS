@@ -101,7 +101,7 @@ deleted fact, re-run the creator over its persisted signal: facts carry
 and `MemoryCreator.run_batch` claims `unprocessed` signals
 (`src/paa/memory/creator.py:1442`). The operator steps are: set the affected
 signal(s) back to `unprocessed`, then `paa memory drain` (or
-`POST /memory/drain`, `src/paa/api/app.py:274`). The creator is
+`POST /memory/drain`, `src/paa/api/app.py:435`). The creator is
 deterministic and replay-stable (`src/paa/memory/creator.py:196`), so the
 fact is recreated from the same payload; contradiction and quarantine rules
 still apply on replay. Code revert restores neither the facts nor the

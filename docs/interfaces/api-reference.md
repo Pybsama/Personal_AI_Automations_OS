@@ -131,7 +131,7 @@ explainability endpoint — walk the causal chain backwards via `causation_id`.
 **Behavior:**
 1. `_admit(runtime, essential=False)` → 429 under backpressure.
 2. Builds `SignalRepository` over `runtime.db` + cold-lake CAS
-   (`_signal_repo`, `api/app.py:537`); 503 if cold lake not configured.
+   (`_signal_repo`, `api/app.py:538`); 503 if cold lake not configured.
 3. `repo.record(channel, payload, external_id)` → idempotent insert that
    reports insert-winner vs incumbent atomically
    (`SignalRecordResult.created`).
