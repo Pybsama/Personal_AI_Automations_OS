@@ -507,6 +507,12 @@ _OPENCODE_ACP = SubagentManifest(
             "network egress: the configured provider API and any URL a tool "
             "fetches leave unmediated",
             "package managers reachable through the native shell (npm, pip)",
+            (
+                "ACP client advertises fs.readTextFile only; opencode acp writes and terminals "
+                "are unmediated unless the agent asks permission (approval posture: unverified — "
+                "opencode acp 1.19.6's permission ask for a write was not exercised against the "
+                "pinned build, #304)"
+            ),
         }
     ),
     expertise="labelled",
