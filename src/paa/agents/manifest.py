@@ -421,6 +421,11 @@ _CLAUDE_CODE = SubagentManifest(
             "native shell tool (Bash) executes host commands the recorder does not see",
             "network egress: the model API and any URL a tool fetches leave unmediated",
             "package managers reachable through the native shell (npm, pip)",
+            (
+                "if driven via ACP, client advertises fs.readTextFile only; writes and terminals "
+                "are unmediated unless the agent asks permission "
+                "(CLI posture: --permission-mode acceptEdits)"
+            ),
         }
     ),
     expertise="labelled",
@@ -444,6 +449,11 @@ _CODEX = SubagentManifest(
             "native shell executes inside codex's own sandbox policy, which PAA does not witness",
             "network egress: the model API and any URL a tool fetches leave unmediated",
             "package managers reachable through the model's shell (npm, pip)",
+            (
+                "if driven via ACP, client advertises fs.readTextFile only; writes and terminals "
+                "are unmediated unless the agent asks permission (CLI posture: -s workspace-write "
+                "default; --approve-for-me opt-in unverified on codex-cli 0.179.0, #421)"
+            ),
         }
     ),
     expertise="labelled",
@@ -461,16 +471,59 @@ _OPENCODE = SubagentManifest(
     evidence_tier="T1",
     resume="vendor-session",
     write_scope=frozenset({"workspace"}),
-    env_allowlist=frozenset(),
+    env_allowlist=frozenset(
+        {
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+        }
+    ),
     known_bypass_paths=frozenset(
         {
             "native shell tool executes host commands the recorder does not see",
             "network egress: the provider API and any URL a tool fetches leave unmediated",
             "package managers reachable through the native shell (npm, pip)",
+            (
+                "ACP client advertises fs.readTextFile only; opencode acp writes and terminals are "
+                "unmediated unless the agent asks permission (approval posture: unverified — "
+                "opencode acp 1.19.6's permission ask for a write was not exercised against the "
+                "pinned build, #304)"
+            ),
         }
     ),
     expertise="labelled",
     binding_id="opencode",
+    wall_clock_limit_s=1800,
+    spend_cap="provider-enforced: PAA sees no token counts from the CLI (ADR-0060 §4)",
+)
+
+_OPENCODE_ACP = SubagentManifest(
+    id="opencode-acp",
+    version="1",
+    capabilities=frozenset({"refactor", "test-fix"}),
+    harness_kind="acp",
+    mediation_mode="mediated",
+    evidence_tier="T1",
+    resume="vendor-session",
+    write_scope=frozenset({"workspace"}),
+    env_allowlist=frozenset(),
+    known_bypass_paths=frozenset(
+        {
+            "native shell tool executes host commands the recorder does not see",
+            "network egress: the configured provider API and any URL a tool "
+            "fetches leave unmediated",
+            "package managers reachable through the native shell (npm, pip)",
+            (
+                "ACP client advertises fs.readTextFile only; opencode acp writes and terminals "
+                "are unmediated unless the agent asks permission (approval posture: unverified — "
+                "opencode acp 1.19.6's permission ask for a write was not exercised against the "
+                "pinned build, #304)"
+            ),
+        }
+    ),
+    expertise="labelled",
+    binding_id="opencode-acp",
     wall_clock_limit_s=1800,
     spend_cap="provider-enforced: PAA sees no token counts from the CLI (ADR-0060 §4)",
 )
@@ -483,4 +536,5 @@ _SHIPPED_ROWS: tuple[SubagentManifest, ...] = (
     _CLAUDE_CODE,
     _CODEX,
     _OPENCODE,
+    _OPENCODE_ACP,
 )

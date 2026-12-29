@@ -216,7 +216,7 @@ Dependencies traced (read in part, cited where load-bearing):
 - Confidence: confirmed
 - Category: improvement
 - Component: thread/handoff + cli/thread
-- Location: src/paa/thread/handoff.py:298-323 (`read_packet`) and docstring claim at 8–11 ("A later reader recomputes the hash… compares it to the segment's row"); src/paa/cli/thread.py:432-473 (`thread show` prints the truncated hash, never verifies); grep: the only `read_packet` + sha256 comparison in the tree is tests/thread/test_engine.py:114-116
+- Location: src/paa/thread/handoff.py:298-323 (`read_packet`) and docstring claim at 8–11 ("A later reader recomputes the hash… compares it to the segment's row"); src/paa/cli/thread.py:433-474 (`thread show` prints the truncated hash, never verifies); grep: the only `read_packet` + sha256 comparison in the tree is tests/thread/test_engine.py:114-116
 - Root cause: the "checkable fact" is checked by no shipped tool. `paa thread show` renders `packet_sha256[:8]` from the record and never opens the packet file; nothing recomputes and compares.
 - Trigger: an operator auditing "context intact" after a swap (the C7.5 acceptance line).
 - Expected: a verify path (show verifies by default, or `paa thread verify <id>`) surfacing a mismatch as a refusal.

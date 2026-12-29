@@ -1356,3 +1356,22 @@ class TestInternalChildrenRunThroughTheAdapterRegistry:
         assert result.ok is False
         assert result.error["reason"] == "ADAPTER_NOT_REGISTERED"
         assert worker.calls == 0  # nothing ran without an adapter to run it
+
+
+def test_opencode_manifest_env_allowlist_matches_binding() -> None:
+    """_OPENCODE mirrors the four XDG state-root names declared on OPENCODE."""
+    from paa.agents.manifest import shipped_registry
+    from paa.thread.harness import get_binding
+
+    manifest = shipped_registry().get("opencode")
+    binding = get_binding("opencode")
+    expected = frozenset(
+        {
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+        }
+    )
+    assert manifest.env_allowlist == expected
+    assert manifest.env_allowlist == frozenset(binding.env_allowlist)

@@ -45,7 +45,8 @@ _CONTEXT = BindingContext(
     segment_id="seg-1",
 )
 
-_REAL_ROWS = ("claude-code", "codex", "opencode")
+_REAL_ROWS = ("claude-code", "codex", "opencode", "opencode-acp")
+_UNVERIFIED_ROWS = ("codex-acp",)
 _FAKE_ROWS = ("fake-alpha", "fake-beta", "fake-recorded")
 
 
@@ -59,7 +60,16 @@ def _binding(name: str) -> HarnessBinding:
 
 class TestTheRealRowsExist:
     def test_the_registry_holds_three_real_rows_beside_the_fakes(self) -> None:
-        assert set(known_harnesses()) == set(_REAL_ROWS + _FAKE_ROWS)
+        assert set(known_harnesses()) == set(_REAL_ROWS + _UNVERIFIED_ROWS + _FAKE_ROWS)
+
+    def test_codex_acp_row_is_honestly_unverified_and_fails_closed(self) -> None:
+        binding = _binding("codex-acp")
+        assert binding.verified is False
+        assert binding.verified_at is None
+        assert binding.evidence_tier_cap == "T1"
+        assert binding.known_bypass_paths
+        with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+            get_binding("codex-acp", require_verified=True)
 
     def test_the_recorded_row_is_the_one_cap_above_t1(self) -> None:
         # The repo-owned T3 row (INV-07, ADR-0060 §5): its cap is backed by
@@ -91,6 +101,45 @@ class TestTheRealRowsExist:
         assert binding.evidence_tier_cap == "T1"  # command bindings observe; T2 needs proof
         assert binding.known_bypass_paths  # disclosed, not hidden
         assert binding.host_path_argv is True  # the vendor binary is a host install
+
+    @pytest.mark.parametrize(
+        ("name", "expected_posture"),
+        [
+            # The posture is a fact about approval, not the subcommand: the
+            # two command bindings carry the CLI flag they launch with, and
+            # the two opencode ACP-speaking bindings carry their approval
+            # posture — recorded as unverified until the opt-in live check
+            # (tests/acp/test_opencode_permission_ask_live.py) is run against
+            # the pinned build. ``opencode-acp`` (#302) shares ``OPENCODE``'s
+            # facts, so its row discloses the same residual on both the
+            # binding and its manifest row.
+            ("claude-code", "CLI posture: --permission-mode acceptEdits"),
+            ("codex", "CLI posture: -s workspace-write"),
+            ("opencode", "approval posture: unverified"),
+            ("opencode-acp", "approval posture: unverified"),
+        ],
+    )
+    def test_every_real_row_discloses_acp_write_terminal_residual(
+        self, name: str, expected_posture: str
+    ) -> None:
+        """Each real binding records the fs.readTextFile-only ACP residual and
+        the agent's approval posture (#304)."""
+        from paa.agents.manifest import shipped_registry
+
+        binding = _binding(name)
+        joined = "\n".join(binding.known_bypass_paths)
+        assert "fs.readTextFile" in joined
+        assert "writes and terminals are unmediated" in joined
+        assert expected_posture in joined
+        # The subcommand name is not a posture: no row may satisfy the
+        # criterion with "opencode acp" alone.
+        assert "posture:" in joined
+
+        manifest = shipped_registry().get(name)
+        manifest_joined = "\n".join(manifest.known_bypass_paths)
+        assert "fs.readTextFile" in manifest_joined
+        assert "writes and terminals are unmediated" in manifest_joined
+        assert expected_posture in manifest_joined
 
 
 class TestArgvMatchesTheVerifiedFacts:
@@ -160,7 +209,10 @@ class TestTheBindingCarriesTheTaskBrief:
         )
         for name in _REAL_ROWS:
             argv = _binding(name).command_for(delegated)
-            assert argv[-1] == "refactor the parser module"
+            if name == "opencode-acp":
+                assert argv == ("/bin/opencode", "acp")
+            else:
+                assert argv[-1] == "refactor the parser module"
 
     def test_a_thread_segment_keeps_the_one_shot_task_md_brief(
         self, monkeypatch: pytest.MonkeyPatch
@@ -168,7 +220,10 @@ class TestTheBindingCarriesTheTaskBrief:
         monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
         for name in _REAL_ROWS:
             argv = _binding(name).command_for(_CONTEXT)
-            assert argv[-1] == harness_module._ONE_SHOT_PROMPT
+            if name == "opencode-acp":
+                assert argv == ("/bin/opencode", "acp")
+            else:
+                assert argv[-1] == harness_module._ONE_SHOT_PROMPT
 
     def test_an_oversized_task_brief_refuses_at_the_context(self) -> None:
         # A brief is a work order, not a transcript: bounded at the context,
@@ -301,7 +356,11 @@ class TestTheLaunchTimeVerificationGate:
 
     def test_every_shipped_row_passes_the_gate(self) -> None:
         for name in known_harnesses():
-            assert get_binding(name, require_verified=True).name == name
+            if name in _UNVERIFIED_ROWS:
+                with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+                    get_binding(name, require_verified=True)
+            else:
+                assert get_binding(name, require_verified=True).name == name
 
     def test_the_gate_is_also_reachable_on_the_binding_itself(
         self, monkeypatch: pytest.MonkeyPatch

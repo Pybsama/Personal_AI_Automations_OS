@@ -264,6 +264,7 @@ The following are gaps or proposed work, not completed features. The detailed, o
 | Lifecycle accounting | The effect registry shipped (ADR-0054; payload v2 since the T-101 producer bump): effects are ledger rows and `paa rollback` settles a scope as new, separately authorized actions; workspace file effects through the direct loop and pipeline-declared created files are compensable, external effects are reported as irreversible. The full undo-coverage matrix (reversible / reported-not-fixed / the deferred facade door, with the code behind each row) lives in `docs/modules/effects.md`. Crash reconciliation for provider outcomes beyond that boundary is still proposed. |
 | Dependency resolution | Task-specific declarations, provider resolution, bounded leases, and dependency-loss behavior are proposed; no universal resolver is claimed. |
 | Observability | Metrics, tracing, runs, and logging have a dedicated suite (tests/observability, 203); the runtime wiring is real (the `task.run` span at `runtime.py:906-908` and the execution-run row at `runtime.py:1142`), the SPAN-to-EVENT correspondence is asserted against the ledger's own rows, and the OTLP egress bridge is exercised over a real wire (extra-gated on `paa[otel]`, runs in CI's gate (all)). |
+| Observability | Metrics, tracing, runs, and logging have a dedicated suite (tests/observability, 203); the runtime wiring is real (the `task.run` span at `runtime.py:906-908` and the execution-run row at `runtime.py:1162`), the SPAN-to-EVENT correspondence is asserted against the ledger's own rows, and the OTLP egress bridge is exercised over a real wire (extra-gated on `paa[otel]`, runs in CI's gate (all)). |
 | Codebase intelligence | Full repository indexing and LSP/symbol-aware context are not yet complete. |
 | Git workflow | Branch-per-task, conflict awareness, and verified commits remain work to complete. |
 | Ingestion | `paa.ambient` ships as a guard-only v1 library (tested policy/adapter/digest code; the intake half — guard/channels/digest/schedule — has zero production callers outside `src/paa/ambient/` and no live centralized intake loop, `FileWatchAdapter.poll()` at `src/paa/ambient/channels.py:395` is a stub returning `[]`; the notification half is wired into the daemon/orchestrator push producers per #433). Broad Telegram/email/Slack and ambient bridges are not a current commitment. |
@@ -328,6 +329,7 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 <!-- STATUS:BEGIN -->
 **Generated status** (`scripts/status.py`): 337 `src/**/*.py` files, 189,457 physical lines; 11,737 tests collected.
 **Generated status** (`scripts/status.py`): 338 `src/**/*.py` files, 189,980 physical lines; 11,641 tests collected.
+**Generated status** (`scripts/status.py`): 338 `src/**/*.py` files, 189,740 physical lines; 11,746 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 

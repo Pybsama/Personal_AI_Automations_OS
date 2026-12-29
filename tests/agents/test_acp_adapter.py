@@ -246,6 +246,23 @@ def _adapter(
     return adapter, factory_argv
 
 
+def _skip_version_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neutralize the runner's version probe for the real vendor bindings.
+
+    The shipped ``opencode`` row carries a ``version_range``, so the shared
+    ``HarnessRunner.prepare`` probes the installed CLI through a one-shot
+    sandbox run — which ``_RecordingSandbox`` deliberately refuses (the fake
+    client never spawns, and these tests pin the child env, not the probe).
+    The fake ``fake-alpha`` row declares no range, so the default contexts
+    need no such patch.
+    """
+
+    async def _no_probe(self: HarnessBinding, sandbox: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(HarnessBinding, "verify_installed_version", _no_probe)
+
+
 class TestHappyPath:
     async def test_end_turn_completes_and_attests_the_turn(self, tmp_path, ledger) -> None:
         client = _FakeAcpClient(
@@ -262,12 +279,133 @@ class TestHappyPath:
         assert result.detail == ""
         assert client.calls == ["start", "initialize", "new_session", "prompt", "close"]
 
-    async def test_the_child_gets_exactly_ctx_env_release(self, tmp_path, ledger) -> None:
+    async def test_the_child_gets_binding_markers_and_ctx_env_release(
+        self, tmp_path, ledger
+    ) -> None:
         client = _FakeAcpClient()
         adapter, _ = _adapter(client, ledger)
         await adapter.invoke(_ctx(tmp_path, env_release={"PAA_TEST_VAR": "v"}))
 
-        assert client.started_env == {"PAA_TEST_VAR": "v"}
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "PAA_TEST_VAR": "v",
+        }
+
+    async def test_opencode_binding_forwards_markers_and_xdg_without_host_leaks(
+        self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.agents.manifest import shipped_registry
+        from paa.thread import harness as harness_module
+
+        custom_config = str(tmp_path / "xdg-config")
+        monkeypatch.setenv("XDG_CONFIG_HOME", custom_config)
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setenv("UNRELATED_HOST_SECRET", "top-secret-value")
+        monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
+        _skip_version_probe(monkeypatch)
+
+        opencode_manifest = shipped_registry().get("opencode")
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        ctx = replace(
+            _ctx(tmp_path, env_release={"PAA_RELEASED": "1"}),
+            manifest=opencode_manifest,
+        )
+        await adapter.invoke(ctx)
+
+        home = Path.home()
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "XDG_CONFIG_HOME": custom_config,
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "PAA_RELEASED": "1",
+        }
+        assert "UNRELATED_HOST_SECRET" not in client.started_env
+
+    async def test_manifest_released_xdg_names_ride_the_binding_normalized_form(
+        self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.agents.manifest import shipped_registry
+        from paa.thread import harness as harness_module
+
+        # The host spells one root as the vendor-documented "~/.config"
+        # literal and leaves another set-but-blank; the manifest release
+        # carries both raw strings, exactly as the orchestrator's host
+        # filter mints it for the names the manifest allowlists.
+        monkeypatch.setenv("XDG_CONFIG_HOME", "~/.config")
+        monkeypatch.setenv("XDG_DATA_HOME", "")
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
+        _skip_version_probe(monkeypatch)
+
+        opencode_manifest = shipped_registry().get("opencode")
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        ctx = replace(
+            _ctx(
+                tmp_path,
+                env_release={"XDG_CONFIG_HOME": "~/.config", "XDG_DATA_HOME": ""},
+            ),
+            manifest=opencode_manifest,
+        )
+        await adapter.invoke(ctx)
+
+        home = Path.home()
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+        }
+
+    async def test_relative_xdg_config_home_refuses_before_spawn(
+        self, tmp_path, ledger, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from paa.agents.manifest import shipped_registry
+
+        monkeypatch.setenv("XDG_CONFIG_HOME", "relative/xdg-config")
+        opencode_manifest = shipped_registry().get("opencode")
+        client = _FakeAcpClient()
+        adapter, factory_argv = _adapter(client, ledger)
+        ctx = replace(_ctx(tmp_path, env_release={}), manifest=opencode_manifest)
+
+        with pytest.raises(PaaError) as excinfo:
+            await adapter.invoke(ctx)
+        assert excinfo.value.details["reason"] == ADAPTER_BINDING_REFUSED
+        assert "XDG_CONFIG_HOME" in excinfo.value.details["original"]
+        assert factory_argv == []
+        assert client.calls == []
+
+    async def test_ctx_env_release_cannot_overwrite_binding_markers(
+        self, tmp_path, ledger
+    ) -> None:
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        await adapter.invoke(
+            _ctx(
+                tmp_path,
+                env_release={
+                    "PAA_THREAD_ID": "spoofed-thread",
+                    "PAA_THREAD_SEGMENT": "spoofed-segment",
+                    "PAA_TEST_VAR": "v",
+                },
+            )
+        )
+
+        assert client.started_env == {
+            "PAA_THREAD_ID": "corr-1",
+            "PAA_THREAD_SEGMENT": "inv-1",
+            "PAA_TEST_VAR": "v",
+        }
 
     async def test_the_argv_comes_from_the_verified_binding(self, tmp_path, ledger) -> None:
         client = _FakeAcpClient()
@@ -324,6 +462,26 @@ class TestHappyPath:
         await adapter.invoke(ctx)
 
         assert factory_argv == [("thread-marker", expected_slot, "inv-1")]
+
+    @pytest.mark.parametrize(
+        ("thread_id", "expected_marker"),
+        [(None, "corr-1"), ("thr-1", "thr-1")],
+        ids=["unlinked-falls-back-to-the-correlation", "linked-thread-wins"],
+    )
+    async def test_the_child_thread_marker_takes_the_linked_thread_id(
+        self, tmp_path, ledger, thread_id: str | None, expected_marker: str
+    ) -> None:
+        # #300 + #422: the env markers are built from the same binding-context
+        # identities as the argv, so a linked run's PAA_THREAD_ID attributes it
+        # to the thread and an unlinked one to the correlation id — the two
+        # contexts never name different threads for one launch.
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        await adapter.invoke(_ctx(tmp_path, thread_id=thread_id))
+
+        assert client.started_env is not None
+        assert client.started_env["PAA_THREAD_ID"] == expected_marker
+        assert client.started_env["PAA_THREAD_SEGMENT"] == "inv-1"
 
     async def test_tier_is_capped_by_the_manifest_declared_tier(
         self, tmp_path, ledger
@@ -578,3 +736,74 @@ class TestClientFactorySeam:
         # under, require_verified and all.
         binding = get_binding("fake-alpha", require_verified=True)
         assert isinstance(binding, HarnessBinding)
+
+    async def test_client_for_binds_uuid_correlation_id_onto_real_client(
+        self, ledger, tmp_path
+    ) -> None:
+        import uuid
+
+        from paa.acp.client import AcpClient
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        expected = uuid.uuid4()
+        captured: list[AcpClient] = []
+        base_factory = make_acp_client_factory(ToolPermissionPolicy(), ledger)
+
+        def _capturing_factory(argv):
+            c = base_factory(argv)
+            captured.append(c)
+            return c
+
+        adapter = AcpSubagentAdapter(
+            sandbox=_RecordingSandbox(),
+            policy=ToolPermissionPolicy(),
+            ledger=ledger,
+            client_factory=_capturing_factory,
+        )
+        ctx = InvocationContext(
+            invocation_id="inv-uuid",
+            correlation_id=str(expected),
+            parent_task_id="parent-1",
+            child_task_id="child-1",
+            manifest=_manifest("T2"),
+            mandate=_mandate(),
+            obligations=_obligations(14),
+            adapter_kind=AdapterKind.ACP,
+            task_prompt="do the bounded thing",
+            timeout_s=14,
+            env_release={},
+            task_context=str(tmp_path),
+        )
+        await adapter.invoke(ctx)
+        assert len(captured) == 1
+        assert isinstance(captured[0], AcpClient)
+        assert captured[0].correlation_id == expected
+
+    async def test_client_for_derives_stable_uuid_for_non_uuid_correlation_id(
+        self, ledger, tmp_path
+    ) -> None:
+        import uuid
+
+        from paa.acp.client import AcpClient
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        captured: list[AcpClient] = []
+        base_factory = make_acp_client_factory(ToolPermissionPolicy(), ledger)
+
+        def _capturing_factory(argv):
+            c = base_factory(argv)
+            captured.append(c)
+            return c
+
+        adapter = AcpSubagentAdapter(
+            sandbox=_RecordingSandbox(),
+            policy=ToolPermissionPolicy(),
+            ledger=ledger,
+            client_factory=_capturing_factory,
+        )
+        ctx = _ctx(tmp_path)
+        await adapter.invoke(ctx)
+        assert len(captured) == 1
+        assert isinstance(captured[0], AcpClient)
+        expected = uuid.uuid5(uuid.NAMESPACE_URL, f"paa:acp-invocation:{ctx.correlation_id}")
+        assert captured[0].correlation_id == expected

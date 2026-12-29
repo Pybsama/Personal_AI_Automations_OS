@@ -57,14 +57,16 @@ class _StubSandbox:
 
 
 class TestTheRegistry:
-    def test_ships_the_three_fakes_plus_the_three_verified_real_rows(self) -> None:
+    def test_ships_the_three_fakes_plus_the_verified_real_rows(self) -> None:
         assert known_harnesses() == (
             "claude-code",
             "codex",
+            "codex-acp",
             "fake-alpha",
             "fake-beta",
             "fake-recorded",
             "opencode",
+            "opencode-acp",
         )
 
     def test_both_fakes_resolve(self) -> None:
