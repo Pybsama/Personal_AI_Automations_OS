@@ -184,7 +184,7 @@ which `WorkerCell.handle` carries into the sandbox step as the
 the `patch` in the step output (`reasoning.py:678`).
 
 ### Validation
-`CriticValidatorAdapter` (`runtime.py:114`) adapts `DeterministicValidationEngine`
+`CriticValidatorAdapter` (`runtime.py:115`) adapts `DeterministicValidationEngine`
 (`validation/engine.py:215`) to the critic's call shape. Checks in order:
 schema → AST security scan → patch dry-run (`UnifiedDiffValidator.dry_run`,
 `validation/patch.py:467`) → workspace drift → tests (runs last, only inside

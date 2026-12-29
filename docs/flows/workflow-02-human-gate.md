@@ -39,8 +39,9 @@ The `TaskProjection.phase` becomes `AWAITING_HUMAN`; `is_resumable` is
 
 | Event | Payload | File |
 |---|---|---|
-| `AWAITING_HUMAN_ATTESTATION` | `{reason, vacant_slots?}` | `src/paa/agents/orchestrator.py:1079` (the `open_gate` emit) |
-| `HUMAN_GATE_REJECTED` | `{resume_phase, note, gate, gate_role}` | `src/paa/agents/orchestrator.py:1445` |
+| `AWAITING_HUMAN_ATTESTATION` | `{reason, vacant_slots?}` | `src/paa/agents/orchestrator.py:1115` (the `open_gate` emit) |
+| `HUMAN_GATE_CLEARED` | `{resume_phase, note, gate, gate_role}` | `src/paa/agents/orchestrator.py:1306` |
+| `HUMAN_GATE_REJECTED` | `{resume_phase, note, gate, gate_role}` | `src/paa/agents/orchestrator.py:1306` |
 
 ## Clearing the gate (external only)
 

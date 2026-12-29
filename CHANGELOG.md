@@ -52,6 +52,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 - `paa tui`: command errors are shown in the error colour without literal `[red]` tags, and a failed
   `drive` now shows its error (#118).
+- The plan-code AST pre-scan denies every `os` process-spawning attribute (`posix_spawn`,
+  `posix_spawnp`, `startfile`, the `lpe`/`vpe` `exec`/`spawn` variants, `spawnv_passfds`), the
+  C-level `_posixsubprocess.fork_exec`, and the `from os import <spawner> as alias` spelling
+  of each; a test enumerates the interpreter's own `os` surface so a new variant cannot
+  ship unlisted (#339).
 
 ### Added
 
@@ -119,6 +124,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   write fails, a failed WAL checkpoint no longer skips the write connection's close, and a
   connect or close report on a dead stream can no longer escape with the pool open — on the
   PostgreSQL substrate too, where a pool whose `open()` failed is now closed (#379).
+- `paa record run`'s summary item 5 no longer reports "version unclaimed" for a command that
+  asked its binary for the version (`--version`, `-V` or a `version` subcommand) and exited 0
+  with a parseable `X.Y.Z` in its output: it now reports `observed version <X.Y.Z>` (only the
+  parsed token reaches the report, never the raw banner), and says "version could not be
+  determined" when the version query failed or printed nothing parseable (#326).
+- `Runtime.close()` releases the sandbox backend: a backend exposing `aclose`/`close` (sync or
+  async) is closed before the database, contained to a `runtime.close_error` warning so it can
+  never block the rest of teardown (#349).
+- `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
+  `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
+  ignored there (#353).
 
 ### Removed
 

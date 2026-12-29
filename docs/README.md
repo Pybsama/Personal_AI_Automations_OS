@@ -181,7 +181,7 @@ downstream consumers, then update the corresponding flow trace and this index.
 - Observability has unit and integration coverage in `tests/observability/` and runtime composition coverage in `tests/integration/test_runtime_build_wiring.py`; production run telemetry is persisted in the execution-run projection.
 - `docs/adr/README.md` indexes ADRs 0001–0026, 0028–0047 and 0050–0064 (0027 reserved, 0048–0049 unassigned) but only 0008, 0010, 0015, 0019–0026, 0028–0047 and 0050–0064 have bodies on disk ("Known-stale references" in AGENTS.md).
 - `docs/adr/README.md` indexes ADRs 0001–0018 and 0019–0026, 0028–0035 (0027 reserved) but only 0008, 0010, 0015, 0019–0026 and 0028–0035 have bodies on disk ("Known-stale references" in AGENTS.md).
-- `src/paa/agents/specialists/` ships the coding specialist (`coding.py`, ADR-0041), now passed to the orchestrator by `Runtime.build` (`src/paa/runtime.py:1567`).
+- `src/paa/agents/specialists/` ships the coding specialist (`coding.py`, ADR-0041), now passed to the orchestrator by `Runtime.build` (`src/paa/runtime.py:1622`).
 - The skills layer imports cleanly but is not yet wired into the orchestrator's main
   task path (no built-in file-edit/bash/web skills). The marketplace and coder halves
   of this old gap have since been wired: `Runtime.build` feeds the orchestrator the
