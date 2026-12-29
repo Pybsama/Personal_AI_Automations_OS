@@ -37,6 +37,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
+  `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
+  ignored there (#353).
 
 ### Removed
 
