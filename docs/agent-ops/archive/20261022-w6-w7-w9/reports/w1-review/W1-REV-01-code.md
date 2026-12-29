@@ -142,7 +142,7 @@ With the archive's `blobs/` directory made unreadable:
 
 `put_stream` is the only one that translates, because it is the only one whose `OSError`
 happens to be inside a `try` that translates. A raw `PermissionError` is **not** a `PaaError`,
-so every `except PaaError` at the edge misses it (`api/app.py:142`, `agents/orchestrator.py:325`,
+so every `except PaaError` at the edge misses it (`api/app.py:154`, `agents/orchestrator.py:325`,
 `cli/main.py:197`, `agents/base.py:350`) and `ArtifactArchive.verify`'s `except StorageError`
 (`artifacts.py:283`) misses it too — a health sweep over a damaged archive raises instead of
 reporting. The S3 substrate, for the same reason (the store refuses), raises `AccessDenied`
@@ -318,7 +318,7 @@ Answered by reading `deploy/fetch-images.sh` and by running it against compose f
 imports only `paa.storage.relational.connection` and `paa.storage.relational.dialect` —
 no optional extra, no heavy dependency [VERIFIED `src/paa/storage/relational/base.py:24-31`];
 `paa.config` (the `MemorySettings` import in `curator.py`) is a core dependency
-[VERIFIED `src/paa/config.py:11-22`]. Measured: importing `paa.storage.relational.base`
+[VERIFIED `src/paa/config.py:11-24`]. Measured: importing `paa.storage.relational.base`
 pulls in **no** optional/heavy module (`torch`, `numpy`, `sentence_transformers`,
 `qdrant_client`, `kuzu`, `redis`, `boto3`, `psycopg`, `fastapi` all absent from `sys.modules`)
 [RAN]; the per-module import-time delta between `02f3636` and HEAD is inside the noise
@@ -445,7 +445,7 @@ missing-bucket behaviour change asserts a driver response a real HEAD cannot pro
   the two substrates fail the same way for the same reason?* — is answered **no**: a store
   that refuses raises `AccessDenied` on S3 and a raw `PermissionError` on the filesystem. A
   raw `OSError` is not a `PaaError`, so every `except PaaError` at the edge misses it
-  (`api/app.py:142`, `agents/orchestrator.py:325`, `cli/main.py:197`, `agents/base.py:350`)
+  (`api/app.py:154`, `agents/orchestrator.py:325`, `cli/main.py:197`, `agents/base.py:350`)
   and `ArtifactArchive.verify`'s `except StorageError` (`artifacts.py:283`) misses it too —
   a health sweep over a damaged archive raises instead of reporting. `put` is a production
   path (`SignalRepository.record` → `store.put`, `artifacts.py:123` → `put_stream`).
@@ -630,7 +630,7 @@ missing-bucket behaviour change asserts a driver response a real HEAD cannot pro
 | 3 | `src/paa/storage/coldlake/errors.py:285-292` vs `minio_backend.py:361-367` | the same "ours / not ours" guard written twice | 4 duplicated lines | S | L | **DO LATER** — one shared `_is_ours(exc)` helper, when the next change touches either |
 | 4 | `src/paa/storage/coldlake/minio_backend.py:841` | `stat()`'s fallback re-streams the whole blob (`sum(... self.get_stream(digest))`) for a legacy object with no `raw-size` metadata | O(size) per `stat()` — a latent stall on a large legacy blob, called from `iter_blobs`-style sweeps | M | L | **DO LATER** — cap it, or record the size once at first read |
 | 5 | `src/paa/storage/coldlake/base.py:150-185` | the error clause is prose; the test only checks that each docstring *names* a member | the clause cannot be checked mechanically, and the one clause that is wrong (the namespace) is exactly the one a mechanical check would have caught | M | M | **DO LATER** — a machine-readable (method, condition, class) table is the right long-term shape; the implementer's own follow-up 4 says so. It would have caught R-W1-001 |
-| 6 | `src/paa/storage/coldlake/errors.py:121-133` | splitting `NotFound` into `NotFound` + `NamespaceMissing` | two types to catch where the judgement is one | M | M | **NOT WORTH IT** — the plan's judgement is right; the missing-bucket problem is a *detection* problem (R-W1-001), not a *naming* problem |
+| 6 | `src/paa/storage/coldlake/errors.py:123-132` | splitting `NotFound` into `NotFound` + `NamespaceMissing` | two types to catch where the judgement is one | M | M | **NOT WORTH IT** — the plan's judgement is right; the missing-bucket problem is a *detection* problem (R-W1-001), not a *naming* problem |
 | 7 | `src/paa/storage/coldlake/minio_backend.py:129-187` | growing the code tables to cover more server codes | — | S | M | **NOT WORTH IT** — an unnamed code already becomes `BlobFailure`, which is honest; wave 2's live suite should *measure* the tables before anyone grows them by hand |
 
 ---

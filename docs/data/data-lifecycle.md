@@ -169,20 +169,22 @@ task on `AWAITING_HUMAN_ATTESTATION` (`src/paa/agents/orchestrator.py:633`).
 `WorkerContextBuilder.handle()` (`context_agents.py:529`) drops all narrative
 domains (`narrative_domains()` = `{narrative, reflection, strategic, identity}`)
 and fails with `hydration_required` if any required slot is vacant
-(`context_agents.py:551`) — when the builder runs. It is available but unwired:
-the runtime constructs and registers the builder (`context_builder_worker`),
-but the built-in pipeline's execute stage never requests a worker packet, so
-a worker receives only its step — no retrieved context, strategy/identity or
-otherwise, is delivered to a sandbox at all.
+(`context_agents.py:551`). The runtime registers the builder
+(`context_builder_worker`) and passes it into `StageAgents.worker_context_builder`;
+the built-in pipeline's execute stage dispatches it before each step and
+attaches the compiled packet to the worker's `EXECUTION_REQUEST` payload,
+which `WorkerCell.handle` carries into the sandbox step as the
+`PAA_WORKER_CONTEXT` env var (or refuses the step cleanly on
+`hydration_required` or a narrative-leak error).
 
 ## 4. Workspace / patch lifecycle
 
 ### Creation
 `WorkerCell.handle()` runs a sandboxed command; `SandboxResult.stdout` becomes
-the `patch` in the step output (`reasoning.py:469`).
+the `patch` in the step output (`reasoning.py:610`).
 
 ### Validation
-`CriticValidatorAdapter` (`runtime.py:114`) adapts `DeterministicValidationEngine`
+`CriticValidatorAdapter` (`runtime.py:115`) adapts `DeterministicValidationEngine`
 (`validation/engine.py:215`) to the critic's call shape. Checks in order:
 schema → AST security scan → patch dry-run (`UnifiedDiffValidator.dry_run`,
 `validation/patch.py:467`) → workspace drift → tests (runs last, only inside
@@ -237,11 +239,11 @@ provided by ledger idempotency, not the queue.
 
 ## 7. Configuration data lifecycle
 
-`Settings` is built once (`get_settings()`, `lru_cache`d, `config.py:526`).
+`Settings` is built once (`get_settings()`, `lru_cache`d, `config.py:527`).
 `.env` is read from CWD at construction; provider API keys resolved via
-`dotenv_value` without touching `os.environ` (`config.py:1604`). `PAA_HOME`
+`dotenv_value` without touching `os.environ` (`config.py:1653`). `PAA_HOME`
 changes require `reset_settings_cache()`. `ensure_directories()` creates all
-state directories (`config.py:1538-1542`).
+state directories (`config.py:1571-1575`).
 
 ## 8. Summary of persistence boundaries
 

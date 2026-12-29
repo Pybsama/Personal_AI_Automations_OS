@@ -35,18 +35,18 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     reset_settings_cache()
 
 
-def src_on_path() -> dict[str, str]:
-    """The child env that keeps the sandbox's children on this checkout.
-
-    The sandbox builds the child environment from an explicit allowlist,
-    never from ``os.environ``, so a test run under ``PYTHONPATH=…/src``
-    does not pass that path down by itself — and the mediated harness's
-    proxy grandchild (a fresh ``paa`` CLI process) would import some
-    other installed ``paa`` or none at all. The runner's ``child_env``
-    seam exists for exactly this; production passes nothing because an
-    installed runtime resolves ``paa`` on its own.
-    """
+def src_dir() -> str:
+    """Return the checkout's ``src/`` directory for direct subprocess tests."""
     import paa
 
-    src = Path(paa.__file__).resolve().parents[1]
-    return {"PYTHONPATH": str(src), "PAA_SANDBOX__BACKEND": "subprocess"}
+    return str(Path(paa.__file__).resolve().parents[1])
+
+
+def src_on_path() -> dict[str, str]:
+    """The non-reserved child env for eval tests.
+
+    ``build_child_env`` refuses ``PYTHONPATH`` and other ``RESERVED_CHILD_ENV``
+    keys at the sandbox boundary (#338); tests run inside the editable venv
+    where ``sys.executable`` resolves ``paa`` directly.
+    """
+    return {"PAA_SANDBOX__BACKEND": "subprocess"}

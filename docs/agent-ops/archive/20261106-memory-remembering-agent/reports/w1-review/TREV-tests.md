@@ -5,7 +5,7 @@ findings: BLOCKER 0 | MAJOR 3 | MINOR 4 | NIT 2
 flaky_suspects: none
 missing_edge_cases: P1 5 | P2 5 | P3 5
 mutation_survivors: 7 of 11 plausible bugs not caught
-changed_behavior_without_tests: daemon._ingestion_loop drain (src/paa/daemon.py), Runtime.build threading (src/paa/runtime.py:334)
+changed_behavior_without_tests: daemon._ingestion_loop drain (src/paa/daemon.py), Runtime.build threading (src/paa/runtime.py:335)
 confidence: high (temp-worktree pre-fix run + 3x scoped repeats + coverage; live embedder/Qdrant not run)
 <!-- ORCH-DIGEST:END -->
 
@@ -39,8 +39,8 @@ confidence: high (temp-worktree pre-fix run + 3x scoped repeats + coverage; live
 - [RAN scoped coverage `--cov=paa.memory.creator,paa.runtime,paa.daemon,paa.api.app,paa.cli.main`
   over the 4 files -> creator 80%, runtime 76%, api 58%, cli 43%; `paa.daemon`
   **never imported** by these files. New-code misses: `creator.py:1236`
-  (`limit<=0`), `creator.py:829` (sink empty-batch), `api/app.py:281-282`
-  (drain-failure except), `cli/main.py:647-648` (drain-failure except),
+  (`limit<=0`), `creator.py:829` (sink empty-batch), `api/app.py:287-288`
+  (drain-failure except), `cli/main.py:649-649` (drain-failure except),
   all of `daemon.py` drain lines.] [ASSUMED] full-suite gate not run
   (scoped-checks rule §16 of STANDING-ORDERS).
 - COMMS last line read at start: `[2026-11-06T18:30:00Z] W1-IMPL-01 -> ORCH | DONE | T-001`.
@@ -95,7 +95,7 @@ happy-path drain call sites.
 Not covered (coverage evidence in §0):
 - **Daemon drain call site — 0%** (`daemon.py` never imported by these files;
   no test in `tests/daemon/` references `drain_pending_embeddings`) [VERIFIED grep].
-- **`Runtime.build` threading** (`runtime.py:334` pass-through) — only the
+- **`Runtime.build` threading** (`runtime.py:335` pass-through) — only the
   helper `_build_memory_creator` is called directly. Coverage shows the
   helper lines hit, but no test would fail if `Runtime.build` stopped
   passing the kwargs.
@@ -107,8 +107,8 @@ Not covered (coverage evidence in §0):
 - **Real-sink failure modes**: `VectorEmbeddingSink` with embedder raising,
   store.upsert raising, or `paa.storage.vector` import failing (`creator.py:829-834`,
   line 829 also uncovered) — only a stub `BrokenSink` is used.
-- **Call-site failure isolation**: API `api/app.py:281-282` and CLI
-  `cli/main.py:647-648` except blocks uncovered — no test makes
+- **Call-site failure isolation**: API `api/app.py:287-288` and CLI
+  `cli/main.py:649-649` except blocks uncovered — no test makes
   `drain_pending_embeddings` raise from `mark_embedded` (DB error) and asserts
   the drain *report* still returns.
 - **Boundaries**: multi-fact signal through wired sink; concurrent drains;
@@ -160,7 +160,7 @@ ignore arguments (collection, vector, texts) and where no test exists
   All 5 runtime tests call `_build_memory_creator(...)` directly. Nothing
   asserts `Runtime.build(...)` with backends enabled yields a creator with
   non-None `_sink`, or that the sink wraps the *same* store/embedder pair
-  `_try_vector` built. A dropped kwarg at `runtime.py:334` survives.
+  `_try_vector` built. A dropped kwarg at `runtime.py:335` survives.
   Fix: one `Runtime.build` integration test (fake/monkeypatched `_try_vector`
   or optional backends enabled) asserting `memory_creator._sink is not None`
   and isinstance `VectorEmbeddingSink`; existing degrade tests cover the

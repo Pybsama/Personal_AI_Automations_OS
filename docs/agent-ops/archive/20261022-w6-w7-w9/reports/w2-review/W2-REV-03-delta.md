@@ -71,8 +71,8 @@ repository was never edited).
   questions by construction; a stage's second question gets the next ordinal.
   Reversal R2 turns eight tests red.
 * *can any automated path clear its own gate?* — **no.** `clear_human_gate`
-  is called only from `src/paa/api/app.py:139`, `src/paa/tui/runner.py:182`
-  and `src/paa/cli/main.py:193` — all human-initiated — and
+  is called only from `src/paa/api/app.py:151`, `src/paa/tui/runner.py:182`
+  and `src/paa/cli/main.py:194` — all human-initiated — and
   `test_a_task_parked_on_a_second_gate_is_not_walked_past` asserts that the
   automated path wrote exactly one `HUMAN_GATE_CLEARED` (the human's).
 * *does a task that parks, is answered, resumes and meets a second gate park
@@ -593,7 +593,7 @@ looked at.
 * **`clear_human_gate` refusing to release a gate nobody asked** is right:
   the projection says the task is waiting but the lineage holds no open
   question, and inventing one would be a lie the ledger would record. The
-  API route turns it into a 409 (`src/paa/api/app.py:143`), the CLI prints it
+  API route turns it into a 409 (`src/paa/api/app.py:155`), the CLI prints it
   and exits 1, and the TUI catches broadly (`src/paa/tui/runner.py:227`).
 * **The one redaction rule.** `redact_detail` now exists once, in
   `src/paa/models/base.py:275`, and the router calls it (`router.py:625`,

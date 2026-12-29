@@ -57,7 +57,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / honesty
 - Component: pipelines.compose / cli / runtime
-- Location: src/paa/pipelines/compose.py:869-887 (stub runner); src/paa/cli/pipeline.py:820 (`runners = default_host_runners(registry)`); src/paa/runtime.py:1012 (`runners=default_host_runners(registry)`)
+- Location: src/paa/pipelines/compose.py:937-955 (stub runner); src/paa/cli/pipeline.py:820 (`runners = default_host_runners(registry)`); src/paa/runtime.py:1055 (`runners=default_host_runners(registry)`)
 - Root cause: `default_host_runners` — the only runner table both production composition doors use — mints a runner that returns `PipelineResult(status=COMPLETED, summary=f"delegation received by {run.name}")` without executing anything (compose.py:783-788). The docstring admits "Wiring the full one-shot drivers per worker is the improve-wave follow-up", but the consumers present it as real delegation: the CLI driver's docstring (cli/pipeline.py:600-602) claims "The workers are the registered builtins' own one-shot drivers".
 - Trigger: any `builtin.manager` run through either production door, e.g. `paa pipeline run builtin.manager '{"delegations":[{"pipeline":"coder.tool-loop","goal":"fix the test"}]}'`.
 - Expected: a journalled `sub_run` COMPLETED row attests the child actually ran (the ledger-is-the-truth invariant).
@@ -71,7 +71,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: correctness / replay-integrity
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:270 (`"ctx.use_skill": _WireMethod("use_skill", Capability.USE_SKILL, False)`), :937 (replay check runs for all calls), :985-1024 (only journalled methods get PROPOSED/outcome rows); src/paa/pipelines/replay.py:155-157 (`record is None → EXECUTE`)
+- Location: src/paa/pipelines/rpc_host.py:798 (`"ctx.use_skill": _WireMethod("use_skill", Capability.USE_SKILL, False)`), :1844-1851 (replay check — gated on `spec.journalled`, so `use_skill` skips it), :1899-1962 (only journalled methods get PROPOSED/outcome rows); src/paa/pipelines/replay.py:155-157 (`record is None → EXECUTE`)
 - Root cause: `use_skill` consumes a `seq` but is never written to `PIPELINE_CALL_*` (the docstring delegates its journaling to the facade's `TOOL_CALL_*` vocabulary). On a resumed run, `ReplayView.check(seq, "use_skill", …)` finds no record and returns `EXECUTE`, so the host re-executes the tool. The transcript-serving mechanism the in-process coder path uses (`ServedToolResults`, src/paa/pipelines/replay.py:276-337) is not wired into `RpcPipelineHost` at all — no `served` parameter, no `ToolSequenceDivergedError` on the wire.
 - Trigger: an out-of-process pipeline crashes mid-run after issuing mutating tool calls; recovery re-drives the run; the child re-issues `ctx.use_skill` at the same seqs.
 - Expected: per ADR-0050 rule 3, a mutating call the record cannot speak for is refused `-32008` or served from the record — never silently re-executed; divergence also cannot detect a re-issued *different* tool at a recorded seq (no fingerprint).
@@ -85,8 +85,8 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / audit-integrity
 - Component: pipelines.builtin
-- Location: src/paa/pipelines/builtin.py:921-927 (emission has `discriminator=f"step-{index}"` but **no** `attempt=` → defaults 0); src/paa/ledger/events.py:78-102 (key = `correlation|type|attempt|discriminator`, payload excluded); src/paa/ledger/store.py:119-142 (duplicate key returns the *existing* row)
-- Root cause: the critique row's idempotency key is identical for every retry of the same step (`attempt=0` implicit, discriminator step-scoped). The idempotency design (events.py:78-90) states retries are distinguished *by the caller bumping attempt*; `_critique` is the one stage emission that does not (EXECUTION_STARTED/COMPLETED/VALIDATION_FAILED all pass `attempt=attempt` at builtin.py:863/:824/:840).
+- Location: src/paa/pipelines/builtin.py:855-861 (emission has `discriminator=f"step-{index}"` but **no** `attempt=` → defaults 0); src/paa/ledger/events.py:78-102 (key = `correlation|type|attempt|discriminator`, payload excluded); src/paa/ledger/store.py:119-142 (duplicate key returns the *existing* row)
+- Root cause: the critique row's idempotency key is identical for every retry of the same step (`attempt=0` implicit, discriminator step-scoped). The idempotency design (events.py:78-90) states retries are distinguished *by the caller bumping attempt*; `_critique` is the one stage emission that does not (EXECUTION_STARTED/COMPLETED/VALIDATION_FAILED all pass `attempt=attempt` at builtin.py:797/:824/:840).
 - Trigger: any step whose first critique returns non-PASS and a later retry's critique returns PASS — the common retry path.
 - Expected: each critique round is a distinct row; the lineage shows FAIL then PASS before EXECUTION_COMPLETED.
 - Actual: attempt 1's `CRITIQUE_CONCLUDED(verdict="PASS")` dedupes to attempt 0's row; the projection carries a single FAIL verdict for a step that was accepted, retried, and committed.
@@ -99,7 +99,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed (mechanism code-traced end-to-end; trigger requires a deterministic pre-critique failure)
 - Category: correctness / recovery
 - Component: pipelines.builtin + ledger.replay/recovery interplay
-- Location: src/paa/pipelines/builtin.py:1080-1090 (`for attempt in range(self._max_step_retries + 1)` — restarts at 0 every drive); src/paa/ledger/replay.py:220 (`attempts` increments only on *new* EXECUTION_STARTED rows); src/paa/ledger/recovery.py:1431-1437 (abandon ceiling reads `projection.attempts`); src/paa/ledger/store.py:119-142 (deduped append adds no row)
+- Location: src/paa/pipelines/builtin.py:1014-1024 (`for attempt in range(self._max_step_retries + 1)` — restarts at 0 every drive); src/paa/ledger/replay.py:220 (`attempts` increments only on *new* EXECUTION_STARTED rows); src/paa/ledger/recovery.py:1431-1437 (abandon ceiling reads `projection.attempts`); src/paa/ledger/store.py:119-142 (deduped append adds no row)
 - Root cause: the retry counter is per-drive, not run-history-aware. If the original run crashed after `EXECUTION_STARTED(attempt=0, step-N)` but before `VALIDATION_FAILED(attempt=0, step-N)` (e.g. a deterministic exception inside the worker call), the resume's `EXECUTION_STARTED(0)` and the follow-on `EXECUTION_FAILED(attempt=1)` collide with existing keys and are suppressed — `attempts` never grows past 1, so `attempts >= max_attempts` (3) never fires; every sweep requeues the task, which re-executes the failing step (real worker calls, real tokens/effects) and fails identically, forever.
 - Trigger: a task whose step N fails deterministically before any critique/VALIDATION row lands, plus repeated recovery sweeps requeueing it.
 - Expected: either the resume continues the attempt numbering (the projection knows how many attempts were consumed), or recovery counts fully-deduped failed drives toward the ceiling so the task is abandoned.
@@ -113,7 +113,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: security / policy
 - Component: pipelines.compose / runtime
-- Location: src/paa/runtime.py:825-831 (`run_composition(...)` without `allowed=`); contrast src/paa/cli/pipeline.py:682 (`allowed=tuple(allow) if allow else None`); src/paa/pipelines/compose.py:325-331, 393 (scope enforced per child selection only when passed); compose.py:786-791 documents `allowed` as "the mandate's pipeline scope, enforced on every child selection"
+- Location: src/paa/runtime.py:825-831 (`run_composition(...)` without `allowed=`); contrast src/paa/cli/pipeline.py:682 (`allowed=tuple(allow) if allow else None`); src/paa/pipelines/compose.py:346-352, 482 (scope enforced per child selection only when passed); compose.py:984-988 documents `allowed` as "the mandate's pipeline scope, enforced on every child selection"
 - Root cause: the `Runtime._dispatch` manager path omits the scope, so a task recorded as `pipeline="builtin.manager"` can delegate to any registered pipeline regardless of the mandate that authorized the run.
 - Trigger: a mandate whose pipeline scope excludes a child pipeline; the manager's decomposition names it.
 - Expected: ADR-0052's authority rule ("authority limits pipelines (mandate scope)") holds transitively through `sub_run`.
@@ -127,7 +127,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: reliability
 - Component: pipelines.packages + registry
-- Location: src/paa/pipelines/packages.py:1308-1327 (`_stage`: `shutil.rmtree(target)` → `mkdir` → per-file writes); src/paa/pipelines/registry.py:485-488 (`if not manifest.is_file(): continue` — a partial dir is skipped with **no** `local_errors` entry)
+- Location: src/paa/pipelines/packages.py:1434-1455 (`_stage`: `shutil.rmtree(target)` → `mkdir` → per-file writes); src/paa/pipelines/registry.py:485-488 (`if not manifest.is_file(): continue` — a partial dir is skipped with **no** `local_errors` entry)
 - Root cause: re-installing the same `(name, version)` destroys the previous staging before writing the new one, with no temp-dir swap. Between `rmtree` and completion of `_write_files` the staged directory is partial; the registry scan silently skips version dirs without a `pipeline.toml`, so the row vanishes and nothing names the broken state.
 - Trigger: process crash/power loss during a same-version re-install.
 - Expected: upgrade atomicity (stage into a temp dir, atomic rename), and/or record the partial staging in `local_errors` like every other off-contract state ("named, not silently dropped", src/paa/pipelines/registry.py:457-462's own rule).
@@ -141,7 +141,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: security / policy
 - Component: pipelines.builtin / rpc_host
-- Location: src/paa/pipelines/builtin.py:778-797 (commit = grant check + MUTATION_COMMITTED emission only; docstring at :715-718 defers clearance enforcement "once the journal lands (P2/P3)"); src/paa/pipelines/rpc_host.py:1725-1731 (unknown method → -32601) vs :801 (`ctx.commit` servable); `_serve_call` performs no clearance correlation for commit
+- Location: src/paa/pipelines/builtin.py:712-731 (commit = grant check + MUTATION_COMMITTED emission only; docstring at :715-718 defers clearance enforcement "once the journal lands (P2/P3)"); src/paa/pipelines/rpc_host.py:1776-1784 (unknown method → -32601) vs :801 (`ctx.commit` servable); `_serve_call` performs no clearance correlation for commit
 - Root cause: ADR-0051's "commit requires a POLICY_CLEARED covering the plan hash" is enforced nowhere in the platform: the in-process facade trusts first-party code, and the wire transport serves commit while the only operations that mint clearance are unservable — a wire child's commit can never be backed by a clearance, yet lands as `MUTATION_COMMITTED`.
 - Trigger: an out-of-process pipeline calls `ctx.commit` (with its granted token) without any policy interaction; or an in-process pipeline commits before `check_policy`.
 - Expected: commit refused (or degraded to a recorded no-op) unless the lineage carries a clearance matching the submitted plan.
@@ -155,7 +155,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: correctness / resource-limits
 - Component: pipelines.base / builtin / compose
-- Location: src/paa/pipelines/base.py:328-343 (`RunLimits` docstring claims "the facade's budget checks are always live regardless" — the built-in facade contains no budget checks); src/paa/pipelines/builtin.py (no max_calls/max_tokens/max_wall_s reference in the facade or pipeline); src/paa/pipelines/compose.py:379-388 (wallet keys checked `<= 0` but never decremented per call); src/paa/pipelines/rpc_host.py:1758-1779 (max_calls/max_sub_runs enforced per call on the facade surface, mirrored for the reshaped methods at :1942-1951); docs/adr/0050 (journal rows "bounded by the manifest's max_calls")
+- Location: src/paa/pipelines/base.py:328-343 (`RunLimits` docstring claims "the facade's budget checks are always live regardless" — the built-in facade contains no budget checks); src/paa/pipelines/builtin.py (no max_calls/max_tokens/max_wall_s reference in the facade or pipeline); src/paa/pipelines/compose.py:379-388 (wallet keys checked `<= 0` but never decremented per call); src/paa/pipelines/rpc_host.py:1916-1935 (max_calls/max_sub_runs enforced per call on the facade surface, mirrored for the reshaped methods at :2126-2141); docs/adr/0050 (journal rows "bounded by the manifest's max_calls")
 - Root cause: `max_calls` is treated as a grant-allocation quantity in composition (halved, never consumed) and is absent in the built-in facade; `max_wall_s`/`max_tokens` bind only via the sandbox session on the RPC/sandboxed paths.
 - Trigger: an in-process pipeline with a declared `max_calls` that loops makes unbounded capability calls; every call adds PROPOSED+outcome rows.
 - Expected: the manifest's `[limits]` bind every run (ADR-0052), and journal growth is bounded (ADR-0050).
@@ -211,7 +211,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / wire parity
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:2530-2541 (returns `{"status", "summary", "metrics"}` only); contrast src/paa/pipelines/compose.py:573-583 (`_result_payload` includes `artifacts`) and src/paa/pipelines/rpc_host.py:1077-1136 (`_fold_run_result` keeps them for `pipeline.run`)
+- Location: src/paa/pipelines/rpc_host.py:2530-2541 (returns `{"status", "summary", "metrics"}` only); contrast src/paa/pipelines/compose.py:594-604 (`_result_payload` includes `artifacts`) and src/paa/pipelines/rpc_host.py:1078-1137 (`_fold_run_result` keeps them for `pipeline.run`)
 - Root cause: the wire fold of a sub_run result omits the `[{kind, sha256}]` artifacts ADR-0055 §5 names part of the frozen result vocabulary.
 - Trigger: an out-of-process child calls `ctx.sub_run`; the composed child produces artifacts.
 - Expected: in-process and wire sub_run return the same result shape (the freeze's "one wire, three users" rule).
@@ -267,7 +267,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: maintainability
 - Component: pipelines.rpc_host
-- Location: src/paa/pipelines/rpc_host.py:121 (`from paa.pipelines.sandboxed import _bounded_summary, _metrics_of`)
+- Location: src/paa/pipelines/rpc_host.py:248 (`from paa.pipelines.sandboxed import _RESULT_STATUSES, _bounded_summary, _metrics_of`)
 - Root cause: two underscore-private helpers of the sandboxed adapter are load-bearing for the RPC host's result folding; a rename inside sandboxed.py breaks the host.
 - Trigger: refactor of sandboxed.py internals.
 - Expected: promote the shared folding rules to public names or move them to a small shared module.
@@ -289,9 +289,9 @@ The module is unusually disciplined for its size: the ADR-0050 journal/replay ma
 ## Unresolved concerns
 
 1. **Wire transport wiring (dormancy scope)**: `RpcPipelineHost` has no production caller (verified by grep across src/tests/scripts). Who mints the facade behind it, and with which grant/journal policies, determines the real severity of F-15-02/F-15-07/F-15-08/F-15-12. Owned by whoever lands the P3 run door.
-2. **`requires_runtime` enforcement at run time for installed rows**: checked at install (`compatibility_refusal`) and at wire-run (`_range_satisfied`, rpc_host.py:493-499), but a facade upgrade after install leaves staged packages un-rechecked; the future installed-run door must re-check. Cross-module (registry + future door).
+2. **`requires_runtime` enforcement at run time for installed rows**: checked at install (`compatibility_refusal`) and at wire-run (`_range_satisfied`, rpc_host.py:468-502), but a facade upgrade after install leaves staged packages un-rechecked; the future installed-run door must re-check. Cross-module (registry + future door).
 3. **Mandate-scope recording for Runtime dispatch**: `Runtime._dispatch` reads the pipeline name from the recorded request without re-validating it against any scope (not only for manager); whether submit-time validation suffices is the runtime/mandate owner's call.
 4. **`ServedToolResults` transcript dependence** (src/paa/pipelines/replay.py:276-337): tool replay is position-indexed against a session transcript; truncation or loss would silently shorten the serve queue and re-execute the tail. The in-code doc admits the transcript is "the only place the answer text lives" — the failure mode if transcripts are garbage-collected deserves an owner (coder/recovery side).
-5. **`ManagerPipeline.run` delegation-input merge** (compose.py:609): `child_input = {"goal": …, **entry["input"]}` lets a delegation's `input.goal` silently override the declared goal — trivial today, worth a refusal when the decomposition grows real consumers.
+5. **`ManagerPipeline.run` delegation-input merge** (compose.py:724): `child_input = {"goal": …, **entry["input"]}` lets a delegation's `input.goal` silently override the declared goal — trivial today, worth a refusal when the decomposition grows real consumers.
 6. **`register_context_provider` global registry** (slots.py:177-199): process-global, replace-on-register, no interface-override guard (re-registering an `agent:x` ref would retype its interface). Host-owned today; flag for the P4 overlay loader owner.
 7. **Conformance runtime cost**: `every_builtin_conformance` spawns real subprocesses (observe, improve git fixtures) per run; no owner named for keeping it green on machines without git.

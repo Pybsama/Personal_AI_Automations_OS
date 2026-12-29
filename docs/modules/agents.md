@@ -43,20 +43,18 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 ### `orchestrator.py` — Chief Orchestrator
 `run(cid)` projects the lineage; if terminal, returns immediately
 (`src/paa/agents/orchestrator.py:427`). Phases:
-- `_hydrate` (`src/paa/pipelines/builtin.py:949`) — context builder; parks on
-  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:908`).
-- `_plan` (`src/paa/pipelines/builtin.py:1025`) — planner; SIMPLE bypasses model
-  (`src/paa/pipelines/builtin.py:1031`); validates `max_plan_nodes()`
-  (`src/paa/pipelines/builtin.py:579`).
-- `_check_policy` (`src/paa/pipelines/builtin.py:593`) — policy agent; blocked → `POLICY_BLOCKED`/
+- `_hydrate` (`src/paa/pipelines/builtin.py:883`) — context builder; parks on
+  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:842`).
+- `_plan` (`src/paa/pipelines/builtin.py:959`) — planner; SIMPLE bypasses model
+  (`src/paa/pipelines/builtin.py:965`); validates `max_plan_nodes()`
+  (`src/paa/pipelines/builtin.py:513`).
+- `_check_policy` (`src/paa/pipelines/builtin.py:527`) — policy agent; blocked → `POLICY_BLOCKED`/
   `SECURITY_VIOLATION`; human gate → `AWAITING_HUMAN_ATTESTATION`; else
-  `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:760`).
-- `_execute_steps` (`src/paa/pipelines/builtin.py:1059`) — per step: `EXECUTION_STARTED` → worker → critic
+  `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:694`).
+- `_execute_steps` (`src/paa/pipelines/builtin.py:993`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
-  (default 2, `src/paa/agents/orchestrator.py:197`). The worker runs an unnamed
-  step; a step naming an agent dispatches through the host's delegation
-  mediation (`call_step_agent`, `src/paa/pipelines/builtin.py:490`).
-- `_commit` (`src/paa/pipelines/builtin.py:768`) — `MUTATION_COMMITTED` (terminal).
+  (default 2, `src/paa/agents/orchestrator.py:197`).
+- `_commit` (`src/paa/pipelines/builtin.py:702`) — `MUTATION_COMMITTED` (terminal).
 
 `mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:786`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:875`) runs
 recovery.
@@ -91,9 +89,9 @@ from DB (:243), anti-goals (cosine ≥0.82 or phrase match, `:270`). Risk score
 ### `context_agents.py` — context builders
 `PlannerContextBuilder` (`:457`) — all domains, dispatched at hydrate;
 `WorkerContextBuilder` (`:506`) — drops narrative domains, fails on vacant
-slots (`hydration_required`, `:551`) — but registered, never dispatched: the
-execute stage sends the worker only its step, so no retrieved context packet
-reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
+slots (`hydration_required`, `:551`), dispatched by the built-in pipeline
+before each execution step (`builtin.py:1035`). Both use
+`BoundedContextGatherer` + `QueryExpander`.
 
 ## Inputs and outputs
 
@@ -103,24 +101,24 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 | `ChiefOrchestrator.run(cid)` | correlation id | `TaskOutcome` | writes phase events; may run sandbox |
 | `Agent.run(message, ctx)` | `AgentMessage`, `AgentContext` | `AgentResult` | permission check; token spend |
 | `PolicyRiskAgent.handle(message, ctx)` | plan + goal | `PolicyVerdict` dict | reads DB rules + vectors |
-| `WorkerCell.handle(message, ctx)` | step | `AgentResult` {patch, stdout} | runs sandboxed process |
+| `WorkerCell.handle(message, ctx)` | step (+ `context_packet`) | `AgentResult` {patch, stdout} | runs sandboxed process |
 | `StrategicPlanner.handle(message, ctx)` | goal + context | plan dict | model call (or deterministic) |
 
 ## Dependencies and connections
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:693`, `:937`, `:994`, `:1029`, `:1132` |
+| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:956`, `:1013`, `:1055`, `:1144`, `:1202` |
 | `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |
 | `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
-| `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
+| `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:180` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |
 | `Context builders` → `Database`/vector/graph | fetch facts/semantic/graph | Build context packet | `context_agents.py:177`, `:277`, `:426` |
-| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1975` |
+| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1996` |
 
 ## Runtime behavior
 
-- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1975`).
+- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1996`).
 - Each `Agent.run()` is async, applies cross-cutting guarantees, returns
   `AgentResult`.
 - Delegation is mediated, non-blocking at topology level (DAG wait graph).
@@ -134,8 +132,8 @@ reaches a worker. Both use `BoundedContextGatherer` + `QueryExpander`.
 - Critic deterministic failure → short-circuits, no model call
   (`reasoning.py:226`).
 - Policy block → `POLICY_BLOCKED`/`SECURITY_VIOLATION` event; terminal phase
-  (`src/paa/pipelines/builtin.py:696-703`).
-- Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:892`).
+  (`src/paa/pipelines/builtin.py:630-637`).
+- Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:826`).
 
 ## Modification impact
 
