@@ -6,7 +6,7 @@
 - **Path:** `src/paa/pipelines/`
 - **Main responsibility:** The vocabulary every structured run speaks (SPEC 2's pipeline platform, `docs/plans/archive/2026-11-21-pipeline-platform-spec.md`): a closed declaration contract (ADR-0052), a capability-granting host and facade, a ledger-backed call journal with replay (ADR-0050), a registry of what exists, a six-check conformance standard, the `pipeline` package kind installed from local dirs, pinned git URLs, signed `.paapkg` files and hub listings through the marketplace's five gates (C8.6) — and, since C9.1 lifted the spec's P5 gate by operator order, the hosted half: a publish flow that builds and signs packages into a hub, and hub-source installs that read them back through the same stages; and — since C9.5, the spec's P7 — the authoring kit: `paa pipeline new` scaffolds the four files a new pipeline starts from, proven through the closed parser before success is reported ([`authoring.md`](authoring.md) carries the kit, its worked examples and the protocol compatibility matrix).
 - **Architectural layer:** Core / orchestration vocabulary
-- **Entrypoints:** `PipelineRegistry.default()` and `select()` (`pipelines/registry.py:427`, `pipelines/registry.py:550`); `declaration_from_manifest()` (`pipelines/registry.py:240`); `SandboxedPipelineRunner` (`pipelines/sandboxed.py:171`); `plan_declared_effects()` (`pipelines/effects_declare.py:286`); `install_pipeline_package()` (`pipelines/packages.py:1383`); `publish_pipeline_package()` (`pipelines/publish.py:309`); the CLI doors `paa pipeline …` (`cli/pipeline.py:48`), `paa pipeline install` (`src/paa/cli/main.py:1875`) and `paa pipeline publish` (`cli/main.py:2025`), `paa pipeline test` (`cli/main.py:2083`) and `paa pipeline new` (`src/paa/cli/pipeline.py:825`)
+- **Entrypoints:** `PipelineRegistry.default()` and `select()` (`pipelines/registry.py:427`, `pipelines/registry.py:550`); `declaration_from_manifest()` (`pipelines/registry.py:240`); `SandboxedPipelineRunner` (`pipelines/sandboxed.py:171`); `plan_declared_effects()` (`pipelines/effects_declare.py:286`); `install_pipeline_package()` (`pipelines/packages.py:1509`); `publish_pipeline_package()` (`pipelines/publish.py:309`); the CLI doors `paa pipeline …` (`cli/pipeline.py:48`), `paa pipeline install` (`src/paa/cli/main.py:1875`) and `paa pipeline publish` (`cli/main.py:2025`), `paa pipeline test` (`cli/main.py:2083`) and `paa pipeline new` (`src/paa/cli/pipeline.py:825`)
 - **Public interfaces:** `PipelineDeclaration`, `ParamSpec`, `SlotDeclaration`, `declaration_for` (`slots.py`); `Capability`, `CapabilitySet`, `compute_grants`, `Pipeline`, `CapabilityFacade`, `PipelineResult`, `RunLimits`, `PipelineTask` (`base.py`); `BuiltinPipelineFacade` (`builtin.py`); `SubRunComposer`, `ManagerPipeline`, `run_composition` (`compose.py`); `CallJournal`, `fingerprint`, `read_call_journal` (`journal.py`); `ReplayView`, `ReplayAction` (`replay.py`); `Overlay`, `load_overlay`, `tightened_limits` (`overlay.py`); `PipelineRegistry`, `RegisteredPipeline`, `LocalManifestError` (`registry.py`); `ConformanceCheck`, `ConformanceReport`, `CHECK_NAMES`, `installed_conformance`, `every_builtin_conformance` (`conformance.py`); `SandboxedPipelineRunner`, `PIPELINE_ENTRYPOINT`, `ENTRYPOINT_METHOD` (`sandboxed.py`); `plan_declared_effects`, `parse_declared_effects`, `validate_against_jail`, `mint_declared_effect`, `DeclaredEffect`, `DeclaredEffectRefused`, `MAX_DECLARE_ENTRIES`, `DECLARE_METHOD` (`effects_declare.py`); `PipelinePackageInstaller`, `CapabilityReview`, `ReviewApprover`, `render_review`, `terminal_review_approver`, `refuse_review`, `install_pipeline_package`, `compatibility_refusal`, `registry_for_hub` (`packages.py`); `PublishReport`, `PipelinePublishError`, `load_or_generate_publisher_key`, `publish_pipeline_package` (`publish.py`); `SCAFFOLD_FILES`, `ScaffoldError`, `ScaffoldReport`, `scaffold_pipeline` (`scaffold.py`); `RpcPipelineHost` (`rpc_host.py`)
 - **Other modules that depend on it:** `agents/orchestrator.py`, `chat/` (loop, service, extensions), `coder/pipeline.py`, `improve/pipeline.py`, `observe/pipeline.py`, `mcp/` (protocol, server, host), `tui/chat/`, and the CLI (`cli/pipeline.py`, `cli/main.py`, `cli/improve.py`, `cli/observe.py`)
 
@@ -74,12 +74,18 @@ gates for the in-process builtins; `BuiltinPlanExecuteCritique` (`:570`) is
 the reference pipeline the RFC's core loop runs.
 
 ### `pipelines/compose.py` — sub-runs and the manager (C8.2)
-`SubRunComposer` (`pipelines/compose.py:342`) drives child runs with halved
-budgets (`halve_budget`, `:253`) under a composition host whose grants never
-exceed the parent's; `ManagerPipeline` (`:624`) is the delegating built-in
+`SubRunComposer` (`pipelines/compose.py:363`) drives child runs with halved
+budgets (`halve_budget`, `:274`) under a composition host whose grants never
+exceed the parent's; `ManagerPipeline` (`:645`) is the delegating built-in
 whose aggregate counts the four child statuses — a composition bearing a
 recorded-not-executed child (`not_implemented`) is never `completed`
-(#106).
+(#106). The manager's delegations run concurrently (#405): one task per
+delegation, launched in the operator's order under
+`MAX_DELEGATION_CONCURRENCY` in-flight slots, with `run_child` untouched —
+its guards, wallet halving and seq assignment are synchronous up to the first
+`await`, so each child's grant is the grant the sequential loop computed; a
+refused delegation drains its in-flight siblings to their journalled
+outcomes and then propagates its control error to the root.
 
 ### `pipelines/journal.py` — the call journal
 `CallJournal` (`pipelines/journal.py:201`) writes the `PIPELINE_RUN_*` /
@@ -197,7 +203,7 @@ point* — the jail is enforced, the claim is not; the manifest layer is the
 cross-check.
 
 ### `pipelines/rpc_host.py` — the streaming step protocol (C9.3, P3)
-`RpcPipelineHost` (`pipelines/rpc_host.py:1061`) is the third transport: a
+`RpcPipelineHost` (`pipelines/rpc_host.py:1159`) is the third transport: a
 child process speaking **`paa-pipeline/1`** — NDJSON JSON-RPC 2.0 over the
 child's stdin/stdout on the shared framing kit (`paa/mcp/protocol.py`, the
 same kit ACP rides), the capability **token** delivered out-of-band via an
@@ -217,11 +223,11 @@ within the major from here.
 
 **The declared-effects wire method (P-104, additive per ADR-0055 §2 —
 "new methods may be added").** `ctx.effects.declare`
-(`pipelines/rpc_host.py:763`) is a journalled call with its own seq: the
+(`pipelines/rpc_host.py:805`) is a journalled call with its own seq: the
 child declares `{"effects": [{path, action}]}`, the host validates the
 whole declare through the shared validator against *its* workspace jail,
 mints the effect itself, and rides it on the declare row's own completion
-(`_execute_declare`, `:2444`) — the declare call *is* the owner, so the
+(`_execute_declare`, `:2458`) — the declare call *is* the owner, so the
 journal's owner-must-be-call invariant holds trivially. v1 carries one
 declared effect per declare call (the seq stream is the child's; a run
 declaring K effects pipelines K declare calls) — a larger list refuses the
@@ -234,6 +240,21 @@ declare method, because silently folding them away is the pre-P-104 bug
 this door exists to fix. A child that never declares behaves exactly as
 today; a host at 1.x serving a child that ignores the new method is the
 ADR's own tolerance rule.
+
+**Reshaped RPC surface status (spec §6.2–§6.4, #295): fail-closed / not wired
+in production.** The reshaped methods (`ctx.call_agent`, `ctx.gate`,
+`ctx.policy.check`) are implemented on `RpcPipelineHost`, which accepts
+`token_verifier: TokenVerifier | None = None` (`pipelines/rpc_host.py:1189`).
+When no verifier is configured, `_verify_bearer`
+(`pipelines/rpc_host.py:2183-2198`) fails closed with
+`TokenAuthUnavailableError` (`-32019`). Today `RpcPipelineHost` has no
+production construction site in `src/paa/` (CLI/runtime run-door wiring is
+deferred), and `TokenLedger` (`pipelines/run_tokens.py:174`) — the sole
+`TokenVerifier` implementation — is only imported by the marketplace
+specialist runtime. Readers and integrators should **not** expect the reshaped
+methods to succeed in the shipped CLI/runtime without an explicit host
+construction passing a `TokenVerifier` (e.g. a per-process `TokenLedger`,
+including run-end revocation).
 
 The child side ships as a **second package**: `paa_pipeline`
 (`src/paa_pipeline/`, ~645 lines) — an async client, a `ctx` object
@@ -263,23 +284,23 @@ are exercised by their own suites — stated in the help, not implied.
 
 ### `pipelines/packages.py` — the install flow (C8.6, the P5-lite)
 One install action, one fresh lineage, six stages
-(`PipelinePackageInstaller.install`, `pipelines/packages.py:876`):
+(`PipelinePackageInstaller.install`, `pipelines/packages.py:1040`):
 
 ### `pipelines/packages.py` — the install flow (C8.6's P5-lite, C9.1's hub)
 One install action, one fresh lineage, seven stages
-(`PipelinePackageInstaller.install`, `pipelines/packages.py:942`):
+(`PipelinePackageInstaller.install`, `pipelines/packages.py:1040`):
 
 1. **source** — a local directory, a `git+<scheme>://` URL at a *pinned* ref
    (a commit SHA or a tag; a moving branch is refused after the clone,
    before any byte is read — `_resolve_git`, `:557`), a signed `.paapkg`
    unpacked through the hardened loader, or — since C9.1 — a **hub**
    listing (`hub:<name>[@<version>]` with `--hub <dir-or-url>`;
-   `_resolve_hub_source`, `:706`). Host-side git runs with literal
+   `_resolve_hub_source`, `:760`). Host-side git runs with literal
    argv, an allowlisted environment and a wall budget (`_run_git`,
    `:503`). The hub resolves the version FIRST — newest satisfiable,
    the index entry's own `requires_paa` restatement the first filter,
    refusing on ambiguity by naming the candidates — then fetches
-   through the registry client (`registry_for_hub`, `:659`: a
+   through the registry client (`registry_for_hub`, `:713`: a
    `LocalDirectoryRegistry` directory or an `HttpRegistry` URL, both
    untrusted) and checks the entry's vouch before any gate is asked
    to trust a byte: `verify()` against the entry's `(publisher_key,
@@ -291,7 +312,7 @@ One install action, one fresh lineage, seven stages
 2. **declaration** — `pipeline.toml` parsed by the same closed contract
    (`declaration_from_manifest`), plus the `pipeline.py` entrypoint it pins.
 3. **compatibility** — the manifest's `requires_paa` range against the
-   RUNNING version (`compatibility_refusal`, `:1474`; one comparison,
+   RUNNING version (`compatibility_refusal`, `:1606`; one comparison,
    shared with the publish flow): a package that excludes this runtime
    refuses pre-gates, named. The signed manifest is the copy the
    install refuses against — a hub's index may claim anything.
@@ -311,7 +332,7 @@ One install action, one fresh lineage, seven stages
    `:301`).
 7. **stage** — the gated bytes (and the review artifact,
    `REVIEW_ARTIFACT_NAME`, `:153`) land under
-   `PAA_HOME/pipelines/installed/<name>/<version>/` (`_stage`, `:1308`),
+   `PAA_HOME/pipelines/installed/<name>/<version>/` (`_stage`, `:1434`),
    which is what makes the registry row appear.
 
 A refusal at any stage leaves zero trace by construction: no marketplace
@@ -340,7 +361,7 @@ transport) are documented in [`authoring.md`](authoring.md).
 
 ## The one-call doors and the CLI
 
-`install_pipeline_package` (`pipelines/packages.py:1120`) is the single
+`install_pipeline_package` (`pipelines/packages.py:1509`) is the single
 driver — the CLI's door and the tests' door are the same function, so both
 leave identical rows and identical staging. The terminal surface is
 `paa pipeline install <dir|git-url> [--ref <sha|tag>] [--allow-unverified]`
@@ -353,7 +374,7 @@ named), 2 usage. The authoring door rides the same contract:
 exits 0 with the receipt (the four files, the next steps, each a real
 door) or 1 with the refusal's named reason.
 
-`install_pipeline_package` (`pipelines/packages.py:1383`) is the single
+`install_pipeline_package` (`pipelines/packages.py:1509`) is the single
 install driver — the CLI's door and the tests' door are the same function,
 so both leave identical rows and identical staging. `publish_pipeline_package`
 (`pipelines/publish.py:309`) is the single publish driver, and it touches no
@@ -385,7 +406,7 @@ order bought:
   pipeline's staged bytes (minus the local review artifact) become a
   `pipeline`-kind `.paapkg` — the declaration parsed by the same closed
   contract, the manifest built by the same `_build_manifest`
-  (`pipelines/packages.py:1607`), carrying `requires_paa` and `protocol`
+  (`pipelines/packages.py:1721`), carrying `requires_paa` and `protocol`
   inside `signing_bytes` so the signed manifest is the copy an install
   refuses against. Publisher keys live under `PAA_HOME/keys`
   (`load_or_generate_publisher_key`, `pipelines/publish.py:190`; mode 0600,

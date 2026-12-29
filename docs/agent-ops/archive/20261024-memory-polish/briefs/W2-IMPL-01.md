@@ -53,7 +53,7 @@ Known interactions: W2-IMPL-02 needs the extraction_model fields (from your T-00
 Already fixed (don't redo): None — new surface.
 False leads: Do NOT modify creator.py to add LLMFactExtractor (that's T-003, next wave). Do NOT modify runtime.py (W2-IMPL-02).
 Flaky/pre-existing failures: None in tests/memory.
-Gotchas: MemorySettings is a pydantic BaseSettings subclass; fields with PAA_MODELS__ prefix. Follow existing embedding_model / allow_hash_embedder_fallback pattern at config.py:531-537.
+Gotchas: MemorySettings is a pydantic BaseSettings subclass; fields with PAA_MODELS__ prefix. Follow existing embedding_model / allow_hash_embedder_fallback pattern at config.py:533-539.
 
 ## 7. Environment and tests
 Scoped commands: pytest tests/memory/test_llm_extractor.py -q; ruff check src/paa/config tests/memory; mypy src/paa/config
