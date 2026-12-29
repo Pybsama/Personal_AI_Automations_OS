@@ -79,6 +79,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 - In chat, Esc on a tool confirmation now declines the request and closes the dialog
   without cancelling the turn (#316).
+- Cancelling a run while it awaits an in-process (internal) subagent now stops the run: the
+  internal adapter re-raises `asyncio.CancelledError` instead of returning a `CANCELLED` result, so
+  the cancellation reaches `ChiefOrchestrator.run()`'s caller, no later parent step or sibling runs,
+  and the delegation's reservations are released — the propagation the external adapters already
+  had (#321).
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
