@@ -331,6 +331,7 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 **Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,877 physical lines; 11,516 tests collected.
 **Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,896 physical lines; 11,518 tests collected.
 **Generated status** (`scripts/status.py`): 335 `src/**/*.py` files, 186,048 physical lines; 11,525 tests collected.
+**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,928 physical lines; 11,514 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 
