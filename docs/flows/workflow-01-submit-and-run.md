@@ -34,7 +34,7 @@ is durable before any work (`orchestrator.py` docstring).
 ### 2. Run — project existing state
 
 `ChiefOrchestrator.run(cid)` (`src/paa/agents/orchestrator.py:437`):
-1. `project(ledger, cid)` (`ledger/replay.py:543`) → `TaskProjection`.
+1. `project(ledger, cid)` (`ledger/replay.py:634`) → `TaskProjection`.
 2. If `state.is_terminal`, return immediately (`src/paa/agents/orchestrator.py:437`).
 3. Build `AgentContext` from `MODALITY_PROFILES[state.modality]` (`_context_for`,
    `src/paa/agents/orchestrator.py:522`) — token budget, permission mode, recursion depth.
@@ -108,7 +108,7 @@ on budget exhausted: raise PaaError → EXECUTION_FAILED (terminal)
 ```
 
 `EXECUTION_COMPLETED` fires **per step**, not per task; phase stays `EXECUTING`
-until all steps done (`ledger/replay.py:240`, ADR-0010). Re-project after each step
+until all steps done (`ledger/replay.py:267`, ADR-0010). Re-project after each step
 (`src/paa/pipelines/builtin.py:1080`).
 
 ### 7. Commit — terminal

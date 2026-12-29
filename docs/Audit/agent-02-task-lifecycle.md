@@ -90,7 +90,7 @@ Dependencies traced (read in part, cited where load-bearing):
 - Confidence: confirmed
 - Category: consistency
 - Component: pipelines/builtin + ledger/replay
-- Location: src/paa/pipelines/builtin.py:853-861 (CRITIQUE_CONCLUDED emitted without `attempt`); src/paa/ledger/replay.py:250-251 (last critique row wins `validation_verdict`); store dedupe at src/paa/ledger/store.py:119-181
+- Location: src/paa/pipelines/builtin.py:853-861 (CRITIQUE_CONCLUDED emitted without `attempt`); src/paa/ledger/replay.py:303-304 (last critique row wins `validation_verdict`); store dedupe at src/paa/ledger/store.py:119-181
 - Root cause: `_critique` emits `CRITIQUE_CONCLUDED` with `discriminator=f"step-{index}"` and the default `attempt=0`, so every attempt of one step hashes to the same ADR-0008 key; the store suppresses the second row. The projection's `validation_verdict` is taken from the last *recorded* critique row — i.e. the first attempt's FAIL — even though the step later passed on a retry and the task committed.
 - Trigger: a critic (flaky model, or a deterministic engine failure that clears) rejects attempt 0 and passes attempt 1 of the same step; the step completes and the task commits.
 - Expected: the ledger/projection shows the verdict that actually admitted the step (PASS on attempt 1).

@@ -45,7 +45,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
 - **Coverage: PARTIAL.** The produced states are pinned: the sweep re-queues an in-flight
   lineage with `recovered=True` and a resume phase (`tests/ledger/test_recovery.py:87`,
   `TestBootSweep::test_in_flight_task_is_resumed`), the resume writes the checkpoint the next
-  crash needs (`tests/ledger/test_recovery.py:495`), and the thread side records its
+  crash needs (`tests/ledger/test_recovery.py:520`), and the thread side records its
   workspace manifest at every segment start so a clean crash resumes
   (`tests/thread/test_crash_truth.py:102`). What remains: no test kills *inside* preparation —
   between `TASK_REQUESTED` and the queue enqueue, or mid-manifest-walk of the workspace
@@ -69,7 +69,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
     (`tests/marketplace/test_specialist_installer.py:904`) and an idempotent reinstall reruns
     every gate (`tests/marketplace/test_specialist_installer.py:923`) — the crash-window
     reconciliation landed in wave 2 (commit 87b86cd0, task T-201).
-  - ledger-side: a deleted workspace is survivable (`tests/ledger/test_recovery.py:467`).
+  - ledger-side: a deleted workspace is survivable (`tests/ledger/test_recovery.py:492`).
   - thread: `ThreadEngine.prune_orphan_worktrees` (`src/paa/thread/engine.py:600`) plus 14
     fail-first tests in `tests/thread/test_orphan_prune.py` — a planted orphan is removed
     (`tests/thread/test_orphan_prune.py:75`), and the real crash window (birth rows landed,
@@ -268,7 +268,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   register's original NEED for it is retired. What remains is the emission site: no
   production code journals the `SUBAGENT_CHILD_USAGE_LATE` row yet — honestly stated where
   the contract lives (`src/paa/core/types.py:497` names the emission site as the orchestrator
-  owner's; `src/paa/ledger/replay.py:560` states the member is contract-only until an emitter
+  owner's; `src/paa/ledger/replay.py:651` states the member is contract-only until an emitter
   lands). Owner: orchestrator.py owner in a future wave (NEED posted by T-309 stands for
   that half alone).
 

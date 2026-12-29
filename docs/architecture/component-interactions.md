@@ -121,7 +121,7 @@ CLI `paa submit` (cli/main.py:244)
 CLI `paa run <id>` / daemon dispatch / API `?run=true`
   → Runtime.run() (runtime.py:813)
     → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:582)
-      → project(ledger, cid) (ledger/replay.py:691)
+      → project(ledger, cid) (ledger/replay.py:698)
       → _hydrate → context builder (context_agents.py:457)
       → _plan → planner (reasoning.py:109)
       → _check_policy → policy agent (policy.py:256)
@@ -167,7 +167,7 @@ paa recover / Daemon.start → Runtime.boot_recovery()
     → RecoveryEngine.boot_sweep() (recovery.py:1297)
       → verify_all_chains() (store.py:349)
       → open_correlations() (store.py:278)  — from head projection, not queue
-      → per lineage: project() (ledger/replay.py:512)
+      → per lineage: project() (ledger/replay.py:603)
         → if AWAITING_HUMAN → PARKED_HUMAN (never auto-clear)
         → if attempts >= max → TASK_ABANDONED
         → _reconcile_workspace: manifest vs disk; drift → restore + STATE_ROLLBACK_TRIGGERED

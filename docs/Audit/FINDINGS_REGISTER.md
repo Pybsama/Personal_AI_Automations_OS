@@ -65,7 +65,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-03-05 | Medium | consistency | paa.ledger.store, paa.ledger.events | src/paa/ledger/events.py:266-271 (`BLOB_THRESHOLD_BYTES` stated as the payload r | confirmed | not individually verified | OPEN |
 | F-04-03 (merged alias — see canonical) | Medium | performance | ledger.recovery, ledger.store, ledger.re | `src/paa/ledger/recovery.py:1368-1374` (`verify_all_chains()` on every sweep; `v | confirmed | not individually verified | OPEN |
 | F-04-04 | Medium | correctness / robustness | ledger.store | `src/paa/ledger/store.py:92` (`self.latest_event_type = EventType(row["latest_ev | confirmed | not individually verified | OPEN |
-| F-04-05 | Medium | correctness | ledger.replay | `src/paa/ledger/replay.py:219-226` (`int(payload.get("step_index"))` at 222), `2 | confirmed | not individually verified | OPEN |
+| F-04-05 | Medium | correctness | ledger.replay | `src/paa/ledger/replay.py:266-273` (`int(payload.get("step_index"))` at 222), `2 | confirmed | not individually verified | OPEN |
 | F-04-06 | Medium | correctness / concurrency | ledger.recovery | `src/paa/ledger/recovery.py:1263` (`_requeue` unconditional — the `_record_sweep | confirmed | not individually verified | OPEN |
 | F-04-07 | Medium | security / consistency | ledger.recovery | `src/paa/ledger/recovery.py:1173-1183` (`chain_problems` recorded, logged, never | confirmed | not individually verified | OPEN |
 | F-05-03 | Medium | security | agents/policy.py (LOCKDOWN check) + sand | src/paa/agents/policy.py:86-88 (`_NET_PATTERNS = requests\.|urllib|httpx\.|socke | confirmed | not individually verified | OPEN |
@@ -113,7 +113,6 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-14-02 | Medium | security | skills (usa/secrets/native) | src/paa/skills/usa.py:119-125; src/paa/skills/secrets.py:468-495 (checks only `Pe | confirmed | not individually verified | OPEN |
 | F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:100-207 (132–145 same-version no-op; 184–200 in-place | confirmed | not individually verified | OPEN |
 | F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:127-253 (163–190 same-version content-compare, rewrite on change; 229–245 in-place | confirmed | not individually verified | OPEN |
-| F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:834 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
 | F-14-03 | Medium | correctness / security | skills/registry | src/paa/skills/registry.py:127-264 (163–190 same-version content-compare, rewrite on change; 229–245 in-place | confirmed | not individually verified | PARTIAL — same-version half FIXED by PR #524 / issue #340 (content compared, row rewritten on change); the downgrade guard is still open |
 | F-14-04 | Medium | security / roadmap gap | mcp/server | src/paa/mcp/server.py:858 (`_policy_ceiling` returns `_READ_CAPS` only under | confirmed | not individually verified | OPEN |
 | F-14-05 | Medium | robustness | skills/adapters/mcp (client) | src/paa/skills/adapters/mcp.py:358 (`self._buffer += chunk`, no cap); 350–412 (` | confirmed | not individually verified | OPEN |
@@ -204,11 +203,11 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:522-545 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |
 | F-02-13 | Low | testing | tests/agents, tests/effects, tests/threa | tests/agents/test_orchestrator.py:1313-1327 (`TestResume` runs the task once and | confirmed | not individually verified | OPEN |
 | F-03-06 | Low | robustness / consistency | paa.ledger.store, paa.ledger.recovery | src/paa/ledger/store.py:92 (`EventType(row["latest_event_type"])` in `Correlatio | confirmed | not individually verified | OPEN |
-| F-03-07 | Low | correctness | paa.ledger.replay, paa.context.allocator | src/paa/ledger/replay.py:176-180 (`updates["modality"] = event.execution_mode`,  | confirmed | not individually verified | OPEN |
+| F-03-07 | Low | correctness | paa.ledger.replay, paa.context.allocator | src/paa/ledger/replay.py:180-184 (`updates["modality"] = event.execution_mode`,  | confirmed | not individually verified | OPEN |
 | F-03-08 (merged alias — see canonical) | Low | reliability | paa.ledger.recovery, paa.ledger.store | src/paa/ledger/recovery.py:1043 (`boot_sweep(*, limit: int = 1000)`), :1060–1061 | confirmed | not individually verified | OPEN |
 | F-04-08 | Low | consistency / testing | ledger.store, ledger.replay | `src/paa/ledger/store.py:608-634` (`save_snapshot` — no callers in `src`; only t | confirmed | not individually verified | OPEN |
 | F-04-09 | Low | consistency | ledger.recovery, coder.journal | `src/paa/ledger/recovery.py:675-690` (`_payload_text(payload, "session_id")` on  | confirmed | not individually verified | OPEN |
-| F-04-10 | Low | consistency / roadmap gap | ledger.replay, ledger.recovery, memory.t | `src/paa/ledger/replay.py:375-446` (`apply_tier_event` — consumers are tests onl | confirmed | not individually verified | OPEN |
+| F-04-10 | Low | consistency / roadmap gap | ledger.replay, ledger.recovery, memory.t | `src/paa/ledger/replay.py:466-537` (`apply_tier_event` — consumers are tests onl | confirmed | not individually verified | OPEN |
 | F-04-11 | Low | performance | ledger.recovery, memory.tier | `src/paa/ledger/recovery.py:1094` (`project()` reads the whole tier lineage), `1 | confirmed | not individually verified | OPEN |
 | F-04-12 | Low | correctness | ledger.recovery | `src/paa/ledger/recovery.py:1926` (`"restored_step_index": min(projection.comple | confirmed | not individually verified | OPEN |
 | F-05-09 | Low | consistency | coder/runtime_tools.py + memory/touch.py | src/paa/coder/runtime_tools.py:86-97 (`recall_facts` in `READ_ONLY_TOOLS`) and : | confirmed | not individually verified | OPEN |
@@ -371,7 +370,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-18-23 | Nit | correctness | paa.tui.dashboard | src/paa/tui/dashboard.py:407 (`strftime("%H:%:%M:%S")` — stray colon), dashboard. | confirmed | not individually verified | OPEN |
 | F-19-12 | Nit | security (log injection) | src/paa/observability/logging.py; src/pa | src/paa/observability/logging.py:106-121 (processor chain — no redaction, no new | likely | not individually verified | OPEN |
 | F-20-14 | Nit | performance | storage.vector.numpy_backend | `src/paa/storage/vector/numpy_backend.py:110-119` (class docstring: "``autoflush | confirmed | not individually verified | OPEN |
-| F-21-13 | Nit | testing (naming) | tests/ledger/test_recovery.py | tests/ledger/test_recovery.py:468-513 (the "crash" is a clean `await db1.close() | confirmed | not individually verified | OPEN |
+| F-21-13 | Nit | testing (naming) | tests/ledger/test_recovery.py | tests/ledger/test_recovery.py:493-538 (the "crash" is a clean `await db1.close() | confirmed | not individually verified | OPEN |
 | F-23-15 | Nit | docs (typo/corruption) | docs/backend/overview.md | :20 — byte-verified content `` `paa serve ost] [port]` `` (should be `[host] [po | confirmed | not individually verified | OPEN |
 | F-23-20 | Nit | docs (broken cross-reference) | docs/README.md, docs/agent-ops/ | docs/agent-ops/archive/20261109-next-spec/ (121 md files — the largest run trail) contai | confirmed | not individually verified | OPEN |
 | F-25-19 | Nit | docs / consistency | validation/engine | src/paa/validation/engine.py:28-31 ("Ordinary failures accumulate …") vs | confirmed | not individually verified | OPEN |

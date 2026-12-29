@@ -84,7 +84,7 @@ the orchestrator, not in the caller):
   where the gate interrupted, defaulting to execution.
 
 On `HUMAN_GATE_REJECTED` → `policy_decision` set, phase `BLOCKED` via
-`_PHASE_MAP` (`ledger/replay.py:164`).
+`_PHASE_MAP` (`ledger/replay.py:168`).
 
 ## Recovery behavior
 

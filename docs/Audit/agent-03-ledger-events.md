@@ -108,7 +108,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
    `TERMINAL_EVENTS` (types.py:495-504) matches ADR-0010 (no
    `EXECUTION_COMPLETED`; only `MUTATION_COMMITTED` closes success).
    `apply_event` is pure (`model_copy`, no mutation) and partial-plan
-   `EXECUTION_COMPLETED` stays `EXECUTING` (src/paa/ledger/replay.py:228-241).
+   `EXECUTION_COMPLETED` stays `EXECUTING` (src/paa/ledger/replay.py:275-288).
 7. **Recovery sweep**: verify chains → `open_correlations(is_terminal=0)` →
    per-lineage `recover_correlation` with the six `SKIPPED_*_LINEAGE`
    exemptions (coder/chat/pipeline/thread/extension/package), tier-sweeper
@@ -185,7 +185,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Category: correctness / reliability
 - Component: paa.ledger.replay
 - Location: src/paa/ledger/replay.py:380 (`TaskPhase(payload.get("resume_phase", ...))` — ValueError on an unknown phase string), :222 (`int(payload.get("step_index"))` — ValueError/TypeError on non-numeric), :230–237 (`int(step_index)`, `int(payload.get("tokens_consumed", 0))`), :275–277 (`int(restored_to)`); contract at :9–14 ("it must never raise on an event it does not recognise") and the totality discipline the tier fold follows at :404–409
-- Root cause: `apply_event` trusts payload field types for `HUMAN_GATE_CLEARED.resume_phase`, `EXECUTION_STARTED.step_index`, `EXECUTION_COMPLETED.step_index/tokens_consumed` and `STATE_ROLLBACK_TRIGGERED.restored_step_index`. The store does not validate payloads (`dict[str, Any]`, no schema), and the tier fold demonstrates the intended standard (`apply_tier_event` never raises on hostile/malformed payloads, src/paa/ledger/replay.py:427-432), so the vocabulary's own discipline is unevenly applied.
+- Root cause: `apply_event` trusts payload field types for `HUMAN_GATE_CLEARED.resume_phase`, `EXECUTION_STARTED.step_index`, `EXECUTION_COMPLETED.step_index/tokens_consumed` and `STATE_ROLLBACK_TRIGGERED.restored_step_index`. The store does not validate payloads (`dict[str, Any]`, no schema), and the tier fold demonstrates the intended standard (`apply_tier_event` never raises on hostile/malformed payloads, src/paa/ledger/replay.py:518-523), so the vocabulary's own discipline is unevenly applied.
 - Trigger: one malformed row written by a buggy emitter (e.g. `step_index: "2a"` or `resume_phase: "RUNNING"`), then any replay of that lineage: `project()` raises → `recover_correlation` raises → the sweep catches it per-lineage (recovery.py:1065-1078) and marks the lineage `UNRECOVERABLE` on every boot.
 - Expected: replay is total over any stream, "hostile, malformed, or future" (the standard the module itself sets).
 - Actual: a single malformed field on a phase-mapped event type permanently poisons the lineage's projection and recovery.
@@ -198,7 +198,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Confidence: likely (full mental trace of emitter + key + fold + sweep; not executed)
 - Category: consistency / reliability
 - Component: paa.pipelines.builtin ↔ paa.ledger.store / paa.ledger.replay / paa.ledger.recovery
-- Location: src/paa/pipelines/builtin.py:1014-1024 (`for attempt in range(self._max_step_retries + 1)` with `attempt=attempt`, `discriminator=f"step-{index}"`), src/paa/ledger/events.py:99-102 (key), src/paa/ledger/store.py:165-173 (suppression), src/paa/ledger/replay.py:219-220 (`attempts` increments only on an emitted EXECUTION_STARTED), src/paa/ledger/recovery.py:1431-1439 (`projection.attempts >= self._max_attempts` → abandon)
+- Location: src/paa/pipelines/builtin.py:1014-1024 (`for attempt in range(self._max_step_retries + 1)` with `attempt=attempt`, `discriminator=f"step-{index}"`), src/paa/ledger/events.py:99-102 (key), src/paa/ledger/store.py:165-173 (suppression), src/paa/ledger/replay.py:266-267 (`attempts` increments only on an emitted EXECUTION_STARTED), src/paa/ledger/recovery.py:1431-1439 (`projection.attempts >= self._max_attempts` → abandon)
 - Root cause: ADR-0008's contract is "attempt — incremented by the caller on each genuine retry", but `builtin._execute_steps` passes the *loop-local* retry index, not a lineage-global attempt. A crash mid-step ends the process; the resumed run re-enters the loop at `attempt=0` with the same `discriminator=f"step-{index}"` on the same correlation — identical idempotency key to the pre-crash `EXECUTION_STARTED` — so the store returns the incumbent and nothing is appended. `attempts` therefore never grows across crash-resume cycles of the same step, and the recovery ceiling that keys abandonment off `projection.attempts` can never fire.
 - Trigger: a task that deterministically crashes during step execution (OOM, sandbox kill). Each boot: sweep resumes → `EXECUTION_STARTED(attempt=0, step-N)` deduped → worker crashes again → requeue → repeat, indefinitely, with the ceiling never reached. The resumed run's `VALIDATION_FAILED(attempt=0, step-N)` is likewise suppressed, so a repeated critique failure also vanishes from the record.
 - Expected: each genuine re-execution is a distinct ledger event and the retry ceiling eventually abandons a poison task (recovery.py:1431).
@@ -239,7 +239,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Confidence: confirmed (mechanism; trigger currently latent — the allocator is unwired)
 - Category: correctness
 - Component: paa.ledger.replay, paa.context.allocator
-- Location: src/paa/ledger/replay.py:176-180 (`updates["modality"] = event.execution_mode`, unconditional), src/paa/ledger/events.py:196 (`execution_mode` defaults to `STANDARD`), src/paa/context/allocator.py:313-326 (`ATTENTION_ALLOCATED` built without `execution_mode`), src/paa/agents/orchestrator.py:716-724 (`_context_for` derives budgets from `state.modality`)
+- Location: src/paa/ledger/replay.py:180-184 (`updates["modality"] = event.execution_mode`, unconditional), src/paa/ledger/events.py:196 (`execution_mode` defaults to `STANDARD`), src/paa/context/allocator.py:313-326 (`ATTENTION_ALLOCATED` built without `execution_mode`), src/paa/agents/orchestrator.py:716-724 (`_context_for` derives budgets from `state.modality`)
 - Root cause: the fold takes the *last* event's `execution_mode` as the lineage's modality. Every task-lifecycle emitter passes the correct modality, but any phase-inert row appended to a task lineage without it (today: `ATTENTION_ALLOCATED`; the allocator is the only such emitter and no `src/` code enqueues to `WORKERS_ALLOC`, so the path is currently unreachable) resets the projection to STANDARD. `orchestrator.run` then reads the corrupted modality and stamps it onto every subsequent event, making the downgrade self-perpetuating.
 - Trigger: any phase-inert emitter on a shared task lineage omitting `execution_mode` (latent today; becomes live the moment the allocator is wired in).
 - Expected: audit rows leave task-lineage state alone (the standard every `_NO_PHASE_CHANGE` comment states).
