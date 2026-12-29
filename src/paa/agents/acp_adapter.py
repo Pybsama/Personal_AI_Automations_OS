@@ -67,7 +67,6 @@ import asyncio
 import contextlib
 import hashlib
 import time
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -616,16 +615,3 @@ def _bounded(text: str) -> str:
 
 def _bounded_text(text: str) -> str:
     return text[:_MAX_RESULT_CHARS]
-
-
-def _invocation_correlation_uuid(raw: str) -> uuid.UUID:
-    """Turn an invocation correlation string into a stable ledger UUID.
-
-    Valid UUID strings round-trip verbatim so ledger queries by the
-    spawning invocation's UUID match directly; arbitrary string labels
-    derive deterministically via UUIDv5 in a dedicated ACP namespace.
-    """
-    try:
-        return uuid.UUID(raw)
-    except ValueError:
-        return uuid.uuid5(uuid.NAMESPACE_URL, f"paa:acp-invocation:{raw}")
