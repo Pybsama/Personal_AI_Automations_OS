@@ -119,6 +119,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   with a parseable `X.Y.Z` in its output: it now reports `observed version <X.Y.Z>` (only the
   parsed token reaches the report, never the raw banner), and says "version could not be
   determined" when the version query failed or printed nothing parseable (#326).
+- `Runtime.close()` releases the sandbox backend: a backend exposing `aclose`/`close` (sync or
+  async) is closed before the database, contained to a `runtime.close_error` warning so it can
+  never block the rest of teardown (#349).
 
 ### Removed
 

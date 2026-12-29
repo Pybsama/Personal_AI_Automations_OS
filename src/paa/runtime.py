@@ -27,6 +27,7 @@ lives.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import math
 import uuid
 from dataclasses import dataclass, field
@@ -2183,8 +2184,6 @@ async def _close_sandbox(sandbox: Any) -> None:
     closer = getattr(sandbox, "aclose", None) or getattr(sandbox, "close", None)
     if closer is None:
         return
-    import inspect
-
     result = closer()
     if inspect.isawaitable(result):
         await result
