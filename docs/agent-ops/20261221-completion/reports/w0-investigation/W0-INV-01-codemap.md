@@ -120,7 +120,6 @@ Method: a read-only Python sweep that pairs each `:N` with the nearest preceding
 | Row / file | Cited | Actual (verified) | Evidence |
 |---|---|---|---|
 | 5 — dispatch.py, `package-trust (:1135-1194)` | :1135-1194 | :1131-1203 (gate-10 comment block through `return None`) | [VERIFIED dispatch.py:1131-1203] |
-| 5 — `_envelope_refusal` | :1197-1230 | :1206-1239 | [VERIFIED dispatch.py:1206] |
 | 5 — `_delegation_shape_refusal` | :1234-1288 | :1243-1297 | [VERIFIED dispatch.py:1243] |
 | 5 — `_intersect_bound` | :1291-1297 | :1300-1306 | [VERIFIED dispatch.py:1300-1306, `return min(first, second)` at 1306] |
 | 5 — `_assignment` | :1300-1388 | :1309-1397 | [VERIFIED dispatch.py:1309; file ends 1397] |
