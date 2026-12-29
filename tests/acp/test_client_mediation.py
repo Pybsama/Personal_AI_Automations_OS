@@ -805,3 +805,99 @@ async def test_initialize_advertises_read_only_client_capabilities(
     assert caps == {"fs": {"readTextFile": True}}
     assert "writeTextFile" not in caps["fs"]
     assert "terminal" not in caps
+
+
+class TestTheWriteResidual:
+    """#304's acceptance half the loopback can attest: an agent's write
+    crosses PAA's boundary only as ``session/request_permission`` — the one
+    ask the client mediates — never as a served fs or terminal method. The
+    agent's own half (that it *sends* the ask before writing) is a per-agent
+    fact, pinned against the installed build by the opt-in
+    ``tests/acp/test_opencode_permission_ask_live.py``.
+    """
+
+    async def test_a_write_tool_call_is_mediated_only_through_the_permission_ask(
+        self, ledger, tmp_path
+    ) -> None:
+        """An agent's file-write ask under unattended ASK is denied and
+        journalled PROPOSED + DENIED — never attested COMPLETED — and only
+        the policy's explicit pre-allow lets a write through."""
+        agent = await drive(
+            ledger,
+            tmp_path,
+            scenario="permission",
+            tool_name="write",
+            tool_command="notes.txt",
+        )
+        report = await agent.final_report()
+        assert report["permission"]["result"]["outcome"] == {
+            "outcome": "selected",
+            "optionId": "reject-1",
+        }
+        proposed = await tool_events(ledger, EventType.TOOL_CALL_PROPOSED)
+        denied = await tool_events(ledger, EventType.TOOL_CALL_DENIED)
+        assert proposed and proposed[0].payload["tool"] == "write"
+        assert denied and "denied_unattended" in denied[0].payload["reason"]
+        assert not await tool_events(ledger, EventType.TOOL_CALL_COMPLETED)
+
+        (tmp_path / "allowed").mkdir()
+        allowed = await drive(
+            ledger,
+            tmp_path / "allowed",
+            scenario="permission",
+            policy=ToolPermissionPolicy(mode=PermissionMode.ASK, allow=["write*"]),
+            tool_name="write",
+            tool_command="notes.txt",
+        )
+        report = await allowed.final_report()
+        assert report["permission"]["result"]["outcome"] == {
+            "outcome": "selected",
+            "optionId": "allow-1",
+        }
+        completed = await tool_events(ledger, EventType.TOOL_CALL_COMPLETED)
+        assert completed and completed[0].payload["tool"] == "write"
+
+    async def test_a_write_or_terminal_request_cannot_ride_the_fs_door(
+        self, ledger, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The client serves ``fs/read_text_file`` only: a write or terminal
+        request the agent sends as a *method* is answered -32601, so no write
+        can be mediated as if it were a read."""
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        client = AcpClient(
+            (
+                sys.executable,
+                str(HERE / "fake_agent.py"),
+                "--scenario",
+                "stream",
+                "--workspace",
+                str(workspace),
+            ),
+            policy=ToolPermissionPolicy(mode=PermissionMode.ASK),
+            ledger=ledger,
+        )
+        await client.start(SubprocessSandbox(), workspace=workspace, timeout_seconds=None)
+        try:
+            await client.initialize()
+            sent: list[dict[str, Any]] = []
+
+            async def capture(message: dict[str, Any]) -> None:
+                sent.append(message)
+
+            monkeypatch.setattr(client, "_send", capture)
+            for method, params in (
+                (
+                    "fs/writeTextFile",
+                    {"path": str(workspace / "out.txt"), "content": "written"},
+                ),
+                ("terminal/create", {"command": "echo hi"}),
+            ):
+                await client._serve_agent_request(
+                    {"jsonrpc": "2.0", "id": 7, "method": method, "params": params}
+                )
+            assert [reply["error"]["code"] for reply in sent] == [-32601, -32601]
+            assert "fs/read_text_file" in sent[0]["error"]["message"]
+            assert not (workspace / "out.txt").exists()
+        finally:
+            await client.close()

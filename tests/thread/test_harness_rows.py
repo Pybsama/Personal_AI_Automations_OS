@@ -95,15 +95,22 @@ class TestTheRealRowsExist:
     @pytest.mark.parametrize(
         ("name", "expected_posture"),
         [
-            ("claude-code", "acceptEdits"),
-            ("codex", "workspace-write"),
-            ("opencode", "opencode acp"),
+            # The posture is a fact about approval, not the subcommand: the
+            # two command bindings carry the CLI flag they launch with, and
+            # the one ACP-speaking binding carries its approval posture —
+            # recorded as unverified until the opt-in live check
+            # (tests/acp/test_opencode_permission_ask_live.py) is run against
+            # the pinned build.
+            ("claude-code", "CLI posture: --permission-mode acceptEdits"),
+            ("codex", "CLI posture: -s workspace-write"),
+            ("opencode", "approval posture: unverified"),
         ],
     )
     def test_every_real_row_discloses_acp_write_terminal_residual(
         self, name: str, expected_posture: str
     ) -> None:
-        """Each real binding records the fs.readTextFile-only ACP residual (#304)."""
+        """Each real binding records the fs.readTextFile-only ACP residual and
+        the agent's approval posture (#304)."""
         from paa.agents.manifest import shipped_registry
 
         binding = _binding(name)
@@ -111,6 +118,9 @@ class TestTheRealRowsExist:
         assert "fs.readTextFile" in joined
         assert "writes and terminals are unmediated" in joined
         assert expected_posture in joined
+        # The subcommand name is not a posture: no row may satisfy the
+        # criterion with "opencode acp" alone.
+        assert "posture:" in joined
 
         manifest = shipped_registry().get(name)
         manifest_joined = "\n".join(manifest.known_bypass_paths)

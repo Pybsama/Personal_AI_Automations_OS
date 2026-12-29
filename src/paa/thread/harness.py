@@ -756,7 +756,9 @@ OPENCODE = HarnessBinding(
         "package managers reachable through the native shell (npm, pip)",
         (
             "ACP client advertises fs.readTextFile only; opencode acp writes and terminals are "
-            "unmediated unless the agent asks permission"
+            "unmediated unless the agent asks permission (approval posture: unverified — "
+            "opencode acp 1.19.6's permission ask for a write was not exercised against the "
+            "pinned build, #304)"
         ),
     ),
     verified=True,
