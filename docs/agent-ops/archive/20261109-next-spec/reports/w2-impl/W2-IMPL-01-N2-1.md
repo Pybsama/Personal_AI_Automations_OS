@@ -42,7 +42,7 @@ Commands: `pytest tests/ledger/test_coder_events.py tests/ledger/test_replay.py 
 
 ## 2. Verification that the problem exists (evidence gathered myself)
 
-[VERIFIED src/paa/core/types.py:122-228] `EventType` is a `class X(str, enum.Enum)`
+[VERIFIED src/paa/core/types.py:124-228] `EventType` is a `class X(str, enum.Enum)`
 with 26 members (counted: TASK_REQUESTED … DRAIN_THROTTLED); none of the 8
 coder/mandate types exist. [VERIFIED src/paa/core/types.py:242-251]
 `TERMINAL_EVENTS` = 6 members (MUTATION_COMMITTED, EXECUTION_FAILED,
@@ -75,7 +75,7 @@ but does NOT wire it (N2.2 owns the wire); the slot keeps failing fast.
 [VERIFIED src/paa/coder/journal.py] the file does not exist (read-only target,
 left for N2.2).
 
-[VERIFIED src/paa/sandbox/base.py:58-94] `IsolationLevel` is an `enum.IntEnum`
+[VERIFIED src/paa/sandbox/base.py:60-94] `IsolationLevel` is an `enum.IntEnum`
 with members NONE=0, PROCESS=1, NAMESPACE=2, VM=3. [VERIFIED
 `src/paa/coder/shell_tools.py:333`] the coder's existing convention reports
 isolation as the member *name* string (`isolation.name`) — stored in payloads as

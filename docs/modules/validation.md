@@ -37,7 +37,7 @@ lists everything wrong (`validation/engine.py:215`). `ValidationReport` is binar
 Deny-by-default static scan. Denied modules/attributes/builtins (`:125`–`:247`);
 sensitive paths; obfuscation (decoder + dynamic exec). Unparseable source →
 CRITICAL finding, **never skipped** (`:360`). `scan_or_raise()` raises
-`SecurityScanError` on blocking findings (`:462`).
+`SecurityScanError` on blocking findings (`:529`).
 
 ### `patch.py` — UnifiedDiffValidator
 Pure-Python unified-diff parse/dry-run/apply/rollback with workspace jail
@@ -72,7 +72,7 @@ Manifest capture + drift detection (`hash_file`).
 | Component | Relationship | Why | Source |
 |---|---|---|---|
 | `CriticReviewer` → `Engine` | `validate(output)` | Review step output | `reasoning.py:275` |
-| `CriticValidatorAdapter` (runtime) → `Engine` | adapt call shape | Bridge critic ↔ engine | `src/paa/runtime.py:115` |
+| `CriticValidatorAdapter` (runtime) → `Engine` | adapt call shape | Bridge critic ↔ engine | `src/paa/runtime.py:116` |
 | `Engine` → `Scanner/Validator/PytestRunner/Snapshot` | delegate checks | Compose verdict | `validation/engine.py:228` |
 | `USA` → `SchemaValidator` | `validate_tool_output()` | Validate skill output | `usa.py` |
 | `PytestRunner` → `Sandbox` | `run(spec)` | Execute tests contained | `test_runner.py` |
@@ -80,7 +80,7 @@ Manifest capture + drift detection (`hash_file`).
 ## Runtime behavior
 
 - Lazy import in `runtime.py` (`try/except`) — validation unavailable degrades
-  gracefully (`runtime.py:2014`).
+  gracefully (`runtime.py:2028`).
 - Tests run last and only inside a sandbox (`validation/engine.py:245`).
 - `ok` requires positive evidence; absence of failure ≠ pass (`test_runner.py:83`).
 

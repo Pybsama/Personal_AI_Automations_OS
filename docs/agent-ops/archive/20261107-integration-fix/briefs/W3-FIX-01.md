@@ -10,7 +10,7 @@ Your role: implementer (coder). You edit only your WRITE-SET. Commit only your f
 3. `docs/agent-ops/archive/20261107-integration-fix/reports/w3-review/REV-W3.md` §§4–5 (R-W3-002/003/005 + residual R-W3-004/006/007/008/009/010 — DO LATER list, do not fix those), §8
 4. `docs/agent-ops/archive/20261107-integration-fix/reports/w3-review/TREV-W3.md` §§6–7 (P1 happy-path panel builders, P2 list — implement P1 + the cheap P2s named in §3 below; record the rest as seen)
 5. `docs/agent-ops/archive/20261107-integration-fix/reports/w3-implementation/W3-IMPL-01.md` (sweeper CID choice + recovery FINDING), `W3-IMPL-02.md` (VaultConflictError contract), `W3-IMPL-03.md` (runner panel builders)
-6. Code at HEAD (verify line numbers yourself): `src/paa/memory/tier.py` (deterministic CID — read the exact constant), `src/paa/ledger/recovery.py:243-308,441-474` (`recover_correlation`, `_requeue`), `src/paa/improvement/reflection.py` (`run_weekly`, `apply_to_playbook`, VaultConflictError import), `src/paa/tui/runner.py` (`build_panel_fields`, the 7 unredacted log lines), `tests/tui/test_dashboard.py` (fake ledger patterns), `tests/ledger/` recovery test layout (glob it).
+6. Code at HEAD (verify line numbers yourself): `src/paa/memory/tier.py` (deterministic CID — read the exact constant), `src/paa/ledger/recovery.py:244-308,441-474` (`recover_correlation`, `_requeue`), `src/paa/improvement/reflection.py` (`run_weekly`, `apply_to_playbook`, VaultConflictError import), `src/paa/tui/runner.py` (`build_panel_fields`, the 7 unredacted log lines), `tests/tui/test_dashboard.py` (fake ledger patterns), `tests/ledger/` recovery test layout (glob it).
 
 ## 3. Task and acceptance criteria
 Task W3-FIX-01. Specifically:

@@ -4,7 +4,7 @@ PAA's "backend" is not a separate service — it is the in-process cognitive
 runtime exposed through a CLI, a loopback FastAPI ingestion API, and a programmatic
 `Runtime`. There is no separate backend/frontend split in the traditional sense:
 the CLI and API are both thin edges over the same `Runtime` object
-(`src/paa/runtime.py:525`).
+(`src/paa/runtime.py:550`).
 
 ## Backend entry points
 
@@ -22,8 +22,10 @@ the CLI and API are both thin edges over the same `Runtime` object
 | `paa memory <subcommand>` | `cli/main.py:1622` | Facts/search/signals/drain/world-model reads over the memory subsystem |
 | `paa chat` | `src/paa/cli/chat.py:334` | The chat surface — Textual TUI, or `--plain` (SPEC 2 W4) |
 | `paa mcp serve` | `src/paa/cli/mcp.py:163` | Stdio MCP server exposing memory + chat as tools (SPEC 2 W4) |
+| `paa dashboard` | `cli/main.py:1421` | Interactive dashboard |
 | `paa tui` | `cli/main.py:1351` | Interactive dashboard |
-| `Runtime.build()` | `src/paa/runtime.py:1396` | Programmatic composition root (used by all edges) |
+| `paa tui` | `cli/main.py:1351` | Interactive dashboard |
+| `Runtime.build()` | `src/paa/runtime.py:1427` | Programmatic composition root (used by all edges) |
 
 ## Backend module responsibilities
 
@@ -46,7 +48,7 @@ the CLI and API are both thin edges over the same `Runtime` object
 The backend is **single-process, single-user, single-machine**. There is no
 authentication, no multi-tenancy, no distributed consensus. `api_host` is
 enforced loopback unless `PAA_ALLOW_NON_LOOPBACK=1`
-(`config.py:476`).
+(`config.py:477`).
 
 ## Request flow into the backend
 
@@ -59,9 +61,9 @@ by:
    over it (`cli/main.py:668`). The API delegates to the same `Runtime`.
 3. **Programmatic `Runtime`** — `async with await Runtime.build() as rt:
    cid = await rt.submit(...); outcome = await rt.run(cid)`
-   (`runtime.py:525`).
+   (`runtime.py:550`).
 
-All three converge on `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:173`).
+All three converge on `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:172`).
 
 ## What the backend does NOT do (honest gaps)
 

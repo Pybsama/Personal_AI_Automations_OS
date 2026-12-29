@@ -201,18 +201,19 @@ from that version.
 
 | Component | Relationship | Why it connects | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` | calls `LedgerStore.append` | Emits every state transition | `src/paa/agents/orchestrator.py:411` |
-| `Runtime.build` | constructs `LedgerStore`, `RecoveryEngine` | Composition root | `runtime.py:1396` |
+| `ChiefOrchestrator` | calls `LedgerStore.append` | Emits every state transition | `src/paa/agents/orchestrator.py:410` |
+| `Runtime.build` | constructs `LedgerStore`, `RecoveryEngine` | Composition root | `runtime.py:1440` |
 | `RecoveryEngine` | uses `LedgerStore`, `Database` | Replay and reconcile | `recovery.py:1142` |
-| `replay.project` | reads `LedgerStore.read_correlation` | Build TaskProjection | `ledger/replay.py:600` |
-| `API /ledger/{id}` | calls `read_correlation` | Explainability endpoint | `api/app.py:298` |
+| `replay.project` | reads `LedgerStore.read_correlation` | Build TaskProjection | `ledger/replay.py:607` |
+| `replay.project` | reads `LedgerStore.read_correlation` | Build TaskProjection | `ledger/replay.py:607` |
+| `API /ledger/{id}` | calls `read_correlation` | Explainability endpoint | `api/app.py:304` |
 | `CLI paa ledger` | calls `read_correlation` + `verify_chain` | Terminal explainability | `cli/main.py:454` |
 | `Database` | used by `LedgerStore` | SQLite persistence | `storage/relational/database.py:111` |
 
 ## Runtime behavior
 
 - Initialized by `Runtime.build()`; `boot_recovery()` runs at startup
-  (`runtime.py:1355`).
+  (`runtime.py:1419`).
 - All writes are async, inside `Database.transaction()` (`BEGIN IMMEDIATE`).
 - Termination: append returns the sealed event; no long-running loop.
 

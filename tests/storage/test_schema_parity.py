@@ -175,3 +175,20 @@ def test_the_recorded_worker_image_matches_the_executed_one() -> None:
             f"{path.name} records {found.group(1)!r} but the sandbox runs "
             f"{DEFAULT_IMAGE!r}"
         )
+
+
+def test_both_dialects_have_queue_live_correlation_unique_index() -> None:
+    """Both schemas enforce one live queue row per (stream, correlation_id)."""
+    pattern = re.compile(
+        r"CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+uq_queue_live_correlation\s+"
+        r"ON\s+queue_messages\s*\(\s*stream\s*,\s*correlation_id\s*\)\s+"
+        r"WHERE\s+correlation_id\s+IS\s+NOT\s+NULL\s+"
+        r"AND\s+status\s+IN\s*\(\s*'ready'\s*,\s*'claimed'\s*\)",
+        re.IGNORECASE,
+    )
+    for path in (_SQLITE_SQL, _POSTGRES_SQL):
+        sql = strip_comments(path.read_text(encoding="utf-8"))
+        assert pattern.search(sql) is not None, (
+            f"{path.name} is missing the uq_queue_live_correlation partial unique index"
+        )
+

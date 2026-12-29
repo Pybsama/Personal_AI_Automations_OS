@@ -45,13 +45,13 @@ Separately, `runtime.py:_build_memory_creator` logs `log.warning("runtime.llm_ex
 
 ## MAJOR — LLM extraction is wired into `Runtime.memory_creator` but exposed nowhere an operator can use
 
-**Files:** `src/paa/runtime.py:739-779` (wiring); `src/paa/cli/main.py:319-358` (drain command); `src/paa/api/app.py:86-93` (`/memory/drain`); `src/paa/daemon.py:170-179` (`_memory_creator`)
+**Files:** `src/paa/runtime.py:739-779` (wiring); `src/paa/cli/main.py:319-358` (drain command); `src/paa/api/app.py:98-105` (`/memory/drain`); `src/paa/daemon.py:170-179` (`_memory_creator`)
 
 **Evidence:** `Runtime.build()` builds `memory_creator = _build_memory_creator(settings, db, model_adapter)` and stores it on the runtime (runtime.py:739, 747). `_build_memory_creator` returns a `MemoryCreator` whose extractor is `LLMFactExtractor` when `settings.memory.extraction_model` is non-empty (runtime.py:772-779). However:
 
-- CLI `paa memory drain` builds `MemoryCreator(rt.db)` — rule-based, no extractor (cli/main.py:329-332).
+- CLI `paa memory drain` builds `MemoryCreator(rt.db)` — rule-based, no extractor (cli/main.py:330-331).
 - API `POST /memory/drain` builds `MemoryCreator(runtime.db)` — rule-based (app.py:91-92).
-- `daemon.py:_memory_creator()` returns `MemoryCreator(self._rt.db)` with no extractor (daemon.py:179).
+- `daemon.py:_memory_creator()` returns `MemoryCreator(self._rt.db)` with no extractor (daemon.py:180).
 
 **Why it matters:** Setting `PAA_MEMORY__EXTRACTION_MODEL` has **zero effect** on every drain path an operator actually invokes (CLI, API, live daemon). The feature flag exists, the runtime wires it, but nothing consumes `rt.memory_creator`. Operators cannot opt in to LLM extraction through any surface, cannot observe whether it is active, and cannot roll it back via a visible toggle because the toggle appears to do nothing. W2-IMPL-02 §6 acknowledges this ("they can migrate to `rt.memory_creator` when T-003 lands") but the migration never happened.
 
@@ -97,7 +97,7 @@ Separately, `runtime.py:_build_memory_creator` logs `log.warning("runtime.llm_ex
 
 ## MINOR — Config env-var prefix mismatch with the mission brief
 
-**Files:** `src/paa/config.py:258-263`
+**Files:** `src/paa/config.py:260-265`
 
 **Evidence:** The brief specifies `PAA_MODELS__EXTRACTION_MODEL` / `PAA_MODELS__EXTRACTION_PROVIDER`. pydantic-settings (`env_prefix="PAA_"`, `env_nested_delimiter="__"`, `MemorySettings` nested under `Settings`) maps these to `PAA_MEMORY__EXTRACTION_MODEL` / `PAA_MEMORY__EXTRACTION_PROVIDER`. W2-IMPL-01 §12 documents this deviation; W2-IMPL-02's NEED assumed `extraction_model`/`extraction_model_provider` names, which match the actual fields.
 
