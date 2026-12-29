@@ -51,6 +51,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   link is journaled as `THREAD_LINKED_TO_TASK` on both the thread's and the task's lineage, and the
   child's `SUBAGENT_CHILD_STARTED` and terminal rows carry its `thread_id` when one was linked
   (#300).
+- A prior-state capture for the coder's file tools (`capture_prior` / `capture_prior_for_delete`) no
+  longer trusts its `os.lstat` size check alone: the target is opened `O_NOFOLLOW | O_NONBLOCK` and
+  `fstat`ed on the descriptor, and the read stops at `cap + 1` bytes, so a file that grows or is
+  swapped for a symlink, FIFO, socket or directory between the `lstat` and the read is refused
+  instead of read unbounded, followed, or blocked on (#348).
 
 ### Changed
 
@@ -79,6 +84,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 - In chat, Esc on a tool confirmation now declines the request and closes the dialog
   without cancelling the turn (#316).
+- Cancelling a run while it awaits an in-process (internal) subagent now stops the run: the
+  internal adapter re-raises `asyncio.CancelledError` instead of returning a `CANCELLED` result, so
+  the cancellation reaches `ChiefOrchestrator.run()`'s caller, no later parent step or sibling runs,
+  and the delegation's reservations are released — the propagation the external adapters already
+  had (#321).
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).

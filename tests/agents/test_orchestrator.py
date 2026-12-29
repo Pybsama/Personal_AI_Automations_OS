@@ -1899,9 +1899,15 @@ class TestRunTaskCancellation:
 
         # (a) The cancellation reaches run()'s caller — not a TaskOutcome
         # failure. This is the assertion the pre-fix adapter broke: it
-        # returned a CANCELLED result up the chain, the run completed as a
-        # normal step outcome, and the caller never learned it was
-        # cancelled.
+        # returned a CANCELLED result up the chain, the parent ran on past
+        # the cancelled delegation, and the caller never learned it was
+        # cancelled. The wait is bounded because the pre-fix behaviour in
+        # this scenario was worse than a wrong answer: after swallowing the
+        # cancellation the run parked forever inside ``_pipeline.run`` — an
+        # unbounded ``await task`` would turn a regression into a hung
+        # suite instead of this named failure.
+        done, _pending = await asyncio.wait({task}, timeout=10.0)
+        assert task in done, "the cancelled run task never surfaced within 10s"
         with pytest.raises(asyncio.CancelledError):
             await task
 

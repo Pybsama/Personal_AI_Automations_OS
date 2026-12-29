@@ -54,6 +54,13 @@ The capture-side honest limits (P-106) live here too:
   link resolving outside the workspace still hits the jail's
   fail-closed refusal, which *is* "never follow" for the dangerous
   direction.
+* **the open-time re-validation** — the ``os.lstat`` checks above are
+  advisory against a concurrent writer, so :func:`_read_bounded_bytes`
+  opens with ``O_NOFOLLOW | O_NONBLOCK`` and ``os.fstat``s the *descriptor*:
+  a target swapped for a symlink, FIFO, socket or directory after the
+  ``lstat`` is refused rather than followed or blocked on, and the read
+  stops at ``cap + 1`` bytes whatever size was reported. POSIX only; on
+  Windows neither flag exists and the ``lstat``-time checks stand alone.
 * **a per-path lock** — :func:`per_path_lock`, a keyed
   ``dict[resolved_path, threading.RLock]`` registry (the house
   sync-context idiom; no new dependency), held by the capture and apply

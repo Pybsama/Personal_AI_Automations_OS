@@ -189,6 +189,22 @@ class TestFacts:
         assert "status" in result.stdout
         assert "active" in result.stdout
 
+    def test_leading_dash_entity_without_separator_is_a_usage_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The other half of that promise: with no ``--`` the token is an
+        # option to Click, and the command refuses with a usage error before
+        # any runtime is built, rather than silently resolving a different
+        # (shorter) name.
+        def _fail_runtime(*args: object, **kwargs: object) -> object:
+            raise AssertionError("_build_runtime should not run for a usage error")
+
+        monkeypatch.setattr("paa.cli.main._build_runtime", _fail_runtime)
+        result = _invoke(["facts", "-Project", "Alpha"])
+        assert result.exit_code == 2
+        # Click writes usage errors to stderr (separate streams since 8.2).
+        assert "No such option" in result.stderr
+
     @pytest.mark.parametrize("tokens", [[""], ["   "], ["  ", ""]])
     def test_empty_and_whitespace_entity_prints_no_facts(
         self, paa_home: Path, monkeypatch: pytest.MonkeyPatch, tokens: list[str]
