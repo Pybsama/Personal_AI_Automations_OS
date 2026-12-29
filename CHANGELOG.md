@@ -37,6 +37,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `Runtime.close()` releases the sandbox backend: a backend exposing `aclose`/`close` (sync or
+  async) is closed before the database, contained to a `runtime.close_error` warning so it can
+  never block the rest of teardown (#349).
 
 ### Removed
 
