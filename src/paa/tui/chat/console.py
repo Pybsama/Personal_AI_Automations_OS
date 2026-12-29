@@ -318,13 +318,13 @@ class ConsoleService:
         db: RelationalBackend,
         home: Path | None,
         permission_mode: PermissionMode,
-        sandbox: Sandbox | None = None,
+        sandbox: Sandbox | None = None, allow_weak_isolation: bool = False,
     ) -> None:
         self._ledger = ledger
         self._db = db
         self._home = home
         self._permission_mode = permission_mode
-        self._sandbox = sandbox
+        self._sandbox, self._allow_weak_isolation = sandbox, allow_weak_isolation
 
     # -- the registry panel --------------------------------------------------
 
@@ -433,10 +433,10 @@ class ConsoleService:
     def _surface(self, *, allow_unverified: bool) -> ChatExtensionSurface:
         """The production extension surface, built per action.
 
-        The ``allow_unverified`` opt-in is the operator's word, never this
-        console's default: the screen passes ``True`` only after the
-        install confirmation names it, the same opt-in
-        ``paa skills install --allow-unverified`` asks for.
+        ``allow_unverified`` is the operator's word, never this console's
+        default: the screen passes ``True`` only after the install confirmation
+        names it. ``allow_weak_isolation`` (#313) is the console's flag too;
+        no consent phrase sets it, so a weak sandbox refuses at the smoke gate.
         """
         from paa.chat.extensions import ChatExtensionSurface
         from paa.validation.ast_scanner import AstSecurityScanner
@@ -448,7 +448,7 @@ class ConsoleService:
             sandbox=self._sandbox,
             scanner=AstSecurityScanner(),
             permission_mode=self._permission_mode,
-            allow_unverified=allow_unverified,
+            allow_unverified=allow_unverified, allow_weak_isolation=self._allow_weak_isolation,
         )
 
     async def discover(

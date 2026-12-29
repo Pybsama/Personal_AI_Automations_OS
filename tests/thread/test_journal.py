@@ -11,7 +11,9 @@ What is pinned here (the ADR-0046 pattern, instantiated for C7.5)
 * Phase inertness: all four live in ``_NO_PHASE_CHANGE``, none in
   ``_PHASE_MAP`` or ``TERMINAL_EVENTS`` — replay folds a thread-only
   history to the initial phase without raising, and an unrecognised
-  event does not abort the fold.
+  event does not abort the fold. (The fifth member, the #300 link row
+  ``THREAD_LINKED_TO_TASK``, is pinned the same way in
+  ``test_thread_task_link.py``, which keeps this file's goldens at four.)
 * Recovery: a thread-only lineage is ``SKIPPED_THREAD_LINEAGE`` — never
   requeued as task work, nothing written by the sweep — while a lineage
   mixing thread rows with task rows stays on the ordinary path.

@@ -27,7 +27,7 @@ confidence: high (scoped tests 36 passed, ruff clean, diff+code read; no full su
 ## 2. Claims audit
 | # | Implementer claim | Verified? | Evidence / finding |
 |---|---|---|---|
-| 1 | R-W1-001a/02 Runtime.build composition test exists and asserts same fake pair | YES | [VERIFIED tests/runtime/test_memory_creator.py:322-384] monkeypatches `_try_vector/_try_graph/_try_queue`, asserts `isinstance(sink, VectorEmbeddingSink)` + `sink._store is store` + `sink._embedder is embedder`; threads at [VERIFIED src/paa/runtime.py:334-336]. Reversal sound. |
+| 1 | R-W1-001a/02 Runtime.build composition test exists and asserts same fake pair | YES | [VERIFIED tests/runtime/test_memory_creator.py:322-384] monkeypatches `_try_vector/_try_graph/_try_queue`, asserts `isinstance(sink, VectorEmbeddingSink)` + `sink._store is store` + `sink._embedder is embedder`; threads at [VERIFIED src/paa/runtime.py:335-336]. Reversal sound. |
 | 2 | R-W1-001b/01 daemon drain test exists, seeds pending, polls to indexed | YES | [VERIFIED tests/daemon/test_drain_e2e.py:165-206] seeds via `add_fact`, attaches recording sink, `Daemon(..., ingestion_interval=0.02)`, `_wait_for(indexed, 5.0)`, asserts pending empty. |
 | 3 | R-W1-03 fakes record collection/texts, tests assert them | YES | [VERIFIED tests/memory/test_creator.py:245-278] `_FakeEmbedder.batches`, `_FakeVectorStore.collections` + `upsert->int` (matches real [VERIFIED src/paa/storage/vector/store.py:490]); asserts `["active_facts"]` + `[[statement]]` [VERIFIED tests/memory/test_creator.py:325,332]. Multi-fact asserts one batch [VERIFIED :~660]. |
 | 4 | R-W1-002 log honesty rename + backlog probe | YES | [VERIFIED src/paa/memory/creator.py:1243-1289] `pending`->`batch_size`, `backlog_remaining` boolean probe, LIMIT-1, docstring documents presence-not-count. |
@@ -55,7 +55,7 @@ Claims checked: 20 groups / 30 individual (17 docs citations counted separately)
 - Load (100x, concurrency): 105-backlog test proves drained-not-paginated (100+5). Concurrent double-drain: final state asserts pending empty + 2 indexed [VERIFIED tests/memory/test_creator.py:555-580]; `sum>=2` is weak but final-state assertion is strong. Waste (duplicate embed) is safe: point-id upsert is idempotent, acknowledged in IMPR-01 §6. No unbounded loop introduced (one batch/call).
 - Hostile input: No new untrusted input surface. `limit<=0` guard [VERIFIED src/paa/memory/creator.py:1253] defeats SQLite `LIMIT -1`. Unknown-id sink return leaves fact pending (pinned). Extractor caps untouched.
 - Operability: Rollback = revert `e966b68`/`5b8d6ee`; no migration, no config change. Observability improved (batch_size/backlog_remaining/batch_short). `backlog_remaining` boolean cannot distinguish 1 vs 4,900 — documented limitation, DO-LATER count API.
-- Reversal: Removing `vector_store=/embedder=` at runtime.py:334-336 fails #1; removing daemon drain fails #2; wrong collection/text fails #3 (fakes now record); ignoring `limit` fails #8; reverting any docs citation to old number re-fails blank test (old lines blank [VERIFIED IMPR-02 pre-fix run]). All reversal paths are genuine, not tautological.
+- Reversal: Removing `vector_store=/embedder=` at runtime.py:335-336 fails #1; removing daemon drain fails #2; wrong collection/text fails #3 (fakes now record); ignoring `limit` fails #8; reverting any docs citation to old number re-fails blank test (old lines blank [VERIFIED IMPR-02 pre-fix run]). All reversal paths are genuine, not tautological.
 
 ## 4. Findings
 ### R-W1-DELTA-01 [NIT] Stale docstring in `_build_memory_creator`
@@ -94,7 +94,7 @@ Claims checked: 20 groups / 30 individual (17 docs citations counted separately)
 | 3 | Loop-until-empty drain | Banned by brief; unbounded under large backlog | — | — | — | NOT-WORTH-IT (daemon cadence already drains) |
 
 ## 8. Cross-agent / cross-task interactions observed
-- None new. Delta is confined to T-001 memory wiring; no shared hotspots (`schema_sqlite/postgres.sql`, `pyproject.toml`, CI) touched [RAN git show --stat]. IMPR-02 flag on `component-interactions.md:223 runtime.py:387` and `overview.md:359/372` are pre-existing approximations for ORCH to schedule, not delta regressions.
+- None new. Delta is confined to T-001 memory wiring; no shared hotspots (`schema_sqlite/postgres.sql`, `pyproject.toml`, CI) touched [RAN git show --stat]. IMPR-02 flag on `component-interactions.md:223 runtime.py:388` and `overview.md:359/372` are pre-existing approximations for ORCH to schedule, not delta regressions.
 
 ## 9. What I could not verify
 - Full suite / full 80-test count: NOT RUN (scoped-checks rule §16). Scoped re-run only:

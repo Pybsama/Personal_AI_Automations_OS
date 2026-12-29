@@ -82,7 +82,7 @@ W3-REV-01's corrected count and the impl report.
   this script + `--child fresh ...` (:1173-1195).
 - The kill window is inside `tool.run()`:
   `_KillWindowTool.run` parks on `asyncio.Event().wait()`
-  (:766-795). The loop calls `tool.run` at src/paa/coder/loop.py:276,
+  (:766-795). The loop calls `tool.run` at src/paa/coder/loop.py:277,
   after `journal.before` (:255, PROPOSED durable) and before
   `journal.after` (:279-285) — so the crash lands mid-call in the only
   sense the ledger can observe. [VERIFIED src/paa/coder/loop.py:255,276]

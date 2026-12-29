@@ -125,7 +125,7 @@ def _wiring(
         home=home,
         permission_mode=PermissionMode.ASK,
         model=EchoChatModel(),
-        sandbox=SubprocessSandbox(),
+        sandbox=SubprocessSandbox(), allow_weak_isolation=True,  # PROCESS fixture; #313 opt-in
     )
     return ChatApp(wiring, start_on_console=start_on_console), wiring
 
