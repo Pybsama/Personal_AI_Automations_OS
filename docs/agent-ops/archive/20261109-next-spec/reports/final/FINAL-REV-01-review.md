@@ -23,7 +23,7 @@ Diff grep for `TODO|FIXME|XXX|HACK|print(|noqa:|type: ignore|cast(`: prints only
 - `src/paa/ledger/replay.py`: all 8 mapped to `_NO_PHASE_CHANGE` (ledger/replay.py:402-425) and to a `pass` arm in `apply_event` (replay.py:285-296) — phase-neutral, tier-fold excluded. No existing event's semantics changed (diff shows pure additions + comment).
 - `src/paa/ledger/store.py:368-388`: `scan(..., descending=False)` — default preserves ascending order; only call site needing newest-first (resume scan) opts in. Backward-compatible.
 - `src/paa/coder/workspace.py:55-61` `__all__` is exactly the ADR-0045 frozen surface (`Workspace`, `WorkspaceViolation`, `assert_inside_workspace`, `is_protected`, `resolve_workspace`).
-- `canonical_json` (`ledger/events.py:40`) byte-identical to base (diff touches only the appended blob section, `:256+`); sorted-keys/no-whitespace hash chain untouched [VERIFIED git diff events.py].
+- `canonical_json` (`ledger/events.py:41`) byte-identical to base (diff touches only the appended blob section, `:256+`); sorted-keys/no-whitespace hash chain untouched [VERIFIED git diff events.py].
 
 ## 4. Security — PASS
 
@@ -31,7 +31,7 @@ Diff grep for `TODO|FIXME|XXX|HACK|print(|noqa:|type: ignore|cast(`: prints only
 
 **Path traversal (work tools):** single jail in `src/paa/coder/workspace.py` — `resolve_workspace`/`assert_inside_workspace` canonicalise both sides (`expanduser().resolve()` after Windows pre-checks for drive-relative `^[A-Za-z]:(?![\\/])`, UNC `^(?:\\\\|//)`, NUL/control `[\x00-\x1f\x7f]`), containment via `Path.is_relative_to` (never string prefix). Protected paths (`.git` subtree, any-depth `.env*`, `PAA_HOME`) consulted **after** the jail, inside `Tool.run()`, non-overrideable. All of `fs_read_tools.py`, `fs_write_tools.py`, `shell_tools.py` (cwd=root, `shell_tools.py:349`), `git_tools.py` (fixed-argv `create_subprocess_exec`, no shell) import the one jail. `compute_persisted_intent` (journal.py:233+) hashes only the jailed resolved path and yields `None` intent on jail failure rather than raising a second gate.
 
-**Mandate `policy_version` forge surface:** `src/paa/api/app.py:324-353` — `_mandate_from_body` ignores any client-supplied policy version and stamps `policy_version=effective_policy_version(runtime.settings.policy)` server-side; `ValueError`→422, refused mandate→409 via `PaaError`. `runtime.py::submit` then refuses a mismatched `policy_version` (stale-policy) and non-explicit basis in strict/LOCKDOWN mode, recording `MANDATE_REFUSED` as its own hash-chained lineage before raising. Client asserts only requester + basis, as designed [VERIFIED api/app.py diff + mandate.py header].
+**Mandate `policy_version` forge surface:** `src/paa/api/app.py:330-359` — `_mandate_from_body` ignores any client-supplied policy version and stamps `policy_version=effective_policy_version(runtime.settings.policy)` server-side; `ValueError`→422, refused mandate→409 via `PaaError`. `runtime.py::submit` then refuses a mismatched `policy_version` (stale-policy) and non-explicit basis in strict/LOCKDOWN mode, recording `MANDATE_REFUSED` as its own hash-chained lineage before raising. Client asserts only requester + basis, as designed [VERIFIED api/app.py diff + mandate.py header].
 
 ## 5. Ledger invariant — PASS
 
@@ -50,7 +50,7 @@ No test deleted, skipped, xfailed, or loosened to pass.
 
 ## 7. Docs accuracy — PASS (spot-checked 5 cites + s1-report)
 
-`tests/conventions/test_docs_references.py` re-run by reviewer: **5/5 pass** [RAN → 5 dots]. Semantic spot-checks (exist + non-blank + right content): `ledger/recovery.py:282` `MODEL_ESCALATED` in `_CODER_EVENT_TYPES`; `coder/agent.py:236` `blob_store=get_blob_store(runtime.settings.storage)`; `coder/journal.py:207` shape-only preview renderer; `api/app.py:324` `_mandate_from_body` server stamp; `ledger/replay.py:402` `_NO_PHASE_CHANGE` 8-event block — all correct.
+`tests/conventions/test_docs_references.py` re-run by reviewer: **5/5 pass** [RAN → 5 dots]. Semantic spot-checks (exist + non-blank + right content): `ledger/recovery.py:283` `MODEL_ESCALATED` in `_CODER_EVENT_TYPES`; `coder/agent.py:236` `blob_store=get_blob_store(runtime.settings.storage)`; `coder/journal.py:209` shape-only preview renderer; `api/app.py:330` `_mandate_from_body` server stamp; `ledger/replay.py:402` `_NO_PHASE_CHANGE` 8-event block — all correct.
 
 **s1-report** (`docs/operations/2026-11-09-next-spec/s1-report.md`): 47/47 dry-run claim **reproduced by reviewer** [RAN `scripts/drill_kill_resume.py --dry-run` → `dry-run: all checks held`, 13-event ledger `v1 MANDATE_GRANTED … v13 TOOL_CALL_COMPLETED git_commit`, hash chain verifies, prompts mutating-only, pre/post hashes match]. Fixture pre-run red **reproduced** [RAN pristine copy `pytest test_calc.py` → `1 failed, 4 passed`, `test_divide_returns_fraction`]. `fix.patch` one-line `//`→`/`, applies to pristine copy and suite goes green (asserted by harness, re-observed in the dry-run output). Shell limitation honestly disclosed (pwsh absent, 0/2 bash children executed). Real-model rung declared NOT RUN with reproduction steps — honest.
 

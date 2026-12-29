@@ -927,3 +927,153 @@ def test_a_finding_is_immutable() -> None:
 
     with pytest.raises(FrozenInstanceError):
         finding.__setattr__("rule", "other")
+
+
+# ---------------------------------------------------------------------------
+# Issue #339: os process-spawning attribute coverage
+# ---------------------------------------------------------------------------
+
+_NEWLY_DENIED_OS_CALLS = (
+    "posix_spawn",
+    "posix_spawnp",
+    "startfile",
+    "execlpe",
+    "execvpe",
+    "spawnlpe",
+    "spawnvpe",
+)
+
+
+@pytest.mark.parametrize("func", _NEWLY_DENIED_OS_CALLS)
+def test_os_process_spawning_attribute_call_is_denied(func: str) -> None:
+    """Direct calls to every newly denied os.* process spawner are blocked (#339)."""
+    source = f"import os\nos.{func}('/bin/sh')\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    assert findings
+    assert any(f.severity is Severity.CRITICAL for f in findings)
+    assert any(f"os.{func}" in f.message for f in findings)
+
+
+@pytest.mark.parametrize("func", _NEWLY_DENIED_OS_CALLS)
+def test_os_process_spawning_from_import_and_alias_is_denied(func: str) -> None:
+    """from os import <spawner> as alias followed by a call is blocked (#339)."""
+    source = f"from os import {func} as run\nrun('/bin/sh')\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    by_rule = {f.rule: f for f in findings}
+    assert "denied_attribute_import" in by_rule
+    assert "denied_call" in by_rule
+    assert by_rule["denied_attribute_import"].severity is Severity.CRITICAL
+    assert by_rule["denied_call"].severity is Severity.CRITICAL
+    assert f"os.{func}" in by_rule["denied_attribute_import"].message
+    assert f"os.{func}" in by_rule["denied_call"].message
+
+
+def test_os_process_spawning_module_alias_is_denied() -> None:
+    """Module-level aliasing (import os as o; o.posix_spawn(...)) is blocked (#339)."""
+    source = "import os as o\no.posix_spawn('/bin/sh', ['sh'], {})\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    assert findings
+    assert any(f.severity is Severity.CRITICAL for f in findings)
+    assert any("os.posix_spawn" in f.message for f in findings)
+
+
+#: Every process-spawning attribute ``os`` has documented, on any platform:
+#: the eight ``exec*``, the eight ``spawn*`` plus ``spawnv_passfds``, the two
+#: ``posix_spawn*`` calls, ``startfile``, ``system`` and the ``fork`` pair.
+#: Pinned statically because a host that lacks one of them (``startfile``
+#: is Windows/macOS-only, ``spawnv_passfds`` needs a recent glibc) must still
+#: refuse it, and the host's own ``dir(os)`` cannot name what the host lacks.
+_EVERY_OS_PROCESS_SPAWNER: tuple[str, ...] = (
+    *(
+        f"{prefix}{suffix}"
+        for prefix in ("exec", "spawn")
+        for suffix in ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
+    ),
+    "spawnv_passfds",
+    "posix_spawn",
+    "posix_spawnp",
+    "startfile",
+    "system",
+    "fork",
+    "forkpty",
+)
+
+_OS_SPAWNER_PREFIXES: tuple[str, ...] = (
+    "exec",
+    "spawn",
+    "posix_spawn",
+    "fork",
+    "system",
+    "startfile",
+)
+
+
+def test_every_documented_os_spawner_is_in_the_default_policy() -> None:
+    """No ``os`` process spawner Python has documented is unlisted (#339)."""
+    listed = ast_scanner_module._DEFAULT_DENIED_ATTRIBUTES
+
+    missing = sorted(
+        f"os.{name}" for name in _EVERY_OS_PROCESS_SPAWNER if f"os.{name}" not in listed
+    )
+    assert not missing, f"unlisted os process spawners: {missing}"
+
+
+def test_every_os_spawner_the_interpreter_exposes_is_denied() -> None:
+    """The interpreter's own ``os`` surface, enumerated live.
+
+    A spawner this build exposes and the policy does not name is a hole,
+    and this fails the day a new one ships: a variant cannot slip in
+    unlisted, whichever names a hand-written list happens to carry.
+    """
+    import os
+
+    surface = sorted(
+        name for name in dir(os) if name.startswith(_OS_SPAWNER_PREFIXES)
+    )
+    # The enumeration must find the known family at all, or the empty
+    # intersection below would pass for the wrong reason.
+    assert {"system", "execv", "spawnv", "posix_spawn"} <= set(surface)
+    unlisted = [
+        name
+        for name in surface
+        if f"os.{name}" not in ast_scanner_module._DEFAULT_DENIED_ATTRIBUTES
+    ]
+    assert not unlisted, f"os spawners this interpreter exposes but the policy omits: {unlisted}"
+
+
+@pytest.mark.parametrize("func", _EVERY_OS_PROCESS_SPAWNER)
+def test_every_os_spawner_direct_call_is_denied(func: str) -> None:
+    """A direct call to any documented ``os`` spawner is a CRITICAL denial."""
+    source = f"import os\nos.{func}('/bin/sh')\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    denied = [f for f in findings if f.rule == "denied_call"]
+    assert denied, f"os.{func} is not denied: {[f.rule for f in findings]}"
+    assert denied[0].severity is Severity.CRITICAL
+    assert f"os.{func}" in denied[0].message
+
+
+def test_posixsubprocess_fork_exec_is_denied_in_every_form() -> None:
+    """``_posixsubprocess.fork_exec`` is the C entry point ``subprocess.Popen``
+    itself calls: denying ``subprocess`` and leaving it reachable is the
+    same spawn by another door (#339)."""
+    scanner = AstSecurityScanner()
+    direct = scanner.scan(
+        "import _posixsubprocess\n_posixsubprocess.fork_exec(['sh'], ['sh'], True)\n"
+    )
+    aliased = scanner.scan(
+        "from _posixsubprocess import fork_exec as fe\nfe(['sh'], ['sh'], True)\n"
+    )
+
+    assert "_posixsubprocess" in ast_scanner_module._DEFAULT_DENIED_MODULES
+    for findings in (direct, aliased):
+        assert any(f.severity is Severity.CRITICAL for f in findings), [
+            f.rule for f in findings
+        ]

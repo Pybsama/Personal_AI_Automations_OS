@@ -72,6 +72,7 @@ def _installer(db: Database, **over: Any) -> PackageInstaller:
         "scanner": AstSecurityScanner(),
         "sandbox": SubprocessSandbox(),
         "allow_unverified": True,
+        "allow_weak_isolation": True,
     }
     params.update(over)
     return PackageInstaller(db, **params)
@@ -807,6 +808,7 @@ class TestInstallerGates:
         installer = PackageInstaller(
             db,
             allow_unverified=True,
+            allow_weak_isolation=True,
             scanner=AstSecurityScanner(),
             sandbox=_Recording(),
         )
