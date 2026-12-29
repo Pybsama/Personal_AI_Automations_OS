@@ -244,3 +244,66 @@ __all__ += [
     "TaskHierarchyNodeView",
     "TaskHierarchyResponse",
 ]
+
+
+class InboxItemView(BaseModel):
+    """One centralized task-inbox row projected from the ledger (#382)."""
+
+    correlation_id: str
+    goal: str
+    status: str
+    active_role: str
+    owner_role: str
+    next_action: str
+    blockers: list[str]
+    open_questions: list[str]
+    todos: list[str]
+    is_terminal: bool
+    updated_at: str
+
+
+class InboxListResponse(BaseModel):
+    """Centralized task inbox listing (#382)."""
+
+    items: list[InboxItemView]
+    total: int
+
+
+class InboxRouteRequest(BaseModel):
+    """Operator question, todo, or status request to route (#382)."""
+
+    message: str = Field(min_length=1)
+    role: str | None = None
+
+
+class RouteDecisionView(BaseModel):
+    """Deterministic routing decision for an operator message (#382)."""
+
+    correlation_id: str
+    target_role: str
+    intent: str
+    rationale: str
+
+
+class InboxRouteResponse(BaseModel):
+    """Result of routing an operator message against a task inbox item (#382)."""
+
+    item: InboxItemView
+    decision: RouteDecisionView
+
+
+class InboxSwitchRequest(BaseModel):
+    """Explicit agent-role switch handoff request (#382)."""
+
+    to_role: str = Field(min_length=1)
+    reason: str | None = None
+
+
+__all__ += [
+    "InboxItemView",
+    "InboxListResponse",
+    "InboxRouteRequest",
+    "InboxRouteResponse",
+    "InboxSwitchRequest",
+    "RouteDecisionView",
+]
