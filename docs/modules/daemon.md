@@ -19,7 +19,7 @@ cooperative via an `asyncio.Event`.
 
 ## Internal implementation
 
-### Loops (`src/paa/daemon.py:174`–`:286`)
+### Loops (`src/paa/daemon.py:196`–`:286`)
 - **Dispatch** (0.5s interval): `claim_batch=4` messages from
   `StreamName.ORCHESTRATOR_CORE`; runs each via `runtime.run(cid)`; `ack` on
   success, `nack` on failure (`src/paa/daemon.py:203`). If `runtime.queue is None`, sleeps
