@@ -1003,3 +1003,77 @@ class TestWorkerBackendFact:
         assert result.ok, result
         assert result.telemetry["backend"] == "dryrun"
         assert result.telemetry["isolation_level"] == "NONE"
+
+
+class TestRouterPlaceholderAnswers:
+    """The router degrades on a placeholder model answer (issue #404).
+
+    ``minimal_instance_for_schema``'s own contract: its output is *valid, not
+    meaningful* — every string a placeholder. An echo/offline stand-in
+    returns exactly the ROUTE schema's minimal instance for a schema it never
+    really classifies, and the placeholder's first enum value (SIMPLE) rode
+    into the intake and downgraded the heuristic's modality — the regression
+    ``tests/cli/test_pipeline.py::TestRun`` caught: a commandless plan that
+    exhausted its retry budget on a goal the heuristic had classified
+    STANDARD. A placeholder is a model-that-cannot-answer: the degraded
+    path echoes the consult context's modality, never a classification.
+    """
+
+    async def test_the_placeholder_answer_degrades_to_the_deterministic_echo(
+        self,
+    ) -> None:
+        from paa.agents.reasoning import _ROUTE_SCHEMA
+        from paa.models.base import minimal_instance_for_schema
+
+        placeholder = minimal_instance_for_schema(_ROUTE_SCHEMA)
+        assert placeholder["modality"] == "SIMPLE", "the placeholder is the first enum value"
+        router = TaskRouter(model=ScriptedModel(placeholder), min_agents=2)
+        ctx = AgentContext(
+            correlation_id=uuid.uuid4(),
+            modality=ComplexityModality.STANDARD,
+            permission_mode=PermissionMode.AUTO,
+        )
+        message = AgentMessage(
+            task_id=uuid.uuid4(),
+            correlation_id=ctx.correlation_id,
+            sender="orchestrator",
+            recipient="router",
+            intent=MessageType.TASK_REQUEST,
+            payload={"goal": "write a greeting", "eligible_agents": ["worker", "critic"]},
+        )
+
+        result = await router.handle(message, ctx)
+
+        assert result.ok
+        assert result.value["source"] == "deterministic_degraded"
+        assert result.value["modality"] == "STANDARD", (
+            "a placeholder must not downgrade the heuristic's modality"
+        )
+
+    async def test_a_real_answer_still_classifies(self) -> None:
+        router = TaskRouter(
+            model=ScriptedModel(
+                {"modality": "COMPLEX", "sub_requests": ["left half", "right half"]}
+            ),
+            min_agents=2,
+        )
+        ctx = AgentContext(
+            correlation_id=uuid.uuid4(),
+            modality=ComplexityModality.STANDARD,
+            permission_mode=PermissionMode.AUTO,
+        )
+        message = AgentMessage(
+            task_id=uuid.uuid4(),
+            correlation_id=ctx.correlation_id,
+            sender="orchestrator",
+            recipient="router",
+            intent=MessageType.TASK_REQUEST,
+            payload={"goal": "rewrite the auth stack", "eligible_agents": ["worker", "critic"]},
+        )
+
+        result = await router.handle(message, ctx)
+
+        assert result.ok
+        assert result.value["source"] == "model"
+        assert result.value["modality"] == "COMPLEX"
+        assert result.value["sub_requests"] == ["left half", "right half"]

@@ -432,18 +432,25 @@ class TaskRouter(Agent):
     * With fewer than ``min_agents`` eligible, routing is overhead — there is
       no meaningful choice to make.
 
-    **Constructed, registered, and not yet invoked.** No in-tree caller names
-    this agent: the orchestrator dispatches stages explicitly and no
-    delegation targets ``router``, so the deterministic ``_classify``
-    heuristic is the only classifier that ever runs. Tuning ``_min_agents``
-    or the prompts below changes nothing until a call site is wired; the
-    runtime's construction site is the seam to add one at.
+    **Wired at intake (issue #404).** The call site this class used to
+    lack — its own docstring admitted "constructed, registered, and not
+    yet invoked" — is ``ChiefOrchestrator._route_request``: ``submit``
+    consults the router when the choice is real, journals its modality and
+    decomposition on the ``TASK_REQUESTED`` record before ``TASK_QUEUED``,
+    and fails open to the deterministic heuristic when this agent declines
+    or cannot answer. A caller who passes an explicit ``modality`` is
+    treated like one who names a target agent — the classification is
+    already made, so the router is not consulted.
 
-    When it *is* wired it uses an LLM rather than a small classifier. The
-    user's reasoning is right: a compact intent classifier sees the request
+    When it *is* consulted it uses an LLM rather than a small classifier.
+    The user's reasoning is right: a compact intent classifier sees the request
     string but not the surrounding project state, so it cannot tell "fix the
     login bug" (one file) from "fix the login bug" (an auth rewrite). A model
-    given the context packet can.
+    given the context packet can. The no-model and degraded paths below do
+    not classify at all — they echo the modality the consult context carried
+    (the heuristic's guess, by the orchestrator's construction) and only
+    decompose; the intake reads that echo as exactly what it is, a
+    pass-through, not a classification.
     """
 
     role = AgentRole.ROUTER
@@ -487,6 +494,35 @@ class TaskRouter(Agent):
                 correlation_id=ctx.correlation_id,
                 reason="request routing",
             )
+            # The model layer's own contract (``minimal_instance_for_schema``'s
+            # docstring): a structured answer that is exactly the schema's
+            # minimal instance is *valid, not meaningful* — every string a
+            # placeholder. That is the shape an echo/offline stand-in returns
+            # for a schema it never really classifies, and issue #404's
+            # regression: the placeholder's first enum value (SIMPLE) rode
+            # into the intake and downgraded the heuristic's STANDARD to a
+            # commandless plan. A placeholder is a model-that-cannot-answer,
+            # so it takes the degraded path: the deterministic echo of the
+            # consult context's modality, never a classification.
+            # Inline import on purpose — the ``_context_for`` precedent:
+            # this module's import block is pinned by a hundred-odd
+            # ``path:line`` citations, and the import runs once per route.
+            from paa.models.base import minimal_instance_for_schema
+
+            if routed == minimal_instance_for_schema(_ROUTE_SCHEMA):
+                log.info(
+                    "router.model_placeholder_answer",
+                    correlation_id=str(ctx.correlation_id),
+                )
+                return AgentResult.success(
+                    {
+                        "modality": ctx.modality.value,
+                        "sub_requests": self.decompose_deterministic(goal),
+                        "candidate_agents": candidates[:3],
+                        "source": "deterministic_degraded",
+                    },
+                    confidence=0.35,
+                )
             return AgentResult.success(
                 {
                     "modality": routed.get("modality", ctx.modality.value),

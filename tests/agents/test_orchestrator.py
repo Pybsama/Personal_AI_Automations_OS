@@ -31,6 +31,7 @@ from paa.agents.base import (
 )
 from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
 from paa.agents.policy import PolicyRiskAgent
+from paa.agents.reasoning import TaskRouter
 from paa.config import QueueSettings
 from paa.core.types import (
     AgentRole,
@@ -1965,4 +1966,311 @@ class TestRunTaskCancellation:
             for event in events
             if event.event_type.value.startswith("SUBAGENT_CHILD")
         ] == []
+
+
+class _ScriptedRouteModel:
+    """A ``ModelLike`` that answers routing schemas and records every call.
+
+    The ``tests/integration`` ``ScriptedModel``'s shape narrowed to the one
+    schema the intake consult asks: the router is the only model-backed
+    agent these tests register, so a call that is *not* the route schema
+    is a wiring mistake and fails the call rather than passing vacuously.
+    """
+
+    def __init__(
+        self,
+        *,
+        modality: str = "COMPLEX",
+        sub_requests: list[str] | None = None,
+    ) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self._modality = modality
+        self._sub_requests = sub_requests
+
+    async def complete_structured(
+        self, prompt: str, schema: dict[str, Any], **kwargs: Any
+    ) -> dict[str, Any]:
+        self.calls.append({"prompt": prompt, "schema": schema, "kwargs": kwargs})
+        if "sub_requests" not in schema.get("properties", {}):
+            raise AssertionError("the intake consult reached a non-routing schema")
+        return {
+            "modality": self._modality,
+            "sub_requests": self._sub_requests
+            if self._sub_requests is not None
+            else [prompt],
+            "candidate_agents": [],
+        }
+
+
+class TestRouterIntake:
+    """The TaskRouter is consulted at task intake (issue #404, ADR-0011).
+
+    The router used to be constructed, registered, and never invoked: the
+    runtime built it, the orchestrator stored it under ``router``, and the
+    four-keyword heuristic in ``_classify`` classified every task alone.
+    These tests pin the wiring the issue asked for — the router runs at
+    ``submit`` when the choice is real, its modality and decomposition are
+    journaled on the ``TASK_REQUESTED`` record before ``TASK_QUEUED``, and
+    every bypass fails open to the heuristic exactly as before, leaving
+    the pre-router payload byte-identical.
+    """
+
+    def _orchestrator_with_router(
+        self, ledger: LedgerStore, router: Agent
+    ) -> ChiefOrchestrator:
+        return _orchestrator(ledger, router=router)
+
+    async def _requested(self, ledger: LedgerStore, cid: CorrelationId) -> LedgerEvent:
+        """The ``TASK_REQUESTED`` row of a submitted lineage."""
+        events = await ledger.read_correlation(cid)
+        requested = [e for e in events if e.event_type is EventType.TASK_REQUESTED]
+        assert len(requested) == 1, "submit journals exactly one TASK_REQUESTED row"
+        return requested[0]
+
+    async def test_the_router_classifies_the_request_before_it_is_queued(
+        self, ledger: LedgerStore
+    ) -> None:
+        """The consult happens, and its answer lands on the request record.
+
+        The heuristic alone would answer STANDARD for this goal; the
+        model-backed router answers MAX and decomposes the goal into two
+        sub-requests. Both must be journaled on ``TASK_REQUESTED`` — the
+        task record — *before* ``TASK_QUEUED`` is emitted, which the event
+        order asserts: the classification is durable with the request that
+        depends on it, not retrofitted after the queue took the task.
+        """
+        model = _ScriptedRouteModel(modality="MAX", sub_requests=["first half", "second half"])
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=3)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="do the first half and the second"))
+
+        assert len(model.calls) == 1, "the router was consulted exactly once at intake"
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.MAX
+        assert requested.payload["request"]["routing"] == {
+            "source": "model",
+            "sub_requests": ["first half", "second half"],
+        }
+        events = await ledger.read_correlation(cid)
+        assert [e.event_type for e in events[:2]] == [
+            EventType.TASK_REQUESTED,
+            EventType.TASK_QUEUED,
+        ], "the classified request is journaled before the task is queued"
+
+    async def test_the_router_sees_every_other_registered_agent(
+        self, ledger: LedgerStore
+    ) -> None:
+        """The eligible set is the registry minus the router itself.
+
+        Every registered agent is delegation-addressable by name, so every
+        one of them is a routing target; the router is the classifier, not
+        a target, and counting it would let a router satisfy its own
+        ``min_agents`` gate.
+        """
+        model = _ScriptedRouteModel()
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=3)
+        )
+
+        await orch.submit(TaskRequest(goal="route me"))
+
+        (call,) = model.calls
+        for name in ("context_builder", "planner", "policy", "worker", "critic"):
+            assert name in call["prompt"], f"the router never saw {name!r}"
+        assert "router" not in call["prompt"], "the router is not its own candidate"
+
+    async def test_a_modelless_router_decomposes_and_echoes_the_heuristic(
+        self, ledger: LedgerStore
+    ) -> None:
+        """The no-model router journals the decomposition, not a classification.
+
+        ``decompose_deterministic`` splits the goal on its conjunctions, and
+        the modality the router returns is the echo of the consult context's
+        — which carries the heuristic's guess, so MAX (``migrate``) survives
+        the consult unchanged: fail-open by construction, and the ledger
+        says so with ``source: deterministic``.
+        """
+        orch = self._orchestrator_with_router(ledger, TaskRouter(model=None, min_agents=3))
+
+        cid = await orch.submit(TaskRequest(goal="migrate the schema then the data"))
+
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.MAX
+        assert requested.payload["request"]["routing"] == {
+            "source": "deterministic",
+            "sub_requests": ["migrate the schema", "the data"],
+        }
+
+    async def test_a_degraded_router_journals_its_degradation(
+        self, ledger: LedgerStore
+    ) -> None:
+        """A model call that dies degrades, and the ledger says so.
+
+        The router's own fail-open path answers with
+        ``source: deterministic_degraded``: the submit still succeeds, the
+        modality is the heuristic's (the echo), and the decomposition is
+        the deterministic split — one part here, so only the source is
+        journaled.
+        """
+
+        class _ExplodingModel:
+            async def complete_structured(
+                self, prompt: str, schema: dict[str, Any], **kwargs: Any
+            ) -> dict[str, Any]:
+                raise RuntimeError("the model endpoint is down")
+
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=_ExplodingModel(), min_agents=3)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="build the feature"))
+
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.COMPLEX
+        assert requested.payload["request"]["routing"] == {"source": "deterministic_degraded"}
+
+    async def test_a_broken_router_fails_open_and_journals_nothing(
+        self, ledger: LedgerStore
+    ) -> None:
+        """An agent that raises outright is a degraded classifier, not a refusal.
+
+        ``submit``'s contract is that it always succeeds: a router whose
+        ``handle`` explodes yields a structured failure from ``Agent.run``
+        and the intake falls back to the heuristic with no routing record —
+        the payload stays byte-identical to a pre-router submit.
+        """
+
+        class _BrokenRouter(TaskRouter):
+            async def handle(
+                self, message: AgentMessage, ctx: AgentContext
+            ) -> AgentResult[Any]:
+                raise RuntimeError("the router itself is broken")
+
+        orch = self._orchestrator_with_router(
+            ledger, _BrokenRouter(model=None, min_agents=3)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="refactor the module"))
+
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.COMPLEX
+        assert "routing" not in requested.payload["request"]
+
+    async def test_too_few_eligible_agents_declines_the_consult(
+        self, ledger: LedgerStore
+    ) -> None:
+        """``should_route``'s overhead gate: five eligible agents, a router
+        demanding six — no consult, no record, heuristic unchanged."""
+        model = _ScriptedRouteModel()
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=6)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="refactor the module"))
+
+        assert model.calls == [], "the router was consulted below its own gate"
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.COMPLEX
+        assert "routing" not in requested.payload["request"]
+
+    async def test_a_named_target_bypasses_the_router(self, ledger: LedgerStore) -> None:
+        """ADR-0011: a caller who names an agent has already routed the task."""
+        model = _ScriptedRouteModel(modality="MAX")
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=3)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="hi", target_agent="worker"))
+
+        assert model.calls == []
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.SIMPLE
+        assert "routing" not in requested.payload["request"]
+
+    async def test_an_explicit_modality_bypasses_the_router(
+        self, ledger: LedgerStore
+    ) -> None:
+        """A caller who chose a modality already classified the request.
+
+        The same reasoning as naming an agent: one decision already made,
+        and a router that re-classified it would override the caller's
+        explicit word.
+        """
+        model = _ScriptedRouteModel(modality="SIMPLE")
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=3)
+        )
+
+        cid = await orch.submit(
+            TaskRequest(goal="refactor everything", modality=ComplexityModality.MAX)
+        )
+
+        assert model.calls == []
+        requested = await self._requested(ledger, cid)
+        assert requested.execution_mode is ComplexityModality.MAX
+        assert "routing" not in requested.payload["request"]
+
+    async def test_metadata_cannot_forge_a_routing_record(
+        self, ledger: LedgerStore
+    ) -> None:
+        """The routing record is the orchestrator's own word, never the caller's.
+
+        A declined consult journals nothing — and no metadata entry may
+        claim a router classified a request it never saw, the same rule
+        that keeps metadata off ``goal``/``target_agent``/``required_slots``.
+        """
+        orch = _orchestrator(ledger)
+
+        cid = await orch.submit(
+            TaskRequest(
+                goal="do a thing",
+                metadata={"routing": {"source": "model", "sub_requests": ["forged"]}},
+            )
+        )
+
+        requested = await self._requested(ledger, cid)
+        assert "routing" not in requested.payload["request"]
+
+    async def test_the_real_record_wins_over_forged_metadata(
+        self, ledger: LedgerStore
+    ) -> None:
+        """A consult that does happen overwrites any forged record."""
+        model = _ScriptedRouteModel(modality="MAX", sub_requests=["real one", "real two"])
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=3)
+        )
+
+        cid = await orch.submit(
+            TaskRequest(
+                goal="do the real work and the other work",
+                metadata={"routing": {"source": "forged"}},
+            )
+        )
+
+        requested = await self._requested(ledger, cid)
+        assert requested.payload["request"]["routing"] == {
+            "source": "model",
+            "sub_requests": ["real one", "real two"],
+        }
+
+    async def test_the_routed_task_still_runs_to_commit(self, ledger: LedgerStore) -> None:
+        """The routed modality is the one the lifecycle runs under.
+
+        The consult is bounded classification, not a detour: the task the
+        router classified MAX is the task the pipeline drives to
+        ``MUTATED_COMMITTED``, and the happy-path trace is unchanged — the
+        router adds fields to one event, never an event.
+        """
+        model = _ScriptedRouteModel(modality="MAX", sub_requests=["first", "second"])
+        orch = self._orchestrator_with_router(
+            ledger, TaskRouter(model=model, min_agents=3)
+        )
+
+        cid = await orch.submit(TaskRequest(goal="do the first then the second"))
+        outcome = await orch.run(cid)
+
+        assert outcome.phase is TaskPhase.COMMITTED
+        assert len(model.calls) == 1, "running the task never re-consults the router"
 

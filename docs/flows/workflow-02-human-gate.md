@@ -46,8 +46,8 @@ The `TaskProjection.phase` becomes `AWAITING_HUMAN`; `is_resumable` is
 ## Clearing the gate (external only)
 
 `ChiefOrchestrator.clear_human_gate(cid, approved, resume_phase=None,
-note=None)` (`src/paa/agents/orchestrator.py:1225`):
-1. `project()`; raises `PaaError` if phase is not `AWAITING_HUMAN` (`src/paa/agents/orchestrator.py:1284`).
+note=None)` (`src/paa/agents/orchestrator.py:1338`):
+1. `project()`; raises `PaaError` if phase is not `AWAITING_HUMAN` (`src/paa/agents/orchestrator.py:1241`).
 2. Emit `HUMAN_GATE_CLEARED` (approved) or `HUMAN_GATE_REJECTED` (rejected)
    with `{resume_phase, note, gate, gate_role}` (`src/paa/agents/orchestrator.py:1306`).
 3. Re-project the lineage: an approved clear resumes at `resume_phase`
@@ -62,7 +62,7 @@ note=None)` (`src/paa/agents/orchestrator.py:1225`):
    already drives the lineage — and non-fatal on enqueue failure: the ledger
    already holds the ruling, and the next boot sweep re-derives the message.
 
-**Nothing in the automated path can clear its own gate** (`src/paa/agents/orchestrator.py:1225`)
+**Nothing in the automated path can clear its own gate** (`src/paa/agents/orchestrator.py:1338`)
 — a crash is never interpreted as consent (`ledger/replay.py:62`).
 
 Caveat: **a queue-less topology gets no auto-resume**. With no queue backend
@@ -140,8 +140,8 @@ sequenceDiagram
 |---|---|---|
 | Gate cleared on non-parked task | `PaaError` "task is not awaiting human attestation" → API 409 | `src/paa/agents/orchestrator.py:1284`, `api/app.py:293` |
 | Recovery encounters AWAITING_HUMAN | `PARKED_HUMAN`; left across restart | `recovery.py:1157` |
-| Automated path tries to clear | Not possible — no internal caller | `src/paa/agents/orchestrator.py:1225` |
-| Re-queue after a clear fails | Logged (`orchestrator.gate_requeue_failed`), non-fatal; the release is durable and the next boot sweep re-derives the message | `src/paa/agents/orchestrator.py:1404` |
+| Automated path tries to clear | Not possible — no internal caller | `src/paa/agents/orchestrator.py:1338` |
+| Re-queue after a clear fails | Logged (`orchestrator.gate_requeue_failed`), non-fatal; the release is durable and the next boot sweep re-derives the message | `src/paa/agents/orchestrator.py:1361` |
 
 ## Persistence
 

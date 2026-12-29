@@ -165,7 +165,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   the two journal appends → **resume** (journal the pair again; the mid-state surfaces as
   digest-undecided, never dropped); dispatch crash between run and ack → **resume** the
   delivery and no-op the work (zero new ledger rows; `run()` answers the terminal projection,
-  `src/paa/agents/orchestrator.py:625`); daemon restart over a drained backlog → **refuse**
+  `src/paa/agents/orchestrator.py:738`); daemon restart over a drained backlog → **refuse**
   (processed rows are never resurrected); a crash-stranded claim → **resume** (redone exactly
   once).
 - **Residual gaps + owners:** the production ambient producer does not exist (D-008): nothing
