@@ -178,6 +178,7 @@ class AcpClient:
         *,
         policy: ToolPermissionPolicy,
         ledger: LedgerStore | None = None,
+        correlation_id: uuid.UUID | None = None,
     ) -> None:
         self._command = tuple(command)
         self._policy = policy
@@ -186,6 +187,9 @@ class AcpClient:
         # one, because an unjournalled mediation is exactly the quiet
         # unrecorded action this front exists to prevent.
         self._ledger = ledger
+        # Optional parent lineage to correlate mediated tool-call events with.
+        # ``None`` preserves the fresh per-call UUID fallback.
+        self._correlation_id = correlation_id
         self._session: SandboxSession | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._request_tasks: set[asyncio.Task[None]] = set()
@@ -845,16 +849,35 @@ class AcpClient:
             result["_meta"] = meta
         return result_response(request_id, result)
 
+    @property
+    def correlation_id(self) -> uuid.UUID | None:
+        """The parent ledger lineage correlated with mediated calls, if set."""
+        return self._correlation_id
+
+    def bind_correlation_id(self, correlation_id: uuid.UUID) -> None:
+        """Attach the spawning invocation's correlation lineage before mediation."""
+        if self._correlation_id is not None and self._correlation_id != correlation_id:
+            raise RuntimeError(
+                f"AcpClient correlation_id already bound to {self._correlation_id}; "
+                f"refusing to rebind to {correlation_id}"
+            )
+        self._correlation_id = correlation_id
+
     def _journal_for(self, ctx: ToolCtx) -> LedgerToolJournal | None:
         """The per-call journal, when a ledger was wired.
 
-        The lineage is fresh per call (uuid) — the MCP server's audit shape:
-        tool-call vocabulary only, so the boot sweep's coder-only exemption
-        holds and no row ever shares a chat session's lineage.
+        When a parent ``correlation_id`` was supplied (directly or bound by an
+        adapter), mediated permission asks and file reads append to that
+        lineage so a single ledger query covers the whole ACP run; each call
+        still carries a freshly minted ``call_id`` in its discriminator. When
+        omitted, a fresh per-call UUID lineage is minted as before.
         """
         if self._ledger is None:
             return None
-        return LedgerToolJournal(self._ledger, uuid.uuid4())
+        lineage = (
+            self._correlation_id if self._correlation_id is not None else uuid.uuid4()
+        )
+        return LedgerToolJournal(self._ledger, lineage)
 
     async def load_session(
         self, session_id: str, *, timeout_seconds: float = _DEFAULT_TIMEOUT
