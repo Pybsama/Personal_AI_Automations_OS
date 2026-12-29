@@ -130,6 +130,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
   `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
   ignored there (#353).
+- In `paa tui` chat, a `/naming` switch no longer drops the workspace work and task doors: the
+  rebuilt wiring now carries every field the switch does not change (the sandbox and the
+  `allow_weak_isolation` opt-in included), as a `/model` switch already did, so a new field
+  can no longer be lost on either switch (#427).
 
 ### Removed
 
