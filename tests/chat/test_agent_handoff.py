@@ -291,6 +291,7 @@ class _StubChatHost:
 
 class TestAgentCommand:
     async def test_usage_without_prompt(self, ledger, tmp_path) -> None:
+        pytest.importorskip("textual")
         from paa.tui.chat.app import ChatApp
 
         host: Any = _StubChatHost(work_tools=None, coder_model=None, session_id=uuid.uuid4())
@@ -300,6 +301,7 @@ class TestAgentCommand:
         assert "no workspace bound" in host.lines[0]
 
     async def test_refuses_without_workspace(self) -> None:
+        pytest.importorskip("textual")
         from paa.tui.chat.app import ChatApp
 
         host: Any = _StubChatHost(
@@ -312,6 +314,7 @@ class TestAgentCommand:
         assert "requires a workspace" in host.lines[0]
 
     async def test_refuses_without_coder_model(self, ledger, tmp_path) -> None:
+        pytest.importorskip("textual")
         from paa.tui.chat.app import ChatApp
 
         door = ChatWorkTools(
@@ -325,6 +328,7 @@ class TestAgentCommand:
         assert "no tool-calling model" in host.lines[0]
 
     async def test_refuses_without_session_id(self, ledger, tmp_path) -> None:
+        pytest.importorskip("textual")
         from paa.tui.chat.app import ChatApp
         from paa.tui.chat.errors import SESSION_STARTING_NOTE
 
@@ -344,6 +348,7 @@ class TestAgentCommand:
     async def test_happy_path_renders_result_and_logs_journal(
         self, ledger, tmp_path
     ) -> None:
+        pytest.importorskip("textual")
         from paa.tui.chat.app import ChatApp
 
         door = ChatWorkTools(
