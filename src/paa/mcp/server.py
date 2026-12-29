@@ -475,6 +475,7 @@ class MCPServer:
         mcp_settings: MCPSettings | None = None,
         expected_token: str | None = None,
         mandate_capabilities: frozenset[Capability] | None = None,
+        transport: str = "stdio",
     ) -> None:
         self._chat = chat
         self._ledger = ledger
@@ -492,15 +493,17 @@ class MCPServer:
         self._policy_profile = policy_profile
         self._mcp_settings = mcp_settings if mcp_settings is not None else MCPSettings()
         self._expected_token = expected_token
+        self._transport = transport.strip().lower()
+        self._enforce_transport_auth()
         # The mandate seam (P2/P4): ``None`` imposes no constraint — the same
         # "tighten-only, absent means unconstrained" semantics
         # :func:`compute_grants` states.
         self._mandate_capabilities = mandate_capabilities
-        # The bundle facade needs a chat model only to satisfy its constructor
-        # (a bundle consult never thinks); the deterministic seam keeps the
-        # offline demo offline.
+        # Deterministic seam for context-bundle facade (never calls the model).
         self._bundle_model: ChatModel = build_chat_model(chat_settings)
         self._initialized = False
+        self._auth_refusals_journaled: dict[tuple[str, str], int] = {}
+        self._auth_refusal_overflow_suppressed: int = 0
 
     # -- construction ------------------------------------------------------
 
@@ -511,6 +514,7 @@ class MCPServer:
         *,
         mcp_settings: MCPSettings | None = None,
         expected_token: str | None = None,
+        transport: str = "stdio",
     ) -> MCPServer:
         """Wire the server off a built runtime, the way the CLI builds it.
 
@@ -540,6 +544,7 @@ class MCPServer:
             policy_profile=runtime.settings.policy.profile,
             mcp_settings=mcp_settings or runtime.settings.mcp,
             expected_token=expected_token,
+            transport=transport,
         )
 
     # -- transport ---------------------------------------------------------
@@ -552,6 +557,7 @@ class MCPServer:
         reply and the loop continues, exactly the resilience contract the
         client adapter states for its own read side.
         """
+        self._enforce_transport_auth()
         while True:
             payload = await read_frame(reader)
             if payload is None:
@@ -699,19 +705,34 @@ class MCPServer:
             ),
         }
 
+    def _enforce_transport_auth(self) -> None:
+        """Fail closed: non-stdio transports must never run without an auth token."""
+        if self._transport != "stdio" and not (
+            self._expected_token and self._expected_token.strip()
+        ):
+            # The remediation hint names the env var THIS instance consults
+            # (``--token-env`` / ``MCPSettings.token_env``) rather than a
+            # hardcoded default: a deployment that renamed the variable
+            # would otherwise be told to set an env var nothing reads.
+            raise PaaError(
+                f"MCP transport {self._transport!r} requires an auth token "
+                f"(configure {self._mcp_settings.token_env} or pass "
+                "expected_token); only 'stdio' may run unauthenticated using "
+                "the spawn pipe as its trust boundary",
+            )
+
     def _token_required(self) -> bool:
-        """Auth is on iff a token was configured at startup."""
-        return bool(self._expected_token)
+        """Auth is on for non-stdio transports and whenever a token was configured."""
+        return self._transport != "stdio" or bool(self._expected_token)
 
     async def _journal_auth_refusal(self, method: str, reason: str) -> None:
-        """One refusal, one lineage — the mandate-refusal pattern.
+        """One refusal per ``(method, reason)`` per connection, bounded (#346).
 
-        ``POLICY_BLOCKED`` is a terminal verdict, so a refusal lineage is
-        terminal by construction (the sweep marks it ``ALREADY_TERMINAL`` and
-        never re-queues it). The payload names the method and a bounded
-        reason; it never names a token — there is no token value anywhere in
-        this server's payloads, only the env-var *name* in config.
+        Repeated probes are counted by :func:`_allow_auth_refusal_journal`.
         """
+        bounded_method, bounded_reason = method[:_MAX_REASON_CHARS], reason[:_MAX_REASON_CHARS]
+        if not _allow_auth_refusal_journal(self, bounded_method, bounded_reason):
+            return
         refusal_id = uuid.uuid4()
         await self._ledger.append(
             LedgerEvent.create(
@@ -723,8 +744,8 @@ class MCPServer:
                 payload={
                     "v": 1,
                     "surface": "mcp",
-                    "method": method,
-                    "reason": reason[:_MAX_REASON_CHARS],
+                    "method": bounded_method,
+                    "reason": bounded_reason,
                     "authenticated": False,
                     # T-005 (ADR-0056): whether the decision came from a
                     # deterministic rule — here, always. The three profile
@@ -744,6 +765,7 @@ class MCPServer:
                 },
             )
         )
+        self._auth_refusals_journaled[(bounded_method, bounded_reason)] = 0
 
     # -- tools/call --------------------------------------------------------
 
@@ -1372,3 +1394,47 @@ def _tool_result(payload: dict[str, Any], *, ok: bool) -> dict[str, Any]:
         "structuredContent": payload,
         "isError": not ok,
     }
+
+
+#: Per-connection ceiling on distinct ``(method, reason)`` auth-refusal rows
+#: appended to ``system_state_ledger``. Prevents both repeat probing of the
+#: same method/reason and arbitrary unknown-method spray before ``initialize``
+#: from flooding the ledger or growing the in-process dedup table (#346).
+_MAX_AUTH_REFUSALS_PER_CONNECTION: Final = 16
+
+
+def _allow_auth_refusal_journal(
+    server: MCPServer, bounded_method: str, bounded_reason: str
+) -> bool:
+    """Return True iff this ``(method, reason)`` refusal should append a ledger row.
+
+    ``POLICY_BLOCKED`` is a terminal verdict, so repeated failures or unknown
+    method spray before ``initialize`` must not flood ``system_state_ledger``
+    or grow memory unboundedly (#346). Repeated suppressions are counted and
+    logged at warning level on the first repeat and every 100th thereafter.
+    """
+    key = (bounded_method, bounded_reason)
+    if key in server._auth_refusals_journaled:
+        count = server._auth_refusals_journaled[key] + 1
+        server._auth_refusals_journaled[key] = count
+        if count == 1 or count % 100 == 0:
+            log.warning(
+                "mcp_server.auth_refusal_suppressed",
+                method=redact(bounded_method),
+                reason=bounded_reason,
+                suppressed_count=count,
+            )
+        return False
+    if len(server._auth_refusals_journaled) >= _MAX_AUTH_REFUSALS_PER_CONNECTION:
+        server._auth_refusal_overflow_suppressed += 1
+        count = server._auth_refusal_overflow_suppressed
+        if count == 1 or count % 100 == 0:
+            log.warning(
+                "mcp_server.auth_refusal_suppressed",
+                method=redact(bounded_method),
+                reason=bounded_reason,
+                suppressed_count=count,
+                overflow=True,
+            )
+        return False
+    return True

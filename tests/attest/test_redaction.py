@@ -571,12 +571,26 @@ class TestEvidenceFileRedaction:
         stored blob's digest changes with them, and the observed row that
         cited the original digest follows the bytes the bundle actually
         carries — disclosed, not quietly swapped."""
+        from paa.ledger.events import canonical_json
+
         record = tmp_path / "flight.jsonl"
-        record.write_text(
-            json.dumps({"kind": "tool_result", "argv": ["echo"]}) + "\n"
-            f"output key={CANARY}\n",
-            encoding="utf-8",
-        )
+        ev = {
+            "schema": "paa-record/1",
+            "seq": 0,
+            "at": "2026-12-28T00:00:00+00:00",
+            "kind": "tool_result",
+            "data": {
+                "tool": "bash",
+                "argv": ["echo", "ok"],
+                "ok": True,
+                "executed": True,
+                "exit_code": 0,
+                "note": f"output key={CANARY}",
+            },
+            "prev": "genesis",
+        }
+        ev["sha256"] = hashlib.sha256(canonical_json(ev).encode("utf-8")).hexdigest()
+        record.write_text(json.dumps(ev) + "\n", encoding="utf-8")
         original_digest = hashlib.sha256(record.read_bytes()).hexdigest()
 
         result = _build(
@@ -592,6 +606,7 @@ class TestEvidenceFileRedaction:
                     "command": ["echo", "ok"],
                     "evidence_sha256": original_digest,
                     "exit_code": 0,
+                    "state": "tool_executed",
                 }
             ],
         )

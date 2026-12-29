@@ -1,7 +1,7 @@
 <!-- ORCH-DIGEST:START -->
 agent: DOCS-README-01 | scope: docs/README.md index only | status: PARTIAL (README work complete + own refs lock-clean; lock-green blocked by post-SUMMARY operator rename outside write-set)
 indexed: docs/README.md 168 lines (was 158); +memory post-run bullet; +runtime/glossary; +memory-polish/plans-and-audits; +RFC pair honest pair; +run folder SUMMARY/ledger/gates; fixed 5 stale path:line + VISION link + ADR counts + E coverage/baseline
-findings: lock FAIL after 2 identical scoped runs — 3 blank-line refs in docs/plans/archive/w6-w7-w9-legacy-copy.md (cas.py:62, api/app.py:42, conftest.py:55) — pre-existing after commit 15f67e3 renamed docs/plans→docs/plans and audits (out of exclusion scope); docs/README.md own 9 refs all pass in isolation (verified)
+findings: lock FAIL after 2 identical scoped runs — 3 blank-line refs in docs/plans/archive/w6-w7-w9-legacy-copy.md (cas.py:62, api/app.py:44, conftest.py:55) — pre-existing after commit 15f67e3 renamed docs/plans→docs/plans and audits (out of exclusion scope); docs/README.md own 9 refs all pass in isolation (verified)
 blockers_major_open: none in write-set; DEFERRED-DEPENDENCY: w6-w7-w9 3 refs (owner of plans-and-audits/lock-exclusion to fix; see §3)
 code_commits: this report's docs-commit hash (see §5) | report_commit: this file's commit hash (see §5)
 tests_added_or_strengthened: none (docs index only)
@@ -61,11 +61,11 @@ Self-review of diff: re-read edits from scratch — 5 line-number changes + VISI
 ```
 FAILED tests/conventions/test_docs_references.py::test_every_referenced_line_is_not_blank
 docs/plans/archive/w6-w7-w9-legacy-copy.md:73: 'src/paa/storage/coldlake/cas.py:62' — blank
-docs/plans/archive/w6-w7-w9-legacy-copy.md:76: 'api/app.py:42' — blank
+docs/plans/archive/w6-w7-w9-legacy-copy.md:76: 'api/app.py:44' — blank
 docs/plans/archive/w6-w7-w9-legacy-copy.md:136: 'tests/storage/conftest.py:55' — blank
 ```
 
-Cause (pre-existing, outside write-set): commit `15f67e3` (operator, after SUMMARY head `a05c08a`) renamed `docs/plans/` → `docs/plans and audits/` (plus deleted `docs/VISION.md`, renames at 0-line change). The lock excludes only `docs/plans/` (`test_docs_references.py:115-120` prefix match), so the renamed dir fell into scope and its 3 rotted refs surfaced. Targets verified blank independently (`cas.py:62`, `api/app.py:42`, `conftest.py:55` all empty). Previous green (SUMMARY §5, IMPR-01 §5: 5 passed) predates the rename. This agent may not edit `w6-w7-w9.md` or the lock exclusions (both outside WRITE-SET) — **DEFERRED-DEPENDENCY** for the owner of `docs/plans and audits/` / ORCH: either fix the 3 refs in `w6-w7-w9.md` (read-target correction) or extend the exclusion list with a stated reason. The README's own "in scope" note for those files is accurate post-rename and documents this; removing the note would not change scope (scope is file-based).
+Cause (pre-existing, outside write-set): commit `15f67e3` (operator, after SUMMARY head `a05c08a`) renamed `docs/plans/` → `docs/plans and audits/` (plus deleted `docs/VISION.md`, renames at 0-line change). The lock excludes only `docs/plans/` (`test_docs_references.py:115-120` prefix match), so the renamed dir fell into scope and its 3 rotted refs surfaced. Targets verified blank independently (`cas.py:62`, `api/app.py:44`, `conftest.py:55` all empty). Previous green (SUMMARY §5, IMPR-01 §5: 5 passed) predates the rename. This agent may not edit `w6-w7-w9.md` or the lock exclusions (both outside WRITE-SET) — **DEFERRED-DEPENDENCY** for the owner of `docs/plans and audits/` / ORCH: either fix the 3 refs in `w6-w7-w9.md` (read-target correction) or extend the exclusion list with a stated reason. The README's own "in scope" note for those files is accurate post-rename and documents this; removing the note would not change scope (scope is file-based).
 
 Own-refs isolation [RAN python import of `test_docs_references`, filtered to `docs/README.md` → 9 refs, violations `[None]*9`]. Ruff N/A (markdown only, per brief). Long-run test: source = read-target correction at the copy (decorator lines match the author's original submit/doctor convention); load 100x = no runtime change (docs strings only); hostile input = no new SQL/LIKE surface, no secrets; operability = README now points at live paths (VISION root, RFC honesty header, runbook anchor); reversal = breaking any one of the 9 README refs turns the isolation check red (missing/blank), and the full lock goes red on w6-w7-w9 regardless of this task until the DEFERRED item lands.
 

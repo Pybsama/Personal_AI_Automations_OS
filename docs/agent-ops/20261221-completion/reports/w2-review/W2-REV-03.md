@@ -187,7 +187,7 @@ Commit touches only README/docs/CODE_MAP/COMMS(+28 appended lines)/
 | anchor | target line read | verdict |
 |---|---|---|
 | `src/paa/runtime.py:148` | `class RouterModelAdapter:` | ✓ |
-| `src/paa/agents/orchestrator.py:2713` | `def _attested_usage_steps(` | ✓ |
+| `src/paa/agents/orchestrator.py:2714` | `def _attested_usage_steps(` | ✓ |
 | `src/paa/agents/orchestrator.py:1940` | `async def _emit_child_terminal(` | ✓ |
 | `src/paa/marketplace/specialist_registry.py:146` | `class SpecialistInstallRegistry:` | ✓ |
 | `src/paa/thread/harness.py:647` | `FAKE_RECORDED = HarnessBinding(` | ✓ |

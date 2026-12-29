@@ -483,8 +483,8 @@ class PostgresDatabase:
         )
         try:
             await self._pool.open(wait=True)
-        except Exception as exc:  # pragma: no cover - needs a live server
-            self._pool = None
+        except Exception as exc:  # ``open()`` started this pool: release it first
+            await _release_failed_pool(self)
             raise StorageError(
                 f"could not connect to postgres: {exc}", substrate=_SUBSTRATE
             ) from exc
@@ -502,7 +502,7 @@ class PostgresDatabase:
                 self._pool = None
                 raise
 
-        log.info("postgres.connected", schema_version=SCHEMA_VERSION, pool=self._max_size)
+        _report_lifecycle("postgres.connected", schema_version=SCHEMA_VERSION, pool=self._max_size)
 
     async def close(self) -> None:
         if self._closed or self._pool is None:
@@ -512,7 +512,7 @@ class PostgresDatabase:
             await self._pool.close()
         finally:
             self._pool = None
-        log.info("postgres.closed")
+        _report_lifecycle("postgres.closed")
 
     def _require_pool(self) -> Any:
         if self._pool is None:
@@ -1029,3 +1029,49 @@ def _comment_body(text: str) -> str:
     sending the query — and it leaves the comment itself unchanged.
     """
     return text.replace("%", "%%")
+
+
+def _report_lifecycle(event: str, **details: Any) -> None:
+    """Log a lifecycle event — and never raise doing it (issue #379).
+
+    The server substrate's twin of the SQLite connect report: the write goes
+    to the same stream the process boots on, and that stream can already be
+    gone — a black-box verification harness that stopped reading the CLI's
+    output leaves the next log write raising :class:`BrokenPipeError`.
+    Raised from the tail of ``_connect()`` that exception escaped with the
+    pool still open, before the F12 ``try`` in ``Runtime.build`` that exists
+    so that nothing escapes ``build()`` with the substrate open; the pool and
+    its connection tasks were then left for the loop's teardown to cancel.
+    (Unlike SQLite's aiosqlite workers, psycopg_pool's async pool runs no
+    thread, so this door orphans a pool rather than blocking interpreter
+    exit — the ownership violation is the same one.) Raised from the tail of
+    ``close()`` it escapes a close that succeeded: through ``__aexit__`` it
+    replaces the exception the ``with`` block is handling, and
+    ``Runtime.close()`` reports it as a close that failed. The report is
+    made — but reporting must never become the thing that breaks a connect
+    or a close that worked.
+    """
+    try:
+        log.info(event, **details)
+    except Exception:
+        # The stream itself is gone — there is nowhere left to report to.
+        return
+
+
+async def _release_failed_pool(db: PostgresDatabase) -> None:
+    """Close a pool whose ``open()`` failed, and clear the attribute with it.
+
+    A pool whose ``open()`` failed is still a pool this object opened, so
+    it is this object's to close before the error is raised — the same rule
+    the schema-failure path in ``_connect()`` follows. On the locked
+    psycopg_pool a ``PoolTimeout`` has closed the pool itself and this close
+    is a no-op; any other failure out of ``open()`` leaves it open with its
+    connection tasks running, and nothing else would ever close it. The
+    close is best-effort and bounded by the pool's own timeout — the failure
+    being reported is the open's, never the close's — and the attribute is
+    cleared here, in the same step, so the raise that follows cannot find
+    the pool still attached.
+    """
+    with contextlib.suppress(Exception):
+        await db._pool.close()
+    db._pool = None

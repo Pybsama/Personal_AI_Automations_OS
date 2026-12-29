@@ -15,6 +15,8 @@ from paa.core.types import EventType
 from paa.ledger.events import LedgerEvent
 from paa.ledger.store import LedgerStore
 from paa.runtime import Runtime
+
+pytest.importorskip("textual")
 from paa.tui.chat.app import ChatApp
 from paa.tui.chat.wiring import ChatWiring
 
