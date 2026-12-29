@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 import typer
 from rich.console import Console
 
-from paa.sandbox.base import RESERVED_CHILD_ENV
+from paa.sandbox.base import refused_child_env_key
 
 if TYPE_CHECKING:
     from paa.pipelines.base import PipelineResult
@@ -42,11 +42,11 @@ console = Console()
 #: add ordinary variables, but it must never be able to put a writable
 #: directory ahead of that PATH or preload a library into the child.
 #:
-#: The reserved set itself is promoted to :func:`paa.sandbox.base` (T-006,
-#: design record D1-B1) so every allowlist door shares one canonical set;
-#: this name stays a private alias, byte-identical object, identical
-#: refusal behavior below.
-_RESERVED_CHILD_ENV = RESERVED_CHILD_ENV
+#: The reserved set is :data:`paa.sandbox.base.RESERVED_CHILD_ENV` (T-006,
+#: design record D1-B1) and the rule that applies it is the boundary's own,
+#: ``refused_child_env_key`` — the ``--env`` doors and ``build_child_env``
+#: share one predicate, so they agree on what a legal key is: this door
+#: refuses, as a usage error, what the boundary would refuse at spawn.
 
 
 def _run(coro: Any) -> Any:
@@ -186,15 +186,22 @@ def observe(
             console.print(f"[red]--env expects KEY=VAL, got {item!r}[/red]")
             raise typer.Exit(2)
         key, _, val = item.partition("=")
-        # Blank keys (empty or whitespace-only) join the reserved refusal —
-        # the same blank-key rule ``build_child_env`` owns at the boundary
-        # (#338), surfaced here at the door as a usage error rather than a
-        # SandboxError at spawn.
-        if not key.strip() or key.upper() in _RESERVED_CHILD_ENV:
+        # The boundary's own rule (build_child_env, #338), surfaced here as
+        # a usage error rather than a SandboxError at spawn: the same
+        # predicate, so a blank, padded or otherwise malformed name and a
+        # reserved one — in any case — are refused exactly where the
+        # boundary would refuse them, each with the wording that says why.
+        reason = refused_child_env_key(key)
+        if reason == "reserved":
             console.print(
                 f"[red]--env refuses reserved child key {key!r}[/red] — "
                 "the sandbox owns PATH, HOME, temp and loader variables"
             )
+            raise typer.Exit(2)
+        if reason is not None:
+            # The key, never the value: a malformed name may still be
+            # carrying a credential the operator meant to pass.
+            console.print(f"[red]--env expects KEY=VAL, got key {key!r}[/red]")
             raise typer.Exit(2)
         child_env[key] = val
 

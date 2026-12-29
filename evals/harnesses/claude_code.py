@@ -48,6 +48,23 @@ from pathlib import Path
 
 from paa.evals.harnesses import version_in_range
 
+# ==== THE PROXY'S IMPORT ROOT — the one channel no reserved key governs ====
+#: This checkout's ``src``, derived from the launcher's own location
+#: (``<checkout>/evals/harnesses/<name>.py``): the tree the scorer loaded,
+#: never whatever tree the interpreter's editable install happens to resolve.
+#: A shared venv's editable install points at ONE checkout, so a git-worktree
+#: run would otherwise score one tree while the sandboxed proxy grandchild
+#: imported another.
+CHECKOUT_SRC = str(Path(__file__).resolve().parents[2] / "src")
+#: The proxy grandchild's ``-c`` bootstrap. ``build_child_env`` refuses
+#: ``PYTHONPATH`` in ``spec.env`` (#338), so the import path can no longer
+#: ride the child env — it rides the proxy's own command line instead.
+#: Position 0: the named root must win over the interpreter's own install,
+#: which may be another checkout's.
+PROXY_BOOTSTRAP = (
+    f"import sys; sys.path.insert(0, {CHECKOUT_SRC!r}); from paa.cli.main import app; app()"
+)
+
 # ==== VENDOR FACTS — ASSUMED, not verified against the vendor (design record D1-VF) ====
 # Every constant below is an external Claude Code CLI fact this repo does not own.
 # The integration test and docs disclose them as ASSUMED; verify at enable time.
@@ -194,15 +211,18 @@ def _mcp_config_json(run_dir: str) -> str:
     The recorded_fake precedent verbatim (``evals/harnesses/recorded_fake.py``):
     the proxy command is this checkout's CLI under THIS interpreter, because
     the child PATH is the sandbox's minimal three-dir PATH — and no import
-    path is forwarded anymore: ``build_child_env`` refuses ``PYTHONPATH`` in
-    ``spec.env`` (#338), so the grandchild imports whatever ``paa`` THIS
-    interpreter resolves — the environment's install (the suite's editable
-    venv), which is the same tree the scorer imported. The argv carries
-    ``-u`` (issue #370): the proxy grandchild's stdout is the NDJSON
-    protocol stream the vendor reads frame by frame, so the interpreter must
-    not block-buffer a reply on it. The config carries NO secrets — only a
-    command and argv — and rides the vendor's config flag as an argv
-    element, so nothing is written.
+    path rides the child env: ``build_child_env`` refuses ``PYTHONPATH`` in
+    ``spec.env`` (#338), so the grandchild's import root is named on its own
+    command line (``PROXY_BOOTSTRAP``), which puts this checkout's ``src``
+    ahead of whatever tree THIS interpreter's install resolves. The
+    interpreter's own install cannot be trusted to be the scorer's tree: a
+    shared venv's editable install points at ONE checkout, and a
+    git-worktree run would score one tree while the grandchild imported
+    another. The argv carries ``-u`` (issue #370): the proxy grandchild's
+    stdout is the NDJSON protocol stream the vendor reads frame by frame, so
+    the interpreter must not block-buffer a reply on it. The config carries
+    NO secrets — only a command and argv — and rides the vendor's config
+    flag as an argv element, so nothing is written.
     """
     config = {
         "mcpServers": {
@@ -211,7 +231,7 @@ def _mcp_config_json(run_dir: str) -> str:
                 "args": [
                     "-u",
                     "-c",
-                    "from paa.cli.main import app; app()",
+                    PROXY_BOOTSTRAP,
                     "record",
                     "proxy",
                     "--run-dir",

@@ -395,12 +395,15 @@ class TestTheLauncher:
         entry = written["mcp"]["paa-record"]
         assert set(entry) == {"command", "enabled"}
         # Unbuffered per #370: the proxy grandchild's stdout is the NDJSON
-        # protocol stream the vendor reads frame by frame.
+        # protocol stream the vendor reads frame by frame. The ``-c`` names
+        # this checkout's ``src`` first (``PROXY_BOOTSTRAP``): the child env
+        # carries no import path (#338), and the interpreter's own install
+        # may be another checkout's.
         assert entry["command"] == [
             sys.executable,
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            f"import sys; sys.path.insert(0, {src_dir()!r}); from paa.cli.main import app; app()",
             "record",
             "proxy",
             "--run-dir",

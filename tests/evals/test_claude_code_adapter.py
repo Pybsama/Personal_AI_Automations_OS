@@ -474,12 +474,15 @@ class TestTheLauncher:
         server = config["mcpServers"]["paa-record"]
         # The recorded_fake precedent verbatim: the run's own policy proxy,
         # spawned through this checkout's CLI (design D1-C4), unbuffered
-        # (#370) — the proxy's stdout is the NDJSON protocol stream.
+        # (#370) — the proxy's stdout is the NDJSON protocol stream. The
+        # ``-c`` names this checkout's ``src`` first (``PROXY_BOOTSTRAP``):
+        # the child env carries no import path (#338), and the interpreter's
+        # own install may be another checkout's.
         assert server["command"] == sys.executable
         assert server["args"] == [
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            f"import sys; sys.path.insert(0, {src_dir()!r}); from paa.cli.main import app; app()",
             "record",
             "proxy",
             "--run-dir",

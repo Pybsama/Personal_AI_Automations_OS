@@ -33,6 +33,7 @@ import abc
 import enum
 import os
 import posixpath
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path, PurePath
@@ -221,7 +222,16 @@ class SandboxSpec(BaseModel):
     subprocess backend cannot enforce this and says so in its docstring."""
 
     env: dict[str, str] = Field(default_factory=dict)
-    """Allowlisted child environment. See the class docstring."""
+    """Allowlisted child environment. See the class docstring.
+
+    Keys are child env *names*, and :func:`build_child_env` refuses — with a
+    ``SandboxError`` naming them, never their values — any key in
+    :data:`RESERVED_CHILD_ENV` (in any case, padded or not) and any name that
+    is not a portable identifier: blank, padded, or carrying ``=``. A key
+    such as ``"PATH="`` is not an oddity but ``PATH`` to every channel that
+    re-parses ``NAME=VALUE``; :func:`refused_child_env_key` carries the
+    reasoning.
+    """
 
     memory_mb: int = Field(default=256, gt=0)
     cpu_cores: float = Field(default=0.5, gt=0)
@@ -666,16 +676,18 @@ def assert_inside_workspace(candidate: Path | str, workspace: Path) -> Path:
 #: case-insensitively, so the child sees the same variable either way.
 _WINDOWS_BOOTSTRAP_KEYS = ("SYSTEMROOT", "WINDIR", "PATHEXT", "NUMBER_OF_PROCESSORS")
 
-#: The child-environment keys no allowlist door may set: the sandbox owns
+#: The child-environment keys no env door may set: the sandbox owns
 #: PATH, HOME, temp and loader variables, and a child env is built from
 #: scratch (:func:`build_child_env`) — an allowlist can only ADD ordinary
 #: names, never recover these. One canonical set, one home (T-006, design
-#: record D1-B1): the observe door refuses these names on ``--env``
-#: (:mod:`paa.cli.observe` holds ``_RESERVED_CHILD_ENV`` as an alias of this
-#: set, byte-identical to the literal it carried before the promotion), and
-#: the eval harness adapters refuse them in a declared ``env_allowlist`` at
-#: registration (:mod:`paa.evals.harnesses`) — so a fourth divergent env door
-#: cannot grow its own idea of "reserved".
+#: record D1-B1): :func:`build_child_env` itself refuses them in ``spec.env``
+#: (issue #338 — the owning boundary, so no door that forgets to pre-filter
+#: re-opens the loader-injection vector), the observe and record doors refuse
+#: them on ``--env``, and the eval harness adapters refuse them in a declared
+#: ``env_allowlist`` at registration (:mod:`paa.evals.harnesses`) — so a
+#: fourth divergent env door cannot grow its own idea of "reserved". The two
+#: ``--env`` doors and the boundary decide with the one predicate
+#: :func:`refused_child_env_key`.
 RESERVED_CHILD_ENV: frozenset[str] = frozenset(
     {
         "PATH",
@@ -696,6 +708,12 @@ RESERVED_CHILD_ENV: frozenset[str] = frozenset(
         "PYTHONPATH",
         "PYTHONHOME",
         "PYTHONSTARTUP",
+        # PYTHONUSERBASE is PYTHONPATH in all but name: it relocates the user
+        # site directory, so a child run by a non-venv interpreter (the system
+        # ``python`` the child PATH resolves) imports and runs whatever module
+        # or sitecustomize the named base holds. Reserved on the same ground
+        # as the three above — a sandboxed child has no legitimate user base.
+        "PYTHONUSERBASE",
         "SYSTEMROOT",
         "COMSPEC",
         "USERPROFILE",
@@ -708,6 +726,57 @@ RESERVED_CHILD_ENV: frozenset[str] = frozenset(
         "PAA_RECURSION_DEPTH",
     }
 )
+
+#: The shape of a child env NAME: a portable identifier. The rule every other
+#: env door already applies (``paa.coder.shell_tools._ENV_NAME``,
+#: ``paa.evals.harnesses._ENV_NAME_RE``, ``paa.thread.harness._ENV_NAME_RE``
+#: and the WSL backend's ``_ENV_KEY_PATTERN``), enforced at the owning
+#: boundary for the same reason the reserved set is: ``spec.env``'s keys come
+#: from caller code, and every channel that carries a child env re-parses the
+#: names. ``\Z`` rather than ``$`` with :meth:`re.Pattern.fullmatch` — the
+#: tree's spelling — so a trailing newline can never end the match early.
+_ENV_NAME_RE: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def refused_child_env_key(key: str) -> str | None:
+    """Why :func:`build_child_env` refuses ``key`` as a child env name.
+
+    ``"reserved"`` when the name — in any case, and padded or not — is in
+    :data:`RESERVED_CHILD_ENV`; ``"malformed"`` when it is not a portable
+    identifier (:data:`_ENV_NAME_RE`); ``None`` when the sandbox passes it.
+
+    The two rules are one rule in practice. A name that is not an identifier
+    is refused as a *malformed* name rather than allowed as an inert oddity,
+    because every channel that carries a child env re-parses it: ``execve``
+    and the Docker ``--env`` form split ``NAME=VALUE`` at the **first** ``=``,
+    so a key ``"PATH="`` with any value reaches a container as ``PATH=<value>``
+    and the daemon keeps the *last* duplicate — a reserved-key override the
+    reserved check above cannot see, on the one backend that would not have
+    refused it at all (the subprocess backend raises a bare ``ValueError``
+    from ``subprocess``; the WSL backend drops it). A blank or padded name
+    (``""``, ``"   "``, ``" PATH"``) is the same defect with a payload, and
+    the identifier rule covers it — there is no strip-and-retry: the doors
+    and the boundary agree on what a legal key is, or nothing passes.
+
+    The two ``--env`` doors (observe, record) call this, so the refusal is
+    surfaced where the key was typed — a usage error — and never only at
+    spawn; the coder and eval-harness doors apply the same two rules with
+    their own identifier check ahead of the reserved one.
+    """
+    if key.strip().upper() in RESERVED_CHILD_ENV:
+        return "reserved"
+    if _ENV_NAME_RE.fullmatch(key) is None:
+        return "malformed"
+    return None
+
+
+def refused_child_env_keys(env: Mapping[str, str]) -> list[str]:
+    """Every key of ``env`` :func:`build_child_env` refuses, sorted.
+
+    Sorted so the refusal names the same keys in the same order whatever the
+    caller's dict order — the message and ``details["keys"]`` are reproducible.
+    """
+    return sorted(k for k in env if refused_child_env_key(k) is not None)
 
 
 def child_search_path() -> str:
@@ -817,24 +886,25 @@ def build_child_env(
         ) from exc
     env[RECURSION_DEPTH_ENV] = str(child_depth)
 
-    # Reject reserved keys at the owning boundary (issue #338): every
-    # sandbox backend builds its child env here, so refusing RESERVED_CHILD_ENV
-    # case-insensitively ensures no caller can overwrite PATH, HOME, TMPDIR,
-    # loader hooks, PYTHONPATH, or PAA_RECURSION_DEPTH even if an outer door
-    # forgets to pre-filter.
-    bad_keys = sorted(
-        k for k in spec.env if not k.strip() or k.upper() in RESERVED_CHILD_ENV
-    )
+    # Refuse at the owning boundary (issue #338): every sandbox backend
+    # builds its child env here, so refusing reserved and malformed names
+    # here — case-insensitively, and for names that are not identifiers
+    # at all — ensures no caller can overwrite PATH, HOME, TMPDIR, the
+    # loader hooks, PYTHONPATH or PAA_RECURSION_DEPTH even if an outer door
+    # forgets to pre-filter. One predicate with the doors
+    # (refused_child_env_key); the message names keys, never values.
+    bad_keys = refused_child_env_keys(spec.env)
     if bad_keys:
         raise SandboxError(
-            "reserved or blank child env key(s) refused at sandbox boundary: "
+            "reserved or malformed child env key(s) refused at sandbox boundary: "
             f"{', '.join(repr(k) for k in bad_keys)}",
             keys=bad_keys,
         )
 
     # Caller allowlist wins for non-reserved keys — passing a secret
     # deliberately is the supported way to give a workload a credential it
-    # genuinely needs.
+    # genuinely needs. No reserved key can reach this update, so the
+    # recursion depth written above needs no re-assert afterwards.
     env.update(spec.env)
     return env
 

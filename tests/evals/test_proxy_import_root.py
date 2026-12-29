@@ -16,6 +16,7 @@ leaned on.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import subprocess
 import sys
@@ -78,6 +79,29 @@ def test_every_proxy_launcher_names_this_checkouts_src(name: str) -> None:
         # Position 0 is the point: the named root must win over the
         # interpreter's own install, which may be another checkout's.
         assert launcher.PROXY_BOOTSTRAP.startswith("import sys; sys.path.insert(0, ")
+
+
+@pytest.mark.parametrize("name", PROXY_LAUNCHERS)
+def test_no_proxy_launcher_carries_the_unrooted_bootstrap_literal(name: str) -> None:
+    """The bare ``"from paa.cli.main import app; app()"`` is gone from every launcher.
+
+    That literal is the bootstrap that trusts the interpreter's own install —
+    the thing these tests exist to retire — and a venv run would never notice
+    its return, because there the install IS this checkout. ``PROXY_BOOTSTRAP``
+    is an f-string, so its literal parts start with ``"import sys; ..."`` and
+    ``"); from paa..."``; a plain string constant naming the app import is the
+    regression, caught by construction rather than by coincidence.
+    """
+    path = task_set_root() / "harnesses" / name
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    unrooted = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("from paa.cli.main import app")
+    ]
+    assert unrooted == [], f"{name} spawns the proxy without naming a checkout: {unrooted}"
 
 
 def test_the_grandchild_interpreter_resolves_this_checkout_under_the_child_env(

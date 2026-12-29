@@ -1228,6 +1228,25 @@ def test_a_caller_allowlisted_linux_path_is_refused_at_env_boundary(
         sb._build_args(spec, tmp_path, "paa-test")
 
 
+def test_an_equals_bearing_path_name_is_refused_before_any_env_flag_is_built(
+    tmp_path: Path,
+) -> None:
+    """``{"PATH=": "/evil"}`` must never become ``--env PATH==/evil``.
+
+    The args builder serialises every entry as ``--env KEY=VALUE``, and Docker
+    splits that at the FIRST ``=`` keeping the last duplicate — so the key
+    ``"PATH="`` is ``PATH`` to the container, a reserved override the exact
+    reserved check cannot see. The boundary refuses it as malformed before
+    ``_build_args`` assembles a single flag; the key is named, not the value.
+    """
+    sb = DockerSandbox(SandboxSettings())
+    spec = _spec_with(tmp_path, env={"PATH=": "/evil"})
+    with pytest.raises(SandboxError) as exc_info:
+        sb._build_args(spec, tmp_path, "paa-test")
+    assert exc_info.value.details["keys"] == ["PATH="]
+    assert "/evil" not in str(exc_info.value)
+
+
 def test_windows_bootstrap_keys_never_reach_the_container_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
