@@ -307,6 +307,15 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
         palette=lambda chat: chat.toggle_compact,
     ),
     _CommandSpec(
+        name="/agent",
+        help_text="run one bounded coder-agent turn (requires --workspace)",
+        display="agent — run one coder turn",
+        slash=lambda chat, argument: chat.agent_command(argument),
+        palette=lambda chat: lambda: chat.run_worker(
+            chat.agent_command(""), exclusive=True
+        ),
+    ),
+    _CommandSpec(
         name="/fork",
         help_text=_chat_help("fork"),
         display="fork — not yet in this build",
@@ -1546,6 +1555,64 @@ class ChatApp(App[None]):
         ]
         self.system_line(
             "open gates — longest-waiting first:\n" + "\n".join(lines)
+        )
+
+    async def agent_command(self, argument: str) -> None:
+        """/agent — run one bounded coder-agent turn over this session (#424)."""
+        prompt = argument.strip()
+        work_tools = self._wiring.service.work_tools
+        if not prompt:
+            state = (
+                f"workspace {work_tools.workspace_root.root}"
+                if work_tools is not None
+                else "no workspace bound — restart with paa chat --workspace <dir>"
+            )
+            self.system_line(
+                f"agent — usage: /agent <task> ({state}). Runs one bounded coder "
+                "turn over recent chat context through the coder gate order."
+            )
+            return
+        if work_tools is None:
+            self.system_line(
+                "agent requires a workspace: restart with `paa chat --workspace <dir>`. "
+                "No tool-calling turn was run."
+            )
+            return
+        coder_model = self._wiring.coder_model
+        if coder_model is None:
+            self.system_line(
+                "agent has no tool-calling model wired on this host. "
+                "No tool-calling turn was run."
+            )
+            return
+        if self._session_id is None:
+            self.system_line(SESSION_STARTING_NOTE)
+            return
+        from paa.chat.agent_handoff import render_handoff_result, run_coder_handoff
+
+        try:
+            turns = await self._recent_turns(self._wiring.settings.last_k_turns)
+            result = await run_coder_handoff(
+                prompt,
+                work_tools,
+                session_id=self._session_id,
+                session_turns=turns,
+                model=coder_model,
+            )
+        except PaaError as exc:
+            self.system_line(microcopy(classify(exc), exc))
+            return
+        except Exception as exc:
+            self.system_line(microcopy(classify(exc), exc))
+            return
+        self.system_line(render_handoff_result(result))
+        self.journal.log(
+            "ui.agent_handoff",
+            steps=result.steps,
+            tool_calls=result.tool_calls,
+            denied_calls=result.denied_calls,
+            stopped_reason=result.stopped_reason,
+            correlation_id=str(result.correlation_id),
         )
 
     def toggle_compact(self) -> None:

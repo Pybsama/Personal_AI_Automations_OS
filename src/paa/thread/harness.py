@@ -116,7 +116,8 @@ class BindingContext:
     segment identities (for env markers the harness can attribute its
     output to), the bounded task brief delegated command children carry,
     and the one explicit Codex approval preset opt-in. A thread segment
-    passes no task brief: the workspace's ``TASK.md`` stays the work order.
+    passes no task brief: the engine materializes the workspace's ``TASK.md``
+    work order before the segment spawns.
     A binding that needed more than this would not be a harness.
     """
 
@@ -225,7 +226,7 @@ def _marker_env(context: BindingContext) -> dict[str, str]:
 #: carries no task of its own (a thread segment): the workspace's
 #: ``TASK.md`` is the work order — the same contract the evals launcher
 #: drives (``evals/harnesses/claude_code.py``). The binding adds no brief
-#: of its own; the handoff packet is already in the workspace.
+#: of its own; the engine materializes TASK.md before the segment spawns.
 _ONE_SHOT_PROMPT = (
     "Read TASK.md in the current directory, complete the task it describes "
     "by editing files in place, then exit."

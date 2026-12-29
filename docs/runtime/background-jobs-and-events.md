@@ -9,41 +9,53 @@ default (Redis optional), and the ledger is authoritative over the queue
 
 ## 1. The Daemon
 
-`Daemon(runtime)` (`daemon.py:71`) runs three cooperating, independently
+`Daemon(runtime)` (`daemon.py:73`) runs three cooperating, independently
+`Daemon(runtime)` (`daemon.py:66`) runs six cooperating, independently
 supervised loops plus a one-time boot recovery:
 
 | Loop | Interval | What it does |
 |---|---|---|
-| Boot recovery | once at `start()` | `runtime.boot_recovery()` — replay open lineages, reconcile workspaces, re-queue (`daemon.py:129`) |
-| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:196`) |
-| Ingestion | 1.0s | Drains unprocessed signals into hot serving via `MemoryCreator.run_batch(limit=25)`; isolates one poison signal from the batch (`daemon.py:261`) |
-| Maintenance | 6h | `DecaySweeper(db).sweep()` — evicts stale facts per domain decay policy (`daemon.py:281`) |
+| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:208`) |
+| Dispatch | 0.5s | Claims up to `claim_batch` tasks from `StreamName.ORCHESTRATOR_CORE` and runs the batch's lineages concurrently through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:174`) |
+| Boot recovery | once at `start()` | `runtime.boot_recovery()` — replay open lineages, reconcile workspaces, re-queue (`daemon.py:119`) |
+| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:198`); a failed task also emits the redacted `failure` push (`daemon.py:238`) |
+| Ingestion | 1.0s | Drains unprocessed signals into hot serving via `MemoryCreator.run_batch(limit=25)`; isolates one poison signal from the batch (`daemon.py:257`) |
+| Maintenance | 6h | `DecaySweeper(db).sweep()` — evicts stale facts per domain decay policy (`daemon.py:277`) |
+| Reflection | weekly (polled hourly) | `_run_reflection_tick` runs the improvement reflection pass when due, serialized after the maintenance prune (`daemon.py:306`) |
+| Allocation | 60s | One attention-allocation pass when `allocator.enabled` (ADR-0036); disabled by default (`daemon.py:360`) |
+| Watchdog | 60s | `StallWatchdog.check()` over open lineages; a stall pushes `blocked_on_operator` once per stall and resets on recovery (`daemon.py:702`) |
 
 ### Supervision
-Each loop is wrapped in `_supervise()` (`daemon.py:177`): an unexpected error is
+Each loop is wrapped in `_supervise()` (`daemon.py:167`): an unexpected error is
 logged and the loop restarts after 1s — one failing loop cannot take down the
 others. `asyncio.CancelledError` propagates on shutdown.
 
 ### Shutdown
 Cooperative: `stop()` sets an `asyncio.Event`; loops check it between cycles
-and drain (`daemon.py:143`). `run_forever()` blocks on the event
-(`daemon.py:167`).
+to `max_delivery_attempts` (`daemon.py:940`).
+The claimed batch runs concurrently (one task per message, gathered; #406) and
+each message settles on its own: on exception it `nack`s (with error) rather
+than `ack`, allowing redelivery up to `max_delivery_attempts` (`daemon.py:744`).
+and drain (`daemon.py:133`). `run_forever()` blocks on the event
+(`daemon.py:157`).
 
 ### Claim semantics
-`_claim_and_run()` (`daemon.py:202`) claims messages (not just reads), so a
+`_claim_and_run()` (`daemon.py:192`) claims messages (not just reads), so a
 crash mid-task leaves the message reclaimable — no task is silently dropped.
 On exception it `nack`s (with error) rather than `ack`, allowing redelivery up
-to `max_delivery_attempts` (`daemon.py:254`).
+to `max_delivery_attempts` (`daemon.py:250`), and emits the redacted
+`failure` push through the ambient notifier's `should_push` policy
+(`daemon.py:238`).
 
 ### Queue dependency
 If `runtime.queue is None` (no queue backend), the dispatch loop sleeps out its
-interval and drains nothing (`daemon.py:204`).
+interval and drains nothing (`daemon.py:194`).
 
 ## 2. Recovery boot sweep
 
 `RecoveryEngine.boot_sweep()` (`recovery.py:1297`), invoked by
-`ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1397`) and by `Runtime.build()`
-(`runtime.py:1238`) and `Daemon.start()` (`daemon.py:108`):
+`ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1374`) and by `Runtime.build()`
+(`runtime.py:1239`) and `Daemon.start()` (`daemon.py:119`):
 
 1. `verify_all_chains()` — hash-chain integrity across all lineages; problems
    are **reported, never auto-repaired** (`recovery.py:1363-1373`).
@@ -109,9 +121,12 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 
 ## 5. Concurrency controls
 
-- Daemon `claim_batch=4` (`daemon.py:88`).
+- Daemon `claim_batch=4` (`daemon.py:76`) — also the dispatch concurrency bound:
+  a claimed batch's lineages run as concurrent tasks (#406).
+- Daemon `claim_batch=4` (`daemon.py:82`).
 - Model router semaphore: `max_concurrent_streams=2` (`models/router.py:227`) — memory
-  bound on constrained hardware.
+  bound on constrained hardware; it still bounds concurrent model calls when
+  several lineages dispatch at once.
 - Delegation graph: `max_depth` (modality `recursion_ceiling`), `max_nodes`
   (`max_plan_nodes()`), cycle detection (`delegation.py:48`).
 - Sandbox: per-modality `memory_mb`, `cpu_cores`, `timeout_seconds`; watchdog
@@ -121,6 +136,9 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 
 | Failure | Handling |
 |---|---|
+| Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:176`) |
+| Task run exception | Logged, message nacked (redelivery) (`daemon.py:250`) |
+| Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:468`) |
 | Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:813`) |
 | Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:164`) |
 | Task run exception | Logged, message nacked (redelivery) (`daemon.py:232`) |
@@ -133,7 +151,9 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 ## 7. What is NOT present (honest gaps)
 
 - No separate worker process or worker pool.
-- No cron/scheduled jobs beyond the 6h decay sweep.
+- No cron/scheduled jobs beyond the daemon's own interval-driven loops
+  (the 6h maintenance sweep, the weekly reflection pass, the 60s allocation
+  and watchdog ticks) — nothing external schedules work.
 - No external message broker (Redis optional; SQLite default).
 - No webhooks, no ingestion bridges.
 - No task priority beyond `QueueMessage.priority` (default 100).

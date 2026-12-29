@@ -16,9 +16,11 @@ worktree option, and every refusal the verbs can make.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -897,6 +899,320 @@ class TestOwnerLiveness:
         the stint visible rather than closing it on a guess."""
         assert _owner_alive(0) is True
         assert _owner_alive(-1) is True
+
+
+class TestTheWorkOrder:
+    """The work order exists before the vendor reads it (#414).
+
+    Every vendor binding's one-shot brief for a thread segment tells its
+    CLI to read ``TASK.md`` in the current directory — and until the
+    engine materialized the file, nothing in the control plane wrote it:
+    the spawned claude/codex/opencode child was pointed at a file that did
+    not exist, ran with no work order, and exited 0 having done nothing.
+    The engine now writes the thread's title (the same objective every
+    handoff packet hoists as its first-class element) as the workspace's
+    ``TASK.md`` before the binding builds its command. The argv factory
+    runs after that write and before the child spawns, so the spied
+    binding below observes exactly the moment the brief stops pointing at
+    a missing file.
+    """
+
+    @staticmethod
+    def _spied_alpha(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+        """``fake-alpha`` stubbed with an argv factory that records the
+        workspace's ``TASK.md`` bytes at command-build time.
+
+        The same registry-stubbing shape the approval-opt-in tests use:
+        the stub's row keeps every fact the real row carries, and only the
+        argv factory observes — the engine's wiring is what runs for real.
+        """
+        import dataclasses
+
+        from paa.thread import harness as harness_module
+
+        seen: dict[str, bytes] = {}
+
+        def factory(context: harness_module.BindingContext) -> tuple[str, ...]:
+            seen["task_md"] = (context.workspace / "TASK.md").read_bytes()
+            return harness_module._fake_argv("fake-alpha")
+
+        stub = dataclasses.replace(harness_module.FAKE_ALPHA, argv_factory=factory)
+        monkeypatch.setitem(harness_module._REGISTRY, stub.name, stub)
+        return seen
+
+    async def test_task_md_is_derived_from_the_title_before_the_child_spawns(
+        self,
+        engine: ThreadEngine,
+        workspace: Path,
+        policy: PolicySettings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        seen = self._spied_alpha(monkeypatch)
+        record = await engine.create_thread(
+            title="make the greeter shout",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        outcome = await engine.run_segment(record.id)
+
+        # At command-build time — after the engine's write, before the
+        # child spawns — the file the one-shot brief names already holds
+        # the work order derived from the thread's title.
+        task_md = seen["task_md"].decode("utf-8")
+        assert task_md.startswith("# Task: make the greeter shout\n")
+        assert record.id in task_md
+        # The run neither rewrote it nor lost it: the write is idempotent.
+        assert (workspace / "TASK.md").read_bytes() == seen["task_md"]
+        assert outcome.exit_code == 0
+
+    async def test_a_second_stint_keeps_the_materialized_work_order(
+        self, engine: ThreadEngine, workspace: Path, policy: PolicySettings
+    ) -> None:
+        """The swap door runs on the same writer: the second stint finds
+        the work order the first materialized (write-if-absent), so the
+        brief never points at a missing file again mid-thread."""
+        record = await engine.create_thread(
+            title="continue the same work across a swap",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+        await engine.run_segment(record.id)
+        first = (workspace / "TASK.md").read_bytes()
+        assert first != b""
+
+        await engine.swap(record.id, harness="fake-beta")
+
+        assert (workspace / "TASK.md").read_bytes() == first
+
+    async def test_an_operator_task_md_is_never_overwritten(
+        self, engine: ThreadEngine, workspace: Path, policy: PolicySettings
+    ) -> None:
+        """Write-if-absent: the file the brief points at is the work order
+        whoever put it there. An operator-authored ``TASK.md`` (or one
+        refined between stints) stands; the engine materializes only what
+        is missing."""
+        authored = b"# Task: hand-written work order\n\nby the operator.\n"
+        (workspace / "TASK.md").write_bytes(authored)
+        record = await engine.create_thread(
+            title="the engine must not clobber this",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        await engine.run_segment(record.id)
+
+        assert (workspace / "TASK.md").read_bytes() == authored
+
+    async def test_a_workspace_that_cannot_hold_the_work_order_refuses(
+        self,
+        engine: ThreadEngine,
+        ledger: LedgerStore,
+        workspace: Path,
+        policy: PolicySettings,
+    ) -> None:
+        """A workspace that vanished between stints is refused before any
+        journal row: the child would be told to read a file that cannot
+        exist — the lie the writer exists to remove, not a degraded spawn
+        that exits 0 having done nothing."""
+        record = await engine.create_thread(
+            title="a workspace that vanished",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+        shutil.rmtree(workspace)
+
+        with pytest.raises(ThreadError, match=r"cannot hold the TASK\.md work order"):
+            await engine.run_segment(record.id)
+
+        # The refusal is the only new fact: no STARTED row for a stint
+        # that never started.
+        events = await ledger.read_correlation(record.correlation_id())
+        assert [e.event_type for e in events] == [
+            EventType.MANDATE_GRANTED,
+            EventType.THREAD_CREATED,
+        ]
+
+    async def test_a_dangling_task_md_symlink_is_refused_not_written_through(
+        self,
+        engine: ThreadEngine,
+        ledger: LedgerStore,
+        workspace: Path,
+        tmp_path: Path,
+        policy: PolicySettings,
+    ) -> None:
+        """A dangling ``TASK.md`` link is a planted escape, not an open
+        door (PR #465's P2): ``exists()`` follows the link and answers
+        False for a dangling one, and a truncating open that also follows
+        the link would make the host-privileged engine *create* the file
+        at whatever arbitrary path the link names — outside the workspace
+        and outside the jail the child itself is held to — before the
+        spawn. The refusal mirrors the vanished-workspace one: loud,
+        before the STARTED row, with nothing created anywhere the link
+        points and the link itself left standing as planted."""
+        hostage = tmp_path / "outside-the-jail" / "TASK.md"  # never created
+        (workspace / "TASK.md").symlink_to(hostage)
+
+        record = await engine.create_thread(
+            title="a dangling link where the work order goes",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        with pytest.raises(ThreadError, match=r"TASK\.md work order is a symbolic link"):
+            await engine.run_segment(record.id)
+
+        # Nothing was created through the link: the path the link names is
+        # still absent, the link itself is still a dangling link — neither
+        # followed, replaced, nor removed — and no temp residue remains.
+        assert not hostage.exists()
+        task_md = workspace / "TASK.md"
+        assert task_md.is_symlink()
+        assert not task_md.exists()
+        assert list(workspace.glob("*.tmp")) == []
+        # The refusal is the only new fact: no STARTED row for a stint that
+        # never started — no child was ever told to read a planted link.
+        events = await ledger.read_correlation(record.correlation_id())
+        assert [e.event_type for e in events] == [
+            EventType.MANDATE_GRANTED,
+            EventType.THREAD_CREATED,
+        ]
+
+    async def test_a_live_task_md_symlink_is_refused_not_written_through(
+        self,
+        engine: ThreadEngine,
+        ledger: LedgerStore,
+        workspace: Path,
+        tmp_path: Path,
+        policy: PolicySettings,
+    ) -> None:
+        """A live link is the same refusal, for the same reason the orphan
+        sweep refuses to walk one: a work order whose bytes live outside
+        the workspace (or that a hostile actor can retarget between the
+        engine's check and the child's read) is not the operator's work
+        order. The link's target stands untouched — the engine's bytes
+        never land outside the workspace it writes for."""
+        hostage = tmp_path / "outside-secret.md"
+        hostage.write_bytes(b"the link's own target, untouched\n")
+        (workspace / "TASK.md").symlink_to(hostage)
+
+        record = await engine.create_thread(
+            title="a live link where the work order goes",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        with pytest.raises(ThreadError, match=r"TASK\.md work order is a symbolic link"):
+            await engine.run_segment(record.id)
+
+        assert hostage.read_bytes() == b"the link's own target, untouched\n"
+        assert (workspace / "TASK.md").is_symlink()
+        assert list(workspace.glob("*.tmp")) == []
+        events = await ledger.read_correlation(record.correlation_id())
+        assert [e.event_type for e in events] == [
+            EventType.MANDATE_GRANTED,
+            EventType.THREAD_CREATED,
+        ]
+
+    async def test_the_work_order_is_written_atomically_through_a_temp_file(
+        self,
+        engine: ThreadEngine,
+        workspace: Path,
+        policy: PolicySettings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The write is temp-then-replace, the package's atomic discipline
+        (``save_thread``/``save_manifest_artifact``/``save_packet`` — PR
+        #465's P3): the whole body lands in a unique temp file first, and
+        only the rename puts it at ``TASK.md``, so a crash mid-write can
+        leave either the whole previous file or the whole new one — never
+        a truncated work order whose loss the STARTED manifest would
+        bless as the baseline. The spy observes the rename's own moment."""
+        record = await engine.create_thread(
+            title="atomic materialization",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        real_replace = os.replace
+        observed: list[tuple[Path, Path, bytes]] = []
+
+        def spying_replace(src: object, dst: object) -> object:
+            source, target = Path(str(src)), Path(str(dst))
+            if target == workspace / "TASK.md":
+                observed.append((source, target, source.read_bytes()))
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", spying_replace)
+        try:
+            await engine.run_segment(record.id)
+        finally:
+            monkeypatch.undo()
+
+        # Exactly one rename landed the work order, from a temp file beside
+        # it — never a truncating open of TASK.md itself.
+        assert len(observed) == 1
+        tmp_src, dst, tmp_bytes = observed[0]
+        assert dst == workspace / "TASK.md"
+        assert tmp_src != dst
+        assert tmp_src.name.startswith("TASK.md.")
+        assert tmp_src.name.endswith(".tmp")
+        assert tmp_bytes.startswith(b"# Task: atomic materialization\n")
+        assert record.id in tmp_bytes.decode("utf-8")
+        # The rename moved the temp — nothing left behind, the whole body
+        # at the target, and TASK.md holds exactly the renamed bytes.
+        assert not tmp_src.exists()
+        assert list(workspace.glob("*.tmp")) == []
+        assert (workspace / "TASK.md").read_bytes() == tmp_bytes
+
+    async def test_a_failed_rename_leaves_no_partial_work_order(
+        self,
+        engine: ThreadEngine,
+        ledger: LedgerStore,
+        workspace: Path,
+        policy: PolicySettings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A failure after the temp write, before the rename — the crash
+        window the atomic discipline exists for — leaves the workspace as
+        it was: no TASK.md (the previous whole state: absent), no truncated
+        half, no temp residue the next manifest capture would count as
+        content, and no STARTED row for a stint that never started."""
+        record = await engine.create_thread(
+            title="a rename that fails",
+            workspace=workspace,
+            policy=policy,
+            default_harness="fake-alpha",
+        )
+
+        real_replace = os.replace
+
+        def refusing_replace(src: object, dst: object) -> object:
+            if Path(str(dst)) == workspace / "TASK.md":
+                raise OSError(errno.EIO, "the rename window's simulated crash")
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", refusing_replace)
+        try:
+            with pytest.raises(ThreadError, match=r"cannot hold the TASK\.md work order"):
+                await engine.run_segment(record.id)
+        finally:
+            monkeypatch.undo()
+
+        assert not (workspace / "TASK.md").exists()
+        assert list(workspace.glob("*.tmp")) == []
+        events = await ledger.read_correlation(record.correlation_id())
+        assert [e.event_type for e in events] == [
+            EventType.MANDATE_GRANTED,
+            EventType.THREAD_CREATED,
+        ]
 
 
 # -- the worktree is a host-side effect with its own failure modes ------------

@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from paa.chat.extensions import ChatExtensionSurface
     from paa.chat.task_tools import ChatTaskTools
     from paa.chat.work_tools import ChatWorkTools
+    from paa.coder.loop import ToolCallingModel
     from paa.memory.facts import Fact
     from paa.runtime import Runtime
     from paa.sandbox.base import Sandbox
@@ -169,6 +170,10 @@ class ChatWiring:
     #: ``/model`` switch. ``None`` (the from_parts default) means "not
     #: tracked": the surfaces omit the attribution rather than invent one.
     model_source: str | None = None
+    #: Optional tool-calling model used by the bounded ``/agent`` handoff
+    #: (issue #424). Built from ``runtime.model_router`` when present so
+    #: chat can run one coder turn without booting a second runtime.
+    coder_model: ToolCallingModel | None = None
 
     @classmethod
     def from_runtime(
@@ -220,6 +225,14 @@ class ChatWiring:
         extensions = _extension_surface(runtime)
         work_tools = _work_tools_door(runtime, workspace, work_mode)
         task_tools = _task_tools_door(runtime, resolved)
+        coder_model: ToolCallingModel | None = None
+        if work_tools is not None and runtime.model_router is not None:
+            from paa.coder.model_adapter import RouterToolCallingModel
+
+            coder_model = RouterToolCallingModel(
+                runtime.model_router,
+                permission_mode=runtime.settings.policy.mode,
+            )
         service = ChatService(
             ledger=runtime.ledger,
             db=runtime.db,
@@ -249,6 +262,7 @@ class ChatWiring:
             task_tools=task_tools,
             context_settings=runtime.settings.context,
             model_source=model_source,
+            coder_model=coder_model,
         )
 
     @classmethod
@@ -272,6 +286,7 @@ class ChatWiring:
         task_tools: ChatTaskTools | None = None,
         context_settings: ContextSettings | None = None,
         model_source: str | None = None,
+        coder_model: ToolCallingModel | None = None,
     ) -> ChatWiring:
         """Wire from explicit pieces (tests, or a hand-assembled host).
 
@@ -314,6 +329,7 @@ class ChatWiring:
             task_tools=task_tools,
             context_settings=context_settings,
             model_source=model_source,
+            coder_model=coder_model,
         )
 
     def with_model(self, name: str) -> ChatWiring:
@@ -351,6 +367,7 @@ class ChatWiring:
             # than hand the new service the process-wide settings) so future
             # fields cannot be silently dropped on a ``/model`` switch.
             model_source="in-session",
+            coder_model=self.coder_model,
         )
 
     def with_naming(self, mode: str) -> ChatWiring:
@@ -389,8 +406,8 @@ class ChatWiring:
         # ``replace`` carries every non-overridden field — including
         # ``sandbox``, ``allow_weak_isolation``, ``work_tools``,
         # ``task_tools``, ``extensions``, ``context_settings``,
-        # ``resilient``, and ``model_source`` — so future fields cannot be
-        # silently dropped on a ``/naming`` switch.
+        # ``resilient``, ``model_source``, and ``coder_model`` (#424) — so
+        # future fields cannot be silently dropped on a ``/naming`` switch.
         return replace(self, service=service, settings=resolved)
 
     # -- read-only substrate views --------------------------------------------

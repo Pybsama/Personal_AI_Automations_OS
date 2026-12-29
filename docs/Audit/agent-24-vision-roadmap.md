@@ -105,7 +105,7 @@ beyond existence.
    table). Deepest traces: H1.2 (coder→ledger: `coder/journal.py` PROPOSED→execute→
    COMPLETED ordering, discriminator `session:call_id:kind`, chaos suite, 20/20
    drill evidence at `s1-report.md:119-138`); H1.4 (mandate: `ledger/mandate.py`
-   v1 payload + `runtime.py:768` submit-time stale-policy/strict-mode refusals +
+   v1 payload + `runtime.py:769` submit-time stale-policy/strict-mode refusals +
    `cli/main.py:959-975` doctor basis counts); H3.1 (attest: `attest/bundle.py`
    format, `tests/attest/test_verify.py:171-245` one-byte-flip matrix);
    H3.6 (evals: `evals/runner.py` run_pair/run_matrix → `scoring.py` four checks →
@@ -123,10 +123,10 @@ beyond existence.
    `cli/pipeline.py:680-765` → `compose.py run_composition` with
    `default_host_runners` (`compose.py:948-975`) — traced to the stub-runner fact
    (F-24-08).
-5. **Recovery/snapshotter wiring**: `runtime.py:718-723` constructs `RecoveryEngine`
+5. **Recovery/snapshotter wiring**: `runtime.py:719-724` constructs `RecoveryEngine`
    without a snapshotter → `recovery.py:988-997` logs `checkpoint_skipped`
    (F-24-09).
-6. **Allocator wiring**: `daemon.py:288-333` tick (gated off by default) →
+6. **Allocator wiring**: `daemon.py:275-320` tick (gated off by default) →
    `orchestrator.run_allocation` → `context/allocator.py:270` claim on
    `workers:alloc` — no enqueue site exists anywhere in `src` (F-24-12).
 7. **Usage/cost path**: providers parse `usage`
@@ -148,7 +148,7 @@ beyond existence.
 - Root cause: The section was written against commit `4ac96db` (pre next-spec Wave 2) and was never re-measured or rewritten after Waves 2–9 landed, despite ROADMAP.md:34 telling readers to re-measure and the SPEC 2 §9 rule that a landing commit flips the rows it satisfies.
 - Trigger: Any reader reconciling ROADMAP against the tree.
 - Expected: The status section matches the code (the repo's own pitch is "Honesty over hype", `docs/VISION.md:359-360`; doc-truth item H1.7).
-- Actual: Of the four "Not true yet" bullets, at least three are now false: (a) "The coder loop is not ledger-integrated" — it is (`src/paa/coder/journal.py:1-33`; `tests/coder/test_journal.py`; 20/20 kill drill `docs/operations/2026-11-09-next-spec/s1-report.md:119-138`); (b) "Tasks do not record who requested them or under which policy" — mandate v0 exists (`src/paa/ledger/mandate.py:234-389`; `src/paa/runtime.py:298-347`); (c) "Third-party agents cannot be hosted" — the mediated ACP client and `paa record` host external agents behind the sandbox (`src/paa/acp/client.py`; W7-IMPL-07 report). The "about 52,000 lines of source, 3,145 tests" snapshot (ROADMAP.md:30-33) is superseded by the README's generated block (255 files / 111,338 lines / 5,875 tests, `README.md:320-323`).
+- Actual: Of the four "Not true yet" bullets, at least three are now false: (a) "The coder loop is not ledger-integrated" — it is (`src/paa/coder/journal.py:1-33`; `tests/coder/test_journal.py`; 20/20 kill drill `docs/operations/2026-11-09-next-spec/s1-report.md:119-138`); (b) "Tasks do not record who requested them or under which policy" — mandate v0 exists (`src/paa/ledger/mandate.py:234-389`; `src/paa/runtime.py:299-348`); (c) "Third-party agents cannot be hosted" — the mediated ACP client and `paa record` host external agents behind the sandbox (`src/paa/acp/client.py`; W7-IMPL-07 report). The "about 52,000 lines of source, 3,145 tests" snapshot (ROADMAP.md:30-33) is superseded by the README's generated block (255 files / 111,338 lines / 5,875 tests, `README.md:320-323`).
 - Impact: The roadmap — the document the vision defers to for "delivery detail" — misstates the project's actual position in the first section a decision-maker reads; this is precisely the documentation-drift risk VISION.md:384 names.
 - Recommended fix: Rewrite "Where things stand" against the current tree (or generate it from `scripts/status.py` + the ops ledgers like the README block).
 - Missing test: A conventions test asserting ROADMAP's status claims against the generated status block / work-ledger status lines (analogous to `scripts/status.py --check` for README).
@@ -256,7 +256,7 @@ beyond existence.
 - Confidence: confirmed
 - Category: consistency / roadmap
 - Component: src/paa/ledger/recovery.py ↔ runtime composition
-- Location: `src/paa/ledger/recovery.py:47` ("WorkspaceSnapshotter" export), `:62` (protocol), `:988–997` (`if self._snapshotter is None: log.warning("recovery.checkpoint_skipped", reason="no snapshotter configured")`), `:1323–1354` (workspace verification skipped when None); `src/paa/runtime.py:718-723` constructs `RecoveryEngine(ledger, db, requeuer=queue, max_attempts=…)` — no `snapshotter` argument; README claim `README.md:19` ("checks workspace state against recorded manifests")
+- Location: `src/paa/ledger/recovery.py:47` ("WorkspaceSnapshotter" export), `:62` (protocol), `:988–997` (`if self._snapshotter is None: log.warning("recovery.checkpoint_skipped", reason="no snapshotter configured")`), `:1323–1354` (workspace verification skipped when None); `src/paa/runtime.py:719-724` constructs `RecoveryEngine(ledger, db, requeuer=queue, max_attempts=…)` — no `snapshotter` argument; README claim `README.md:19` ("checks workspace state against recorded manifests")
 - Root cause: The snapshotter contract and its recovery paths were built (they have their own branches and logs) but the composition root never supplies an implementor, so every production recovery run takes the skip branch.
 - Trigger: Any crash/recovery in a runtime built by `Runtime.build()`.
 - Expected: README property "Recovery … checks workspace state against recorded manifests, and resumes only work that is safe to resume" (README.md:19) and the Horizon 2 exit's "a crash restores the workspace to the last checkpoint" (ROADMAP.md:106-107).
@@ -298,7 +298,7 @@ beyond existence.
 - Confidence: confirmed
 - Category: consistency
 - Component: src/paa/context/allocator.py ↔ queue producers
-- Location: `src/paa/context/allocator.py:270` (the only `queue.claim(StreamName.WORKERS_ALLOC, …)` site); repo-wide grep shows no enqueue site for `WORKERS_ALLOC` in `src/` (stream constant `src/paa/storage/queue/base.py:60`); daemon wiring exists but gated off (`src/paa/daemon.py:288-333`; `AllocatorSettings.enabled` default `False` per ADR-0036)
+- Location: `src/paa/context/allocator.py:270` (the only `queue.claim(StreamName.WORKERS_ALLOC, …)` site); repo-wide grep shows no enqueue site for `WORKERS_ALLOC` in `src/` (stream constant `src/paa/storage/queue/base.py:60`); daemon wiring exists but gated off (`src/paa/daemon.py:275-320`; `AllocatorSettings.enabled` default `False` per ADR-0036)
 - Root cause: The allocator loop, scoring, and daemon supervision were built (ADR-0036's "off by default"), but the producer of candidate work items was never implemented (cross-ref: agent-08 — independently confirmed here).
 - Trigger: Enabling `allocator.enabled` and running the daemon.
 - Expected: The allocator scores a populated queue.
@@ -401,7 +401,7 @@ beyond existence.
   real-editor (Zed) run exists anywhere in the tree.
 - `tests/recorder/` (4 files, 50 tests incl. proxy policy denials and grandchild
   kill), `tests/observe/` (4 files, 59), `tests/thread/` (6 files, 99 incl. the
-  harness-swap line `tests/thread/test_engine.py:61`).
+  harness-swap line `tests/thread/test_engine.py:63`).
 - `tests/conventions/` (37 tests): markdown links + import conventions — checks
   links, not status claims (relevant to F-24-01/02/03).
 - Overall judgment: the W7/W9 evidence-surface tests are unusually honest (refusals
@@ -418,7 +418,7 @@ beyond existence.
 | H1.1 work tools | implemented+insufficiently verified | `src/paa/coder/fs_*/shell/git tools`; 188+ tests; ADR-0045 | Backend matrix (WSL2/Docker) evidence; sandbox wording fix (F-24-15) | Low |
 | H1.2 coder→ledger + kill-resume | implemented+verified | `coder/journal.py:1-33`; chaos 32 tests; drill 20/20 (`s1-report.md:119-138`) | — | — |
 | H1.3 real-model end to end | partial | Live free-model run to green tests (`s1-report.md:140-179`) | MUTATION_COMMITTED rung; cost capture; G1 decision (F-24-06) | High |
-| H1.4 mandates | implemented+insufficiently verified | `ledger/mandate.py`; `runtime.py:768`; doctor counts `cli/main.py:959-975` | Mid-run policy-change delivery (only submit-time refusal exists); TRIGGER/ELIGIBILITY deliberately deferred (D-1) | Low |
+| H1.4 mandates | implemented+insufficiently verified | `ledger/mandate.py`; `runtime.py:769`; doctor counts `cli/main.py:959-975` | Mid-run policy-change delivery (only submit-time refusal exists); TRIGGER/ELIGIBILITY deliberately deferred (D-1) | Low |
 | H1.5 async tool calls + cancellation | partial | Cancel done (`tests/coder/test_cancellation.py`; `coder/loop.py:266-308`); async delivery re-filed (SPEC 2 W5 close) | Async delivery as events; mid-run new input | Medium |
 | H1.6 lifecycle fault tests | implemented+verified | `tests/coder/test_recovery_chaos.py`; SPEC 2 W5 close disposition | — | — |
 | H1.7 doc truth | partial | `scripts/status.py` + generated block `README.md:320-323`; conventions 37 tests | ROADMAP/VISION/README status sections still stale (F-24-01/02/03); CI-gate unverified | Medium |
@@ -480,8 +480,8 @@ beyond existence.
    for a real person.
 5. **Cross-references verified with independent evidence:** effect registry v1
    implemented (ADR-0054 + tests) — confirmed; pipelines composition door stub
-   workers (agent-15 F-15-01) — confirmed at `compose.py:948-975`; workspace
-   snapshotter never wired (agent-04/21) — confirmed at `runtime.py:685-690` +
+   workers (agent-15 F-15-01) — confirmed at `compose.py:924-951`; workspace
+   snapshotter never wired (agent-04/21) — confirmed at `runtime.py:719-724` +
    `recovery.py:988-997`; allocator producer absent (agent-08) — confirmed
    (`allocator.py:270` sole claim site, no enqueue site); usage accounting dead-end
    (agent-13/19) — confirmed (`models/base.py:511-519` populated, zero consumers,

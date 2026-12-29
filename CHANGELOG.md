@@ -81,6 +81,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   first `await`), a refused delegation drains its in-flight siblings to their journalled outcomes
   and then propagates its control error to the root, and the aggregate reports children in
   delegation order whatever order they finish in (#405).
+- The daemon's dispatch loop runs a claimed batch's tasks concurrently instead of one after
+  another: a batch of `claim_batch=4` independent lineages no longer serialises into 4x the
+  latency of the slowest sandbox step. Each message still settles on its own — `ack` after its
+  run, `nack` with the growing backoff on failure — and the model router's
+  `max_concurrent_streams` semaphore still bounds concurrent model calls across the lineages
+  (#406).
 - Docs deduplication: `docs/plans and audits/` is renamed to `docs/plans-and-audits/` (no spaces);
   the stale `MCP_AND_PLUGINS.md` snapshot in it is replaced by a redirect note to the maintained
   `docs/MCP_AND_PLUGINS.md`; `docs/plans/archive/w6-w7-w9-legacy-copy.md` is deleted in favour of
@@ -124,6 +130,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   (a `RecursionError`). Such a frame is dropped with a one-line note on stderr (its type, never
   its content) and the loop keeps serving, instead of cancelling the live run and failing every
   pending ctx call (#352).
+- When two or more messages in a claimed batch fail to settle (the queue substrate refusing an
+  `ack`/`nack` under disk pressure), the daemon's dispatch pass now logs a
+  `daemon.batch_settlement_failed` line for *every* failing outcome before surfacing the first to
+  the supervisor — previously only the first refusal was logged and the rest of the multi-failure
+  pass stayed silent (#406).
 
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so

@@ -4,7 +4,7 @@ PAA's "backend" is not a separate service — it is the in-process cognitive
 runtime exposed through a CLI, a loopback FastAPI ingestion API, and a programmatic
 `Runtime`. There is no separate backend/frontend split in the traditional sense:
 the CLI and API are both thin edges over the same `Runtime` object
-(`src/paa/runtime.py:549`).
+(`src/paa/runtime.py:550`).
 
 ## Backend entry points
 
@@ -25,7 +25,7 @@ the CLI and API are both thin edges over the same `Runtime` object
 | `paa dashboard` | `cli/main.py:1421` | Interactive dashboard |
 | `paa tui` | `cli/main.py:1351` | Interactive dashboard |
 | `paa tui` | `cli/main.py:1351` | Interactive dashboard |
-| `Runtime.build()` | `src/paa/runtime.py:1445` | Programmatic composition root (used by all edges) |
+| `Runtime.build()` | `src/paa/runtime.py:1446` | Programmatic composition root (used by all edges) |
 
 ## Backend module responsibilities
 
@@ -61,7 +61,7 @@ by:
    over it (`cli/main.py:668`). The API delegates to the same `Runtime`.
 3. **Programmatic `Runtime`** — `async with await Runtime.build() as rt:
    cid = await rt.submit(...); outcome = await rt.run(cid)`
-   (`runtime.py:549`).
+   (`runtime.py:550`).
 
 All three converge on `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:173`).
 

@@ -123,6 +123,26 @@ class ChatWorkTools:
         """The coder policy every call runs under (deny-wins, PLAN-refuses)."""
         return self._policy
 
+    @property
+    def tools(self) -> dict[str, Tool]:
+        """A shallow copy of the jailed workspace tool catalogue."""
+        return dict(self._tools)
+
+    @property
+    def ledger(self) -> LedgerStore:
+        """The ledger every gated tool call journals into."""
+        return self._ledger
+
+    @property
+    def confirm(self) -> ConfirmCallback:
+        """The ASK confirmation callback currently bound to this door."""
+        return self._confirm
+
+    @property
+    def blob_store(self) -> BlobStoreLike | None:
+        """The optional cold-lake blob store used for oversized journal rows."""
+        return self._blob_store
+
     def bind_confirm(self, confirm: ConfirmCallback) -> None:
         """Bind the host's ASK prompt (the surface's late-binding point).
 

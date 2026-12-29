@@ -552,8 +552,9 @@ class AcpClient:
         """Route one decoded message: reply, agent request, or notification."""
         try:
             message: Any = json.loads(payload)
-        except json.JSONDecodeError:
-            # One bad frame must not kill the stream every other message
+        except (ValueError, RecursionError):
+            # JSONDecodeError is a ValueError; oversized integers and deep nesting
+            # raise the others. One bad frame must not kill the stream every other message
             # rides — the same resilience the MCP client's loop holds.
             log.warning("acp.client.malformed_json", preview=payload[:120])
             return
@@ -563,10 +564,15 @@ class AcpClient:
         method = message.get("method")
         if method is None:
             message_id = message.get("id")
-            future = self._pending.pop(message_id, None) if message_id is not None else None
+            # Only int ids can key _pending (this client mints ints); a bool,
+            # str, or unhashable id is malformed — dropped, never raised (#277).
+            if not isinstance(message_id, int) or isinstance(message_id, bool):
+                log.warning("acp.client.malformed_reply_id")
+                return
+            future = self._pending.pop(message_id, None)
             if future is not None and not future.done():
                 future.set_result(message)
-            elif message_id is not None:
+            else:
                 log.warning("acp.client.unknown_response_id", id=message_id)
             return
         if "id" in message:

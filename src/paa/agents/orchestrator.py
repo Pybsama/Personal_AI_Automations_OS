@@ -64,6 +64,7 @@ from paa.pipelines.builtin import (
 )
 
 if TYPE_CHECKING:
+    from paa.ambient.notify import PushNotifier
     from paa.context.allocator import AllocationResult
     from paa.ledger.store import LedgerStore
 
@@ -250,6 +251,7 @@ class ChiefOrchestrator:
         thread_engine: Any = None,
         fact_repository: FactRepository | None = None,
         memory_hub: MemoryHub | None = None,
+        push_notifier: PushNotifier | None = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue
@@ -292,6 +294,9 @@ class ChiefOrchestrator:
         # wired to the memory hub", and the child prompt composes from the
         # lineage packet and the goal alone, never a raise.
         self._fact_repository = fact_repository
+        # Optional ambient push notifier (ADR-0061 §6, issue #433): emits
+        # ``needs_approval`` when a human gate is newly opened.
+        self._push_notifier = push_notifier
         self._agent_manifest_ids: dict[str, str] = {}
         # The memory substrate behind the facade's recall/remember doors
         # (#407): injected rather than reached for, the same discipline as
@@ -1302,6 +1307,9 @@ class ChiefOrchestrator:
         """
         questions = await self.gate_history(ctx.correlation_id)
         discriminator = self._gate_discriminator(questions, role)
+        already_open = any(
+            not q.answered and q.discriminator == discriminator for q in questions
+        )
         await self.emit(
             ctx.correlation_id,
             EventType.AWAITING_HUMAN_ATTESTATION,
@@ -1311,6 +1319,27 @@ class ChiefOrchestrator:
             role=role,
             discriminator=discriminator,
         )
+        if not already_open and self._push_notifier is not None:
+            from paa.models.base import redact
+
+            reason = payload.get("reason")
+            detail = f" ({redact(reason)})" if isinstance(reason, str) and reason else ""
+            try:
+                await self._push_notifier.notify_async(
+                    "needs_approval",
+                    (
+                        f"Approval needed for {ctx.correlation_id} "
+                        f"[{role.value} {discriminator}]{detail}"
+                    ),
+                    correlation_id=str(ctx.correlation_id),
+                )
+            except Exception as exc:
+                log.warning(
+                    "orchestrator.push_failed",
+                    case="needs_approval",
+                    correlation_id=str(ctx.correlation_id),
+                    error=type(exc).__name__,
+                )
         return discriminator, await project(self._ledger, ctx.correlation_id)
 
     #: The private name the gate-identity tests call directly; the pipeline
