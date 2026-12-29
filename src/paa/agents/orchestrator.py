@@ -2199,13 +2199,13 @@ class ChiefOrchestrator:
         honestly.
 
         Degrade, never raise — the rule the recall rung below states, for
-        the read it guards: this projection is a ledger read awaited after
-        the ``SUBAGENT_CHILD_STARTED`` row is journaled and outside the
-        adapter try that writes the terminal fate, so an outage here would
-        refuse the delegation with a started row and no terminal fate — the
-        exact outcome the guarded rungs exist to prevent. A read that
-        fails costs the prompt its packet section, never the delegation
-        its child.
+        the read it guards. The prompt composes *before* the
+        ``SUBAGENT_CHILD_STARTED`` row is journaled, so neither an outage
+        nor a cancellation here (a ``BaseException`` the guards do not
+        catch) leaves a started row with no terminal fate — the shape the
+        adapter try's own cancellation handler exists to prevent. A read
+        that fails costs the prompt its packet section, never the
+        delegation its child.
         """
         from paa.models.base import redact
 
@@ -2455,10 +2455,10 @@ class ChiefOrchestrator:
         if linked_thread_id is not None:
             started_payload["thread_id"] = linked_thread_id
 
-        # Ledger before side effect: the child-start row commits before the
-        # adapter is even resolved, so a crash here leaves a lineage that
-        # says a child was launched and nothing about its fate yet — the
-        # recoverable shape, not a silent one.
+        # Ledger before side effect: the start row commits before the adapter is
+        # resolved. The work order composes first — a read, not a side effect —
+        # so a cancellation during it leaves no started row without a fate.
+        task_prompt = await self._child_task_prompt(payload, ctx)
         await self.emit(
             ctx.correlation_id,
             EventType.SUBAGENT_CHILD_STARTED,
@@ -2478,7 +2478,7 @@ class ChiefOrchestrator:
             mandate=mandate,
             obligations=decision.enforcement,
             adapter_kind=adapter_kind,
-            task_prompt=await self._child_task_prompt(payload, ctx),
+            task_prompt=task_prompt,
             timeout_s=decision.enforcement.wall_clock_limit_s,
             env_release=self._release_env_for(manifest),
             task_context=workspace_str,
