@@ -97,7 +97,7 @@ flowchart TD
 | `BoundedContextGatherer` (`context/gatherer.py`) | Enforces hard token ceiling on context packet | `compile()` | `TokenBudget`, `CharEstimator` | Context builders | Pure computation; no persistence |
 | `EscalatingModelRouter` (`models/router.py:179`) | Local-first routing with explicit, logged escalation to frontier | `complete()` / `complete_structured()` | Local provider, optional frontier provider, `LedgerStore` | `RouterModelAdapter` (via agents) | Writes `MODEL_ESCALATED` ledger event before frontier call |
 | `RouterModelAdapter` (`src/paa/runtime.py:181`) | Bridges agents' `ModelLike` protocol to the escalation router | `complete_structured()` (`src/paa/runtime.py:210`) | `EscalatingModelRouter` | All reasoning agents | No persistence (router logs escalations) |
-| `RecoveryEngine` (`ledger/recovery.py:1145`) | Post-crash boot sweep: replay, reconcile workspace, re-queue | `RecoveryEngine.boot_sweep()` (`recovery.py:1297`) | `LedgerStore`, `Database`, optional `WorkspaceSnapshotter`, optional queue requeuer | `ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1389`) | Writes `RECOVERY_REPLAY_COMPLETED`/`STATE_ROLLBACK_TRIGGERED`/`TASK_ABANDONED` events; restores workspace |
+| `RecoveryEngine` (`ledger/recovery.py:1145`) | Post-crash boot sweep: replay, reconcile workspace, re-queue | `RecoveryEngine.boot_sweep()` (`recovery.py:1297`) | `LedgerStore`, `Database`, optional `WorkspaceSnapshotter`, optional queue requeuer | `ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1418`) | Writes `RECOVERY_REPLAY_COMPLETED`/`STATE_ROLLBACK_TRIGGERED`/`TASK_ABANDONED` events; restores workspace |
 | `Daemon` (`daemon.py:66`) | Background loops: dispatch, ingestion, maintenance | `Daemon.start()` (`daemon.py:108`) | `Runtime`, `MemoryCreator`, `DecaySweeper` | `paa serve` (`cli/main.py:1257-1329`) | Claims queue messages; runs decay sweep; ingests signals |
 | `MemoryCreator` (`memory/creator.py`) | Ingests unprocessed signals into hot-serving facts | `MemoryCreator.run_batch()` | `Database`, `FactRepository` | Daemon ingestion loop | Writes entities/facts |
 | `DecaySweeper` (`memory/decay.py`) | Evicts stale facts via `C(t)=C₀·e⁻ˡᵃᵐᵇᵈᵃ·t` | `DecaySweeper.sweep()` | `Database`, `DomainPolicy` | Daemon maintenance loop | Deletes/archives stale fact rows |
@@ -117,9 +117,9 @@ CLI `paa submit` (cli/main.py:244)
     → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:429)
       → LedgerStore.append(TASK_REQUESTED) (ledger/store.py:145)
       → LedgerStore.append(TASK_QUEUED)
-      → queue.enqueue(StreamName.ORCHESTRATOR_CORE) (src/paa/agents/orchestrator.py:394)
+      → queue.enqueue(StreamName.ORCHESTRATOR_CORE) (src/paa/agents/orchestrator.py:399)
 CLI `paa run <id>` / daemon dispatch / API `?run=true`
-  → Runtime.run() (runtime.py:858)
+  → Runtime.run() (runtime.py:883)
     → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:625)
       → project(ledger, cid) (ledger/replay.py:607)
   → Runtime.run() (runtime.py:858)
@@ -155,7 +155,7 @@ Agent.handle (reasoning.py)
 API POST /signals (api/app.py:172)
   → SignalRepository.record() (signals.py:173)
     → cold_lake_signals row (+ CAS blob if oversized)
-Daemon ingestion loop (daemon.py:261)
+Daemon ingestion loop (daemon.py:282)
   → MemoryCreator.run_batch() (memory/creator.py)
     → claim_unprocessed signals
     → FactRepository.add_fact / upsert_entity (memory/facts.py:844, :373)
@@ -166,7 +166,7 @@ Daemon ingestion loop (daemon.py:261)
 
 ```
 paa recover / Daemon.start → Runtime.boot_recovery()
-  → ChiefOrchestrator.boot() (src/paa/agents/orchestrator.py:1548)
+  → ChiefOrchestrator.boot() (src/paa/agents/orchestrator.py:1577)
     → RecoveryEngine.boot_sweep() (recovery.py:1297)
       → verify_all_chains() (store.py:349)
       → open_correlations() (store.py:278)  — from head projection, not queue
@@ -229,16 +229,16 @@ paa agent "prompt" (cli/coder.py:44)
   step's declared `subtasks` each ride that door before the step's own sandbox
   command (`agents/reasoning.py:699`, issue #402).
 - **Storage substrates degrade, never raise:** `_try_vector/_try_graph/_try_queue`
-  catch all exceptions and return `None` with a warning (`runtime.py:1652-1675`).
+  catch all exceptions and return `None` with a warning (`runtime.py:1653-1678`).
 - **Sandbox probe is bounded at 40s:** `_acquire_sandbox` uses
   `asyncio.wait_for(..., timeout=_SANDBOX_PROBE_BOUND_SECONDS)` then falls
-  back to subprocess (`runtime.py:1920`).
+  back to subprocess (`runtime.py:1935`).
 - **API is an edge layer only:** `create_app` parses/validates and delegates to
   `Runtime`; it holds no application state and makes no model calls
   (`api/app.py:60`).
 - **Everything is injected:** `Runtime.build` accepts `model_adapter`,
   `model_router` overrides; agents take their collaborators in constructors
-  (`runtime.py:1445`).
+  (`runtime.py:1446`).
 
 ## 6. What would break if changed or removed
 

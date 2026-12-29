@@ -83,7 +83,7 @@ Write-once intake for raw external events:
   `release` (back to `unprocessed` only if currently `processing`).
 
 Consumers: API `POST /signals` (`api/app.py:333`), daemon ingestion loop
-(`daemon.py:261` → `MemoryCreator`).
+(`daemon.py:282` → `MemoryCreator`).
 
 ## 3. Vector — `src/paa/storage/vector/`
 
@@ -112,7 +112,7 @@ new facts, `creator.py:1516`), context gatherer semantic search
 - Explicit `"kuzu"`: raises `ImportError` if kuzu absent.
 - `"sqlite"`: always succeeds (recursive CTE traversal).
 
-Consumers: `Runtime._try_graph` (`src/paa/runtime.py:1665`), context builder graph
+Consumers: `Runtime._try_graph` (`src/paa/runtime.py:1666`), context builder graph
 neighbours (`context_agents.py:206`, bounded by `graph_hops` from modality
 profile).
 
@@ -160,7 +160,7 @@ dependencies installed (`AGENTS.md:60`).
 Degradation impact:
 - No vector → context gatherer semantic search returns `[]` (`context_agents.py:263-267`).
 - No graph → graph neighbours returns `[]` (`context_agents.py:412-422`).
-- No queue → orchestrator submit skips enqueue (`src/paa/agents/orchestrator.py:310`); daemon dispatch sleeps (`daemon.py:204`).
+- No queue → orchestrator submit skips enqueue (`src/paa/agents/orchestrator.py:315`); daemon dispatch sleeps (`daemon.py:216`).
 - No S3 → cold lake uses local CAS (`storage/coldlake/__init__.py:70`).
 
 ## 8. Consistency and parity

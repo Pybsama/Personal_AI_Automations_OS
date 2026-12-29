@@ -25,7 +25,7 @@ the CLI and API are both thin edges over the same `Runtime` object
 | `paa dashboard` | `cli/main.py:1421` | Interactive dashboard |
 | `paa tui` | `cli/main.py:1351` | Interactive dashboard |
 | `paa tui` | `cli/main.py:1351` | Interactive dashboard |
-| `Runtime.build()` | `src/paa/runtime.py:1445` | Programmatic composition root (used by all edges) |
+| `Runtime.build()` | `src/paa/runtime.py:1446` | Programmatic composition root (used by all edges) |
 
 ## Backend module responsibilities
 
@@ -63,7 +63,7 @@ by:
    cid = await rt.submit(...); outcome = await rt.run(cid)`
    (`runtime.py:550`).
 
-All three converge on `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:172`).
+All three converge on `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:173`).
 
 ## What the backend does NOT do (honest gaps)
 

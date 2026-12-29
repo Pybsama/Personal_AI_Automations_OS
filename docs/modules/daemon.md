@@ -33,21 +33,21 @@ cooperative via an `asyncio.Event`.
   consolidate, orphans, reconcile-vectors, analyze — after one initial
   interval (`src/paa/daemon.py:268`). The first tick is a dry-run preview;
   only a clean complete preview consumes the flag so the next tick deletes
-  (`src/paa/daemon.py:631`, `src/paa/daemon.py:645`). Curator construction
+  (`src/paa/daemon.py:631`, `src/paa/daemon.py:666`). Curator construction
   failure falls back to a bare `DecaySweeper.sweep()` honouring the same
   preview discipline (`src/paa/daemon.py:607`). The operator runbook —
   first-tick preview, snapshot-before-delete, cold-lake replay restore —
   lives in `docs/operations/deployment-and-runtime.md` (*Memory curation*).
 
-### Supervision (`src/paa/daemon.py:177`)
+### Supervision (`src/paa/daemon.py:189`)
 `_supervise(name, loop)` restarts on unexpected error after 1s; `CancelledError`
 propagates.
 
-### Shutdown (`src/paa/daemon.py:143`)
+### Shutdown (`src/paa/daemon.py:155`)
 `stop()` sets `self._stop`, cancels tasks, awaits drain. `run_forever()` blocks
-on the event (`src/paa/daemon.py:167`).
+on the event (`src/paa/daemon.py:179`).
 
-### Collaborators (`src/paa/daemon.py:74`)
+### Collaborators (`src/paa/daemon.py:76`)
 `_memory_creator()` builds `MemoryCreator(self._rt.db)`; unavailable degrades
 to `None` (ingestion skipped).
 
@@ -69,7 +69,7 @@ to `None` (ingestion skipped).
 | `Daemon` → `MemoryCreator` | `run_batch()` | Ingest signals | `src/paa/daemon.py:245` |
 | `Daemon` → `MemoryCurator` | `run_maintenance()` | Curate memory (decay, prune, consolidate, orphans, reconcile, analyze) | `src/paa/daemon.py:631` |
 | `cli.main serve` → `Daemon` | `Daemon(rt)`, `start()`/`stop()` | `paa serve` | `cli/main.py:1288` |
-| `Runtime.build` → boot recovery | `orchestrator.boot()` | Recovery at boot | `runtime.py:1399` |
+| `Runtime.build` → boot recovery | `orchestrator.boot()` | Recovery at boot | `runtime.py:1424` |
 
 ## Runtime behavior
 
@@ -80,9 +80,9 @@ to `None` (ingestion skipped).
 
 ## Failure behavior
 
-- Loop exception → logged, restarted after 1s (`src/paa/daemon.py:143`).
+- Loop exception → logged, restarted after 1s (`src/paa/daemon.py:155`).
 - Task run exception → logged, message nacked (redelivery up to
-  `max_delivery_attempts`) (`src/paa/daemon.py:159`).
+  `max_delivery_attempts`) (`src/paa/daemon.py:171`).
 - Ingestion failure → logged, skipped (`src/paa/daemon.py:182`).
 - Maintenance failure → logged, skipped (`src/paa/daemon.py:284`).
 - Recovery enqueue failure → logged, non-fatal (`recovery.py:1363`).

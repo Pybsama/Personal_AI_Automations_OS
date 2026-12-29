@@ -56,7 +56,7 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
   (default 2, `src/paa/agents/orchestrator.py:198`).
 - `_commit` (`src/paa/pipelines/builtin.py:702`) — `MUTATION_COMMITTED` (terminal).
 
-`mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:793`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:882`) runs
+`mediate_delegation()` (`src/paa/agents/orchestrator.py:582`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:798`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:887`) runs
 recovery.
 
 ### `reasoning.py` — planner, critic, router, worker
@@ -162,7 +162,7 @@ before each execution step (`builtin.py:1035`). Both use
 
 - `src/paa/agents/specialists/` is an empty package (`AGENTS.md:146`).
 - Router is optional; when absent, `_classify()` heuristic picks modality
-  (`src/paa/agents/orchestrator.py:398`).
+  (`src/paa/agents/orchestrator.py:403`).
 - Deterministic planner fallback is crude (splits on conjunctions).
 
 ## Related documents

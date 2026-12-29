@@ -34,7 +34,7 @@ Fully read (every line):
 
 **Total: 17 files, 12,060 LOC** (all 11,578 LOC of the assigned module plus the child SDK).
 
-Targeted-depth supporting reads (cross-module evidence for findings/cross-checks): `src/paa/ledger/events.py:60-110` (idempotency key), `src/paa/ledger/store.py:114-150` (dedupe-returns-existing), `src/paa/ledger/replay.py:247-287` (attempts fold rule), `src/paa/ledger/recovery.py:425-439, 1230-1270` (sweep event set + retry ceiling), `src/paa/agents/orchestrator.py:497-590` (host failure path, `emit` default attempt=0), `src/paa/cli/pipeline.py` (run doors, ~lines 143-700), `src/paa/runtime.py:450-500` (manager dispatch), `docs/modules/pipelines.md` (Known gaps), `docs/adr/0050`, `0052`, `0055`.
+Targeted-depth supporting reads (cross-module evidence for findings/cross-checks): `src/paa/ledger/events.py:60-110` (idempotency key), `src/paa/ledger/store.py:114-150` (dedupe-returns-existing), `src/paa/ledger/replay.py:247-287` (attempts fold rule), `src/paa/ledger/recovery.py:425-439, 1230-1270` (sweep event set + retry ceiling), `src/paa/agents/orchestrator.py:502-595` (host failure path, `emit` default attempt=0), `src/paa/cli/pipeline.py` (run doors, ~lines 143-700), `src/paa/runtime.py:451-501` (manager dispatch), `docs/modules/pipelines.md` (Known gaps), `docs/adr/0050`, `0052`, `0055`.
 
 ## Execution paths traced
 
@@ -57,7 +57,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: consistency / honesty
 - Component: pipelines.compose / cli / runtime
-- Location: src/paa/pipelines/compose.py:937-955 (stub runner); src/paa/cli/pipeline.py:820 (`runners = default_host_runners(registry)`); src/paa/runtime.py:1055 (`runners=default_host_runners(registry)`)
+- Location: src/paa/pipelines/compose.py:937-955 (stub runner); src/paa/cli/pipeline.py:820 (`runners = default_host_runners(registry)`); src/paa/runtime.py:1056 (`runners=default_host_runners(registry)`)
 - Root cause: `default_host_runners` — the only runner table both production composition doors use — mints a runner that returns `PipelineResult(status=COMPLETED, summary=f"delegation received by {run.name}")` without executing anything (compose.py:783-788). The docstring admits "Wiring the full one-shot drivers per worker is the improve-wave follow-up", but the consumers present it as real delegation: the CLI driver's docstring (cli/pipeline.py:600-602) claims "The workers are the registered builtins' own one-shot drivers".
 - Trigger: any `builtin.manager` run through either production door, e.g. `paa pipeline run builtin.manager '{"delegations":[{"pipeline":"coder.tool-loop","goal":"fix the test"}]}'`.
 - Expected: a journalled `sub_run` COMPLETED row attests the child actually ran (the ledger-is-the-truth invariant).
@@ -113,7 +113,7 @@ Targeted-depth supporting reads (cross-module evidence for findings/cross-checks
 - Confidence: confirmed
 - Category: security / policy
 - Component: pipelines.compose / runtime
-- Location: src/paa/runtime.py:825-831 (`run_composition(...)` without `allowed=`); contrast src/paa/cli/pipeline.py:682 (`allowed=tuple(allow) if allow else None`); src/paa/pipelines/compose.py:346-352, 482 (scope enforced per child selection only when passed); compose.py:982-986 documents `allowed` as "the mandate's pipeline scope, enforced on every child selection"
+- Location: src/paa/runtime.py:826-832 (`run_composition(...)` without `allowed=`); contrast src/paa/cli/pipeline.py:682 (`allowed=tuple(allow) if allow else None`); src/paa/pipelines/compose.py:346-352, 482 (scope enforced per child selection only when passed); compose.py:982-986 documents `allowed` as "the mandate's pipeline scope, enforced on every child selection"
 - Root cause: the `Runtime._dispatch` manager path omits the scope, so a task recorded as `pipeline="builtin.manager"` can delegate to any registered pipeline regardless of the mandate that authorized the run.
 - Trigger: a mandate whose pipeline scope excludes a child pipeline; the manager's decomposition names it.
 - Expected: ADR-0052's authority rule ("authority limits pipelines (mandate scope)") holds transitively through `sub_run`.

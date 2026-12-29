@@ -12,17 +12,17 @@ outcome through the backend. It reflects the actual execution order in
 | `paa run <id>` | `cli/main.py:358` | `run` → `Runtime.run()` |
 | API `POST /tasks` (`?run=true`) | `api/app.py:226` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
 | API `POST /tasks` (`?run=false`) | `api/app.py:226` | Submit + queue only; daemon drains later |
-| Daemon dispatch loop | `daemon.py:202` | `_claim_and_run()` → `Runtime.run(cid)` |
+| Daemon dispatch loop | `daemon.py:214` | `_claim_and_run()` → `Runtime.run(cid)` |
 | Recovery requeue | `recovery.py:1966` | `_requeue()` → queue → daemon dispatch |
 
-All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:592`).
+All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:597`).
 
 ## Phase 1 — Project existing state
 
 `run(correlation_id)` calls `project(self._ledger, correlation_id)`
 (`src/paa/agents/orchestrator.py:582`). If the projection is terminal, it returns immediately
 (`src/paa/agents/orchestrator.py:582`). Otherwise it builds an `AgentContext` from the
-modality profile (`_context_for`, `src/paa/agents/orchestrator.py:716`).
+modality profile (`_context_for`, `src/paa/agents/orchestrator.py:721`).
 
 ## Phase 2 — Hydrate context
 
@@ -64,7 +64,7 @@ pipeline's `ctx.check_policy` reaches):
     (`src/paa/pipelines/builtin.py:626`).
   - Returns; phase becomes `BLOCKED` (terminal).
 - On `requires_human_gate`: emits `AWAITING_HUMAN_ATTESTATION`; phase parks
-  (`src/paa/agents/orchestrator.py:1079`). Never auto-clears across restart
+  (`src/paa/agents/orchestrator.py:1084`). Never auto-clears across restart
   (`ledger/replay.py:65`).
 - Otherwise emits `POLICY_CLEARED` with `risk_score` (`src/paa/pipelines/builtin.py:694`);
   phase becomes `EXECUTING`.
@@ -122,7 +122,7 @@ else (budget exhausted):
 | Human gate rejected | `HUMAN_GATE_REJECTED` | BLOCKED | Terminal |
 
 `EXECUTION_FAILED` is emitted by the `except PaaError` branch in `run()`
-(`src/paa/agents/orchestrator.py:669`), which re-projects and returns the error payload.
+(`src/paa/agents/orchestrator.py:674`), which re-projects and returns the error payload.
 
 ## Sequence diagram
 

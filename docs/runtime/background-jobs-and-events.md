@@ -9,16 +9,16 @@ default (Redis optional), and the ledger is authoritative over the queue
 
 ## 1. The Daemon
 
-`Daemon(runtime)` (`daemon.py:71`) runs three cooperating, independently
+`Daemon(runtime)` (`daemon.py:73`) runs three cooperating, independently
 `Daemon(runtime)` (`daemon.py:66`) runs six cooperating, independently
 supervised loops plus a one-time boot recovery:
 
 | Loop | Interval | What it does |
 |---|---|---|
-| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:196`) |
+| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:208`) |
 | Dispatch | 0.5s | Claims up to `claim_batch` tasks from `StreamName.ORCHESTRATOR_CORE` and runs the batch's lineages concurrently through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:174`) |
 | Boot recovery | once at `start()` | `runtime.boot_recovery()` — replay open lineages, reconcile workspaces, re-queue (`daemon.py:119`) |
-| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:186`); a failed task also emits the redacted `failure` push (`daemon.py:238`) |
+| Dispatch | 0.5s | Claims queued tasks from `StreamName.ORCHESTRATOR_CORE` and runs each through `runtime.run(cid)`; `ack` on success, `nack` on failure (`daemon.py:198`); a failed task also emits the redacted `failure` push (`daemon.py:238`) |
 | Ingestion | 1.0s | Drains unprocessed signals into hot serving via `MemoryCreator.run_batch(limit=25)`; isolates one poison signal from the batch (`daemon.py:257`) |
 | Maintenance | 6h | `DecaySweeper(db).sweep()` — evicts stale facts per domain decay policy (`daemon.py:277`) |
 | Reflection | weekly (polled hourly) | `_run_reflection_tick` runs the improvement reflection pass when due, serialized after the maintenance prune (`daemon.py:306`) |
@@ -32,7 +32,7 @@ others. `asyncio.CancelledError` propagates on shutdown.
 
 ### Shutdown
 Cooperative: `stop()` sets an `asyncio.Event`; loops check it between cycles
-to `max_delivery_attempts` (`daemon.py:254`).
+to `max_delivery_attempts` (`daemon.py:940`).
 The claimed batch runs concurrently (one task per message, gathered; #406) and
 each message settles on its own: on exception it `nack`s (with error) rather
 than `ack`, allowing redelivery up to `max_delivery_attempts` (`daemon.py:744`).

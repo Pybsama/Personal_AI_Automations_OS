@@ -6,7 +6,7 @@
 - **Path:** `src/paa/tui/chat/console.py` (the textual-free service) + `ConsoleScreen` and its modals in `src/paa/tui/chat/screens.py:1079`
 - **Main responsibility:** loop management as a TUI surface — the registry panel (trust, tier, version, evidence badge), install/activate/fork, and the six-check conformance run. A view plus a thin dispatcher: no new authority, no new gate, nothing model-decided.
 - **Architectural layer:** Presentation, on the C4.4 chat kit's thin-boundary rule (the operator dashboard stays Rich; the console is a screen of the chat app, not a sibling product)
-- **Entrypoints:** `ChatApp.console_service` (`src/paa/tui/chat/app.py:565`), the Ctrl+B binding (`src/paa/tui/chat/app.py:263-269`), and `paa chat --console` (`src/paa/cli/chat.py:355-357`)
+- **Entrypoints:** `ChatApp.console_service` (`src/paa/tui/chat/app.py:574`), the Ctrl+B binding (`src/paa/tui/chat/app.py:263-269`), and `paa chat --console` (`src/paa/cli/chat.py:355-357`)
 - **Public interfaces:** `ConsoleService`, `SkillPanelRow`, `PipelineForkRow`, `render_fork_overlay` (`src/paa/tui/chat/console.py`)
 - **Other modules that depend on it:** none — it is a leaf view; the chat app constructs it lazily, so a session that never opens the console pays nothing for it.
 
@@ -27,7 +27,7 @@ CLI verbs enforce:
 
 ### `console.py` — the service
 
-`ConsoleService` (`src/paa/tui/chat/console.py:286`) is constructed from the pieces the chat wiring already holds (ledger, relational backend, `PAA_HOME`, permission mode, and the runtime's sandbox — carried by `ChatWiring.sandbox`, `src/paa/tui/chat/wiring.py:81`). It owns no state beyond those references:
+`ConsoleService` (`src/paa/tui/chat/console.py:286`) is constructed from the pieces the chat wiring already holds (ledger, relational backend, `PAA_HOME`, permission mode, and the runtime's sandbox — carried by `ChatWiring.sandbox`, `src/paa/tui/chat/wiring.py:82`). It owns no state beyond those references:
 
 - `pipeline_rows()` / `fork_rows()` — the registry's own rows, plus the personal forks with their load verdicts (`ok`, `invalid (reason)`, `source no longer registered`).
 - `discover()` / `install()` / `activate()` — pass-throughs to the extension surface; a gate's refusal is returned as a refusal and rendered as one, never retried around.
@@ -50,7 +50,6 @@ The one-line status area names outcomes with glyphs (✓/✗), never colour alon
 
 ### The doors
 
-Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:281`), and `paa chat --console` opens the app on the console with Esc climbing back to the conversation (`src/paa/tui/chat/app.py:2163-2171`). The flag refuses the `--plain` combination rather than silently opening a surface the plain loop does not have (`src/paa/cli/chat.py:378-382`).
 Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:514`), and `paa chat --console` opens the app on the console with Esc climbing back to the conversation (`src/paa/tui/chat/app.py:683-694`). The flag refuses the `--plain` combination rather than silently opening a surface the plain loop does not have (`src/paa/cli/chat.py:378-382`).
 
 ## Inputs and outputs

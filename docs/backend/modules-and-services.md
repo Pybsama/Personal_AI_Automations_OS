@@ -334,7 +334,7 @@ Python-computed normalisation to close
 ([**ADR-0029**](../adr/0029-entity-resolution-parity.md)).
 
 ### `memory/creator.py`, `curator.py`, `contradiction.py`, `world_model.py`
-- `MemoryCreator.run_batch()` — ingests signals into facts (`daemon.py:182`).
+- `MemoryCreator.run_batch()` — ingests signals into facts (`daemon.py:194`).
 - `MemoryCurator` — nightly consolidation.
 - `contradiction.py` — quarantines conflicting facts above threshold; demands
   human tie-break (never auto-resolves).

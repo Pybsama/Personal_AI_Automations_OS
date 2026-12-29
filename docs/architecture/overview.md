@@ -82,7 +82,7 @@ Runtime.build()
   └─ ChiefOrchestrator
 ```
 
-`src/paa/runtime.py:1452`.
+`src/paa/runtime.py:1453`.
 
 ### 2. Optional backends degrade; they never raise
 
@@ -170,7 +170,7 @@ waiters can exist — the RFC's safety property is preserved by construction,
 not by prohibiting peer calls.
 
 `src/paa/agents/base.py:22`, `src/paa/agents/delegation.py:48`,
-`src/paa/agents/orchestrator.py:745`.
+`src/paa/agents/orchestrator.py:750`.
 
 ## Configuration philosophy
 

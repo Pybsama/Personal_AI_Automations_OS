@@ -73,7 +73,7 @@ Everything else in this document is plumbing around those two.
 | Piece | State | Where |
 |---|---|---|
 | MCP protocol client (JSON-RPC 2.0 over stdio, both framings, robust to crash/timeout/bad JSON) | **works, tested** | `src/paa/skills/adapters/mcp.py` |
-| MCP server → `SkillContract` mapping | **works** | `src/paa/skills/adapters/mcp.py:831-885` |
+| MCP server → `SkillContract` mapping | **works** | `src/paa/skills/adapters/mcp.py:838-892` |
 | MCP server process launch | **via `SandboxSession` — fixed in C5.3 (Wave 5)** | `src/paa/skills/adapters/mcp.py:317` — `sandbox.open(spec)` with the `SandboxSpec` env allowlist, workspace-jail cwd, memory ceiling and whole-tree kill on close; the ad-hoc `create_subprocess_exec` this row used to describe is gone, and a dispatch with no sandbox is refused. Only `SubprocessSandbox` implements `open()` today (`PROCESS`, not gVisor); Docker/WSL/dry-run refuse. |
 | The claim that this is contained | **was false; the false claim was deleted in C5.3** | the containment story is now stated honestly with the backend's own `IsolationLevel` label — `src/paa/skills/adapters/mcp.py:8-38` — and refusals at the boundary are `TOOL_CALL_DENIED` ledger rows (`manifest ∩ mandate ∩ policy`) |
 | Sandbox contract | **two contracts: `run` for one-shots, `open` for long-lived duplex children (`SandboxSession`)** | `src/paa/sandbox/base.py:976` — `Sandbox.run(spec) -> SandboxResult` — alongside `Sandbox.open(spec) -> SandboxSession` at `src/paa/sandbox/base.py:987` |

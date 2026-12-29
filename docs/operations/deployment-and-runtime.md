@@ -26,7 +26,7 @@ live-server run still needs a pass (parity + backend verification pending).
 
 ## Runtime startup
 
-Programmatic: `Runtime.build()` (`src/paa/runtime.py:1440`):
+Programmatic: `Runtime.build()` (`src/paa/runtime.py:1465`):
 1. `Settings()` → `ensure_directories()` creates all state dirs
    (`config.py:1763`).
 2. `Database` connects + applies `schema_sqlite.sql`.
@@ -34,13 +34,13 @@ Programmatic: `Runtime.build()` (`src/paa/runtime.py:1440`):
 4. Model router built (or a `model_adapter` injected); `RouterModelAdapter`
    wraps it.
 5. Optional backends: `_try_vector`, `_try_graph`, `_try_queue` — degrade, never
-   raise (`runtime.py:1652-1675`).
+   raise (`runtime.py:1653-1678`).
 6. `_build_agents()` constructs planner, policy, worker, critic, context
    builders, router (`runtime.py:1997`).
 7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1934`).
 8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1602`).
 9. `boot_recovery()` runs `RecoveryEngine.boot_sweep()` before accepting work
-   (`runtime.py:1444`).
+   (`runtime.py:1465`).
 
 CLI one-shot commands build a `Runtime`, do one thing, print, and close
 (`cli/main.py:133`). `paa serve` builds one `Runtime`, starts the `Daemon` and
@@ -49,7 +49,7 @@ FastAPI app over it (`cli/main.py:803`).
 ## Daemon loops
 
 - Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs via
-  `runtime.run(cid)`, `ack`/`nack` (`src/paa/daemon.py:225`).
+  `runtime.run(cid)`, `ack`/`nack` (`src/paa/daemon.py:237`).
 `Daemon(runtime)` (`src/paa/daemon.py:66`):
 - Boot recovery first, before any new work is accepted (`src/paa/daemon.py:108`).
 - Dispatch loop (0.5s): claims `StreamName.ORCHESTRATOR_CORE` messages, runs the
@@ -64,22 +64,22 @@ FastAPI app over it (`cli/main.py:803`).
   curator: first-tick preview, snapshot, and rollback live here (see
   *Memory curation* below); `docs/modules/daemon.md` and
   `docs/modules/memory.md` link to it.
-- Supervised: one loop crashing doesn't stop others (`src/paa/daemon.py:147`).
-- Cooperative shutdown via `asyncio.Event` (`src/paa/daemon.py:125`).
+- Supervised: one loop crashing doesn't stop others (`src/paa/daemon.py:159`).
+- Cooperative shutdown via `asyncio.Event` (`src/paa/daemon.py:136`).
 
 ## Memory curation (authoritative runbook)
 
 The daemon maintenance loop runs the full curator
-(`src/paa/daemon.py:281`, `src/paa/memory/curator.py:176`), not a bare decay
+(`src/paa/daemon.py:302`, `src/paa/memory/curator.py:176`), not a bare decay
 sweep. It fires once per `maintenance_interval` (6h default): the loop sleeps
 one interval first, so the first tick runs ~6h after boot
-(`src/paa/daemon.py:287`).
+(`src/paa/daemon.py:308`).
 
 **First tick is a dry-run preview; the second deletes.** The first tick runs
 with `dry_run=True` — counts are logged, nothing is deleted — and only a
 clean, complete, error-free preview consumes the flag so the *next* tick
 actually deletes (`src/paa/daemon.py:596`,
-`src/paa/daemon.py:645`). Watch `daemon.curation_started` and
+`src/paa/daemon.py:666`). Watch `daemon.curation_started` and
 `daemon.curation_completed(dry_run=True)` for the would-delete counts
 (`src/paa/daemon.py:635`, `src/paa/daemon.py:662`). A budget stop or a
 phase error keeps the daemon in preview (the safe direction) and logs
@@ -148,7 +148,7 @@ All state under `PAA_HOME` (default `~/.paa`, outside the repo):
 - `GET /health` returns backend type names and open task count
   (`api/app.py:77`).
 - `src/paa/observability/` (logging, metrics, tracing, runs) is wired into
-  the runtime's run door (`runtime.py:1593` builds the tracer), queryable with
+  the runtime's run door (`runtime.py:1594` builds the tracer), queryable with
   `paa runs list/show`, and tested —
   the SPAN-to-EVENT correspondence asserted against the ledger's own rows,
   runtime telemetry persistence, and the OTLP egress bridge over a real wire
