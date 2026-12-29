@@ -817,14 +817,25 @@ def build_child_env(
         ) from exc
     env[RECURSION_DEPTH_ENV] = str(child_depth)
 
-    # Caller allowlist wins — passing a secret deliberately is the supported
-    # way to give a workload a credential it genuinely needs. The recursion
-    # depth is the one exception that re-asserts afterwards: it is a
-    # sandbox-owned fact (RESERVED_CHILD_ENV), and a caller that forged it
-    # through the Python API would hand the next PAA process a lie about
-    # where it sits in the chain.
+    # Reject reserved keys at the owning boundary (issue #338): every
+    # sandbox backend builds its child env here, so refusing RESERVED_CHILD_ENV
+    # case-insensitively ensures no caller can overwrite PATH, HOME, TMPDIR,
+    # loader hooks, PYTHONPATH, or PAA_RECURSION_DEPTH even if an outer door
+    # forgets to pre-filter.
+    bad_keys = sorted(
+        k for k in spec.env if not k.strip() or k.upper() in RESERVED_CHILD_ENV
+    )
+    if bad_keys:
+        raise SandboxError(
+            "reserved or blank child env key(s) refused at sandbox boundary: "
+            f"{', '.join(repr(k) for k in bad_keys)}",
+            keys=bad_keys,
+        )
+
+    # Caller allowlist wins for non-reserved keys — passing a secret
+    # deliberately is the supported way to give a workload a credential it
+    # genuinely needs.
     env.update(spec.env)
-    env[RECURSION_DEPTH_ENV] = str(child_depth)
     return env
 
 

@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 from paa.evals.harnesses import DROID, _harness_script, get_adapter
-from tests.evals.conftest import src_on_path
+from tests.evals.conftest import src_dir
 
 _PY = sys.executable
 
@@ -149,7 +149,7 @@ def _spawn_bound_launcher(
     env = dict(os.environ)
     env["PAA_EVAL_HARNESS_BIN"] = str(stub)
     env["PAA_EVAL_HARNESS_RANGE"] = DROID.version_range
-    env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+    env["PYTHONPATH"] = src_dir()
     proc = subprocess.Popen(
         [_PY, "-u", str(_harness_script("droid.py"))],
         cwd=workspace,
@@ -281,7 +281,7 @@ class TestTheLauncherContract:
         assert not (workspace / droid_stub.name).exists()
         env = dict(DROID.child_env(_scratch_task(), workspace))
         env["PAA_RECORD_RUN_DIR"] = str(tmp_path)
-        env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+        env["PYTHONPATH"] = src_dir()
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         assert Path(env["PAA_EVAL_HARNESS_BIN"]).is_absolute()
         from paa.evals.harnesses import _harness_script

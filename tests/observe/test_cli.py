@@ -137,6 +137,19 @@ class TestObserveCommand:
         assert result.exit_code == 2
         assert "reserved child key" in result.output
 
+    def test_a_whitespace_only_env_key_is_refused(self) -> None:
+        """`--env " =value"` — a blank key ``build_child_env`` refuses at
+        the boundary (#338) — is refused at the door by the combined
+        guard's strip-check (the same blank-key rule the boundary owns),
+        never at spawn with SandboxError: the door and the boundary agree
+        on what a legal key is."""
+        result = runner.invoke(
+            app,
+            ["observe", "--env", " =value", "--", sys.executable, "-c", "pass"],
+        )
+        assert result.exit_code == 2
+        assert "reserved child key" in result.output
+
     def test_an_empty_command_is_refused(self) -> None:
         result = runner.invoke(app, ["observe", "--"])
         assert result.exit_code == 2  # typer: the argument is required

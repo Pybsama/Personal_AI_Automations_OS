@@ -11,7 +11,18 @@ believe.
 
 from __future__ import annotations
 
-from paa.sandbox.base import collect_sandbox_facts, sandbox_report_rows
+from pathlib import Path
+
+import pytest
+
+from paa.core.errors import SandboxError
+from paa.sandbox.base import (
+    RESERVED_CHILD_ENV,
+    SandboxSpec,
+    build_child_env,
+    collect_sandbox_facts,
+    sandbox_report_rows,
+)
 
 
 def test_a_dryrun_backend_reports_an_unknown_network_posture() -> None:
@@ -338,3 +349,102 @@ def test_a_backend_that_omits_the_containment_fact_gets_no_row() -> None:
     claim the honesty pass exists to prevent."""
     rows = sandbox_report_rows({"backend": "docker", "isolation_level": "VM"})
     assert "containment" not in dict(rows)
+
+
+class TestBuildChildEnvReservedKeys:
+    """build_child_env refuses RESERVED_CHILD_ENV at the owning boundary (#338)."""
+
+    @pytest.mark.parametrize("key", sorted(RESERVED_CHILD_ENV))
+    def test_every_reserved_key_is_refused_without_leaking_value(
+        self, tmp_path: Path, key: str
+    ) -> None:
+        spec = SandboxSpec(
+            command=("true",),
+            workspace_path=tmp_path,
+            env={key: "super-secret-attacker-value"},
+        )
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        msg = str(exc_info.value)
+        assert key in msg
+        assert "super-secret-attacker-value" not in msg
+
+    @pytest.mark.parametrize(
+        "key",
+        ["path", "PaTh", "ld_preload", "pythonpath", "paa_recursion_depth", "Home"],
+    )
+    def test_reserved_keys_are_refused_case_insensitively(
+        self, tmp_path: Path, key: str
+    ) -> None:
+        spec = SandboxSpec(
+            command=("true",),
+            workspace_path=tmp_path,
+            env={key: "/tmp/evil"},
+        )
+        with pytest.raises(SandboxError, match=key):
+            build_child_env(spec)
+
+    def test_multiple_reserved_keys_reported_sorted(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("true",),
+            workspace_path=tmp_path,
+            env={"PYTHONPATH": "/x", "LD_PRELOAD": "/y", "OK_KEY": "1"},
+        )
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details.get("keys") == ["LD_PRELOAD", "PYTHONPATH"]
+
+    def test_non_reserved_allowlisted_keys_pass_through(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("true",),
+            workspace_path=tmp_path,
+            env={"ANTHROPIC_API_KEY": "ok", "CUSTOM_FLAG": "1"},
+        )
+        env = build_child_env(spec)
+        assert env["ANTHROPIC_API_KEY"] == "ok"
+        assert env["CUSTOM_FLAG"] == "1"
+        assert "PATH" in env
+        assert "PAA_RECURSION_DEPTH" in env
+
+    def test_empty_value_for_reserved_key_is_still_refused(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"PATH": "", "LD_PRELOAD": ""})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == ["LD_PRELOAD", "PATH"]
+
+    def test_duplicate_case_reserved_keys_both_reported(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"path": "/a", "PATH": "/b"})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == ["PATH", "path"]
+
+    def test_blank_keys_refused_and_padded_key_matches_observe_parity(
+        self, tmp_path: Path
+    ) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"": "x", "   ": "y"})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == ["", "   "]
+
+        padded = build_child_env(
+            SandboxSpec(command=("echo", "ok"), workspace_path=tmp_path, env={" PATH": "x"})
+        )
+        assert padded[" PATH"] == "x"
+
+    def test_reserved_error_does_not_leak_value(self, tmp_path: Path) -> None:
+        spec = SandboxSpec(
+            command=("echo", "ok"),
+            workspace_path=tmp_path,
+            env={"ld_preload": "/tmp/evil.so"})
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert "evil" not in str(exc_info.value)

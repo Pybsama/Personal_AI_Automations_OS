@@ -302,6 +302,20 @@ class TestRecordRun:
         assert result.exit_code == 2
         assert "KEY=VAL" in result.output
 
+    def test_a_whitespace_only_env_key_is_refused(self) -> None:
+        """`--env " =value"` — a blank key ``build_child_env`` refuses at
+        the boundary (#338) — is refused at the door (the strip-check, the
+        same blank-key rule the boundary owns), never at spawn with
+        SandboxError: the door and the boundary agree on what a legal key
+        is."""
+        result = runner.invoke(
+            app,
+            ["record", "run", "--env", " =value", "--", "true"],
+        )
+        assert result.exit_code == 2
+        assert "KEY=VAL" in result.output
+        assert "reserved child key" not in result.output
+
     def test_the_reserved_key_refusal_prints_the_key_never_the_value(self) -> None:
         """Secret-safe refusals: the offending key's name, never its value."""
         result = runner.invoke(

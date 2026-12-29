@@ -256,20 +256,25 @@ def record_run(
             console.print(f"[red]--env expects KEY=VAL, got {item!r}[/red]")
             raise typer.Exit(2)
         key, _, val = item.partition("=")
-        if not key:
+        # The strip-check is build_child_env's own blank-key rule (#338):
+        # a whitespace-only key is a blank key, refused here at the door
+        # as the usage error instead of dying at spawn with SandboxError.
+        if not key.strip():
             console.print(f"[red]--env expects KEY=VAL, got {item!r}[/red]")
             raise typer.Exit(2)
         if key.upper() in RESERVED_CHILD_ENV:
             # The observe door's refusal, byte-identical for every reserved
             # key (F-17-07): the sandbox owns PATH, HOME, temp and loader
-            # variables, and build_child_env is caller-wins, so a reserved
-            # key here would replace what the sandbox built rather than add
-            # to it. The canonical set is shared so this third env door
-            # cannot grow its own idea of "reserved". One deliberate
-            # divergence, not covered by that claim: the empty-key shape
-            # ``=value`` keeps the malformed-KEY=VAL refusal above, where
-            # observe's combined guard prints this reserved wording for
-            # ``''`` — same exit 2 either way (the choice is documented in
+            # variables, and build_child_env refuses every reserved key at
+            # its boundary (#338), so a reserved key here would die at
+            # spawn with SandboxError — this door refuses it first, as the
+            # usage error. The canonical set is shared so this third env
+            # door cannot grow its own idea of "reserved". One deliberate
+            # divergence, not covered by that claim: blank keys — the empty
+            # ``=value`` shape and its whitespace-only kin, both refused by
+            # the strip-check above — keep the malformed-KEY=VAL wording,
+            # where observe's combined guard prints this reserved wording
+            # for them — same exit 2 either way (the choice is documented in
             # the IMPL-01 report §9).
             console.print(
                 f"[red]--env refuses reserved child key {key!r}[/red] — "
