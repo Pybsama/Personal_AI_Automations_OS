@@ -302,6 +302,47 @@ class TestRecordRun:
         assert result.exit_code == 2
         assert "KEY=VAL" in result.output
 
+    def test_a_whitespace_only_env_key_is_refused(self) -> None:
+        """`--env " =value"` — a blank key ``build_child_env`` refuses at
+        the boundary (#338) — is refused at the door through the same
+        predicate (``refused_child_env_key``: not a portable identifier),
+        never at spawn with SandboxError: the door and the boundary agree
+        on what a legal key is."""
+        result = runner.invoke(
+            app,
+            ["record", "run", "--env", " =value", "--", "true"],
+        )
+        assert result.exit_code == 2
+        assert "KEY=VAL" in result.output
+        assert "reserved child key" not in result.output
+
+    @pytest.mark.parametrize("assignment", [" PATH=/tmp/attacker", "ld_preload =/tmp/evil.so"])
+    def test_a_padded_reserved_key_is_refused_as_reserved(self, assignment: str) -> None:
+        """`--env " PATH=/x"`: a reserved name with whitespace around it is
+        still that name, refused with the reserved wording — the same
+        predicate the boundary applies (``refused_child_env_key``), so the
+        door and the boundary admit and refuse the same keys."""
+        result = runner.invoke(app, ["record", "run", "--env", assignment, "--", "true"])
+        assert result.exit_code == 2
+        assert "reserved child key" in result.output
+        assert "KEY=VAL" not in result.output
+        assert "/tmp/attacker" not in result.output
+        assert "/tmp/evil.so" not in result.output
+
+    @pytest.mark.parametrize(
+        "assignment", ["=s3cret-v", "my.key=s3cret-v", "9KEY=s3cret-v"]
+    )
+    def test_a_malformed_env_key_is_refused_as_a_usage_error(self, assignment: str) -> None:
+        """A non-identifier key — refused as malformed at the boundary
+        (#338) — is refused at the door through the same predicate, with the
+        malformed-KEY=VAL wording: it is not a reserved name, it is not a
+        name. The value is never echoed."""
+        result = runner.invoke(app, ["record", "run", "--env", assignment, "--", "true"])
+        assert result.exit_code == 2
+        assert "KEY=VAL" in result.output
+        assert "reserved child key" not in result.output
+        assert "s3cret-v" not in result.output
+
     def test_the_reserved_key_refusal_prints_the_key_never_the_value(self) -> None:
         """Secret-safe refusals: the offending key's name, never its value."""
         result = runner.invoke(
@@ -346,16 +387,20 @@ class TestRecordRun:
         assert "KEY=VAL" in result.output
         assert "reserved child key" not in result.output
 
-    def test_a_whitespace_padded_key_passes_like_observe(self, tmp_path: Path) -> None:
-        """Parity, no stricter: observe passes ' PATH=…' through with a
-        leading-space key name (' PATH'.upper() != 'PATH'), so the record
-        door must too — the doors stay identical on every reserved-key
-        shape (the one documented divergence is the empty-key ``=value``
-        shape, where record keeps the malformed-KEY=VAL wording; see the
-        record.py comment)."""
+    def test_a_padded_reserved_key_is_refused_identically_by_both_doors(
+        self, tmp_path: Path
+    ) -> None:
+        """Parity, in the refusing direction (F-17-07).
+
+        ``' PATH=…'`` used to pass both doors as a distinct, inert variable
+        and reach a real run — this test pinned that pass. Since #338 the
+        boundary refuses every name that is not a portable identifier, so a
+        padded reserved name is refused at BOTH doors with the same reserved
+        wording: the doors stay identical on every reserved-key shape, the
+        key never reaches the sandbox, and the value is never printed."""
         ws = tmp_path / "ws"
         ws.mkdir()
-        result = runner.invoke(
+        record = runner.invoke(
             app,
             [
                 "record", "run", "--json",
@@ -366,7 +411,17 @@ class TestRecordRun:
                 "--", sys.executable, "-c", "pass",
             ],
         )
-        assert result.exit_code == 0, result.output
+        observe = runner.invoke(
+            app,
+            ["observe", "--env", " PATH=/tmp/attacker", "--", sys.executable, "-c", "pass"],
+        )
+        refusal = "--env refuses reserved child key ' PATH'"
+        assert record.exit_code == 2, record.output
+        assert observe.exit_code == 2, observe.output
+        assert refusal in record.output
+        assert refusal in observe.output
+        assert "/tmp/attacker" not in record.output
+        assert "/tmp/attacker" not in observe.output
 
     def test_an_ordinary_env_key_still_passes(self, tmp_path: Path) -> None:
         """The refusal must not over-refuse: ordinary names run as before."""

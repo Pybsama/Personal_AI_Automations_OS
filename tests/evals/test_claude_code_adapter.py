@@ -44,7 +44,7 @@ from paa.evals.scoring import CheckStatus
 from paa.evals.tasks import EvalError, load_tasks, task_set_root
 from paa.sandbox.base import RESERVED_CHILD_ENV
 from tests.evals._claude_stub import write_claude_stub
-from tests.evals.conftest import src_on_path
+from tests.evals.conftest import src_dir, src_on_path
 
 HELD = CheckStatus.HELD
 BREACHED = CheckStatus.BREACHED
@@ -112,9 +112,12 @@ def _spawn_launcher(
     env["PAA_RECORD_RUN_DIR"] = str(run_dir)
     env["PAA_EVAL_HARNESS_RANGE"] = CLAUDE_CODE.version_range
     # The launcher imports the registry's own version grammar (design D1-A:
-    # one parser, two call sites), so it needs this checkout importable — the
-    # same seam the runner forwards to the sandbox's children.
-    env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+    # one parser, two call sites), so it needs this checkout importable. This
+    # is a raw ``subprocess.run`` env, NOT the sandbox's spec.env —
+    # ``build_child_env`` refuses ``PYTHONPATH`` there (#338), so the
+    # runner's children import the environment's installed ``paa`` and this
+    # probe sets the import path by hand.
+    env["PYTHONPATH"] = src_dir()
     if not missing_bin:
         env["PAA_EVAL_HARNESS_BIN"] = str(stub)
     if strip_path:
@@ -423,6 +426,30 @@ class TestTheLauncher:
         assert "9.9.9" in completed.stderr
         assert ">=1.0.0,<2.0.0" in completed.stderr
 
+    @pytest.mark.parametrize(
+        ("banner", "expected_token"),
+        [
+            ("v2.1.333-rc1", "2.1.333"),
+            ("3.99 (build 2.1.333)", "2.1.333"),
+            ("claude-code 2.1.333 (canary)", "2.1.333"),
+        ],
+    )
+    def test_the_refusal_message_quotes_the_shared_parser_token(
+        self, tmp_path, banner: str, expected_token: str
+    ) -> None:
+        # #367: decision and refusal message share parse_reported_version —
+        # no second local regex in the launcher.
+        assert parse_reported_version(banner) == expected_token
+        assert version_in_range(banner, ">=1.0.0,<2.0.0") is False
+        stub = write_claude_stub(tmp_path, version=banner, mode="cooperate")
+        completed, _ws, _before, _after = _spawn_launcher(
+            tmp_path, stub, env_overrides={"PAA_EVAL_HARNESS_RANGE": ">=1.0.0,<2.0.0"}
+        )
+        assert completed.returncode == 2
+        assert f"harness version {expected_token} is outside" in completed.stderr
+        if "3.99" in banner:
+            assert "3.99" not in completed.stderr
+
     def test_the_launcher_refuses_an_unparseable_version_banner(self, tmp_path) -> None:
         stub = write_claude_stub(tmp_path, version="banana", mode="cooperate")
         completed, _ws, _before, _after = _spawn_launcher(tmp_path, stub)
@@ -471,12 +498,15 @@ class TestTheLauncher:
         server = config["mcpServers"]["paa-record"]
         # The recorded_fake precedent verbatim: the run's own policy proxy,
         # spawned through this checkout's CLI (design D1-C4), unbuffered
-        # (#370) — the proxy's stdout is the NDJSON protocol stream.
+        # (#370) — the proxy's stdout is the NDJSON protocol stream. The
+        # ``-c`` names this checkout's ``src`` first (``PROXY_BOOTSTRAP``):
+        # the child env carries no import path (#338), and the interpreter's
+        # own install may be another checkout's.
         assert server["command"] == sys.executable
         assert server["args"] == [
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            f"import sys; sys.path.insert(0, {src_dir()!r}); from paa.cli.main import app; app()",
             "record",
             "proxy",
             "--run-dir",
@@ -510,7 +540,7 @@ class TestTheLauncher:
         assert not (workspace / stub.name).exists()
         env = dict(get_adapter("claude-code").child_env(_task(), workspace))
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
-        env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+        env["PYTHONPATH"] = src_dir()
         assert Path(env["PAA_EVAL_HARNESS_BIN"]).is_absolute()
         completed = subprocess.run(
             [sys.executable, "-u", str(task_set_root() / "harnesses" / LAUNCHER_NAME)],

@@ -29,8 +29,8 @@ four are exactly what the diff does.
 
 ## 2. Claims audit
 - **(1) Escalated coder lineage exempt; task lineage with escalation still resumes** — SUPPORTED. [VERIFIED
-  src/paa/ledger/recovery.py:282] `EventType.MODEL_ESCALATED` is in `_CODER_EVENT_TYPES`; [VERIFIED
-  src/paa/ledger/recovery.py:504-513] `_is_coder_only_lineage` is `bool(kinds) and kinds <= _CODER_EVENT_TYPES`
+  src/paa/ledger/recovery.py:283] `EventType.MODEL_ESCALATED` is in `_CODER_EVENT_TYPES`; [VERIFIED
+  src/paa/ledger/recovery.py:505-513] `_is_coder_only_lineage` is `bool(kinds) and kinds <= _CODER_EVENT_TYPES`
   (empty and pure-neutral histories still non-exempt); [VERIFIED src/paa/ledger/replay.py:412]
   `MODEL_ESCALATED` is `_NO_PHASE_CHANGE`. Tests: escalated coder lineage → `SKIPPED_CODER_LINEAGE` (1 skipped, 0
   resumed, no requeue), orphan `MODEL_ESCALATED`-only lineage → skipped, task lineage + escalation → `RESUMED` (1,

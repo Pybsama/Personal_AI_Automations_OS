@@ -144,6 +144,7 @@ class TestTheAuthoringDoors:
             sandbox=SubprocessSandbox(),
             scanner=AstSecurityScanner(),
             allow_unverified=True,
+            allow_weak_isolation=True,
             approver=approve,
         )
         assert report.installed, report.reason
