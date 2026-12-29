@@ -40,6 +40,7 @@ jobs:
     timeout-minutes: 20
     if: github.ref == 'refs/heads/main'
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -99,10 +100,29 @@ jobs:
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
+          name: github-pages-${{ github.run_attempt }}
+
+      - name: wait for pages artifact indexing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          ARTIFACT_NAME="github-pages-${GITHUB_RUN_ATTEMPT}"
+          for attempt in 1 2 3 4 5 6; do
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${ARTIFACT_NAME}" --jq '.total_count')
+            if [ "${count:-0}" -ge 1 ]; then
+              echo "${ARTIFACT_NAME} artifact indexed (attempt $attempt)"
+              exit 0
+            fi
+            echo "waiting for ${ARTIFACT_NAME} artifact indexing (attempt $attempt)..."
+            sleep 5
+          done
 
       - name: deploy to github pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   # ------------------------------------------------------------------
   # The release. Version tags only (v*). A release publishes exactly what
@@ -240,7 +260,25 @@ jobs:
       - name: build the base runtime image
         run: |
           set -eu
-          docker build \
+          # The outer retry loop is the repo's network-fragility
+          # convention, in the same shape ci.yml's embed-image job uses.
+          # The Dockerfile's own steps already retry their network
+          # operations; this loop additionally covers the base-image pull
+          # (python:3.12-slim by digest), which no Dockerfile step can
+          # retry from inside the build.
+          retry() {
+            attempt=0;
+            until "$@"; do
+              attempt=$((attempt + 1));
+              if [ "$attempt" -ge 5 ]; then
+                echo "giving up after $attempt attempts: $*" >&2;
+                return 1;
+              fi;
+              echo "attempt $attempt failed: $* — retrying in $((attempt * 10))s" >&2;
+              sleep $((attempt * 10));
+            done;
+          }
+          retry docker build \
             -t "paa/runtime:${IMAGE_TAG}" \
             -t "ghcr.io/${GITHUB_REPOSITORY_OWNER}/paa/runtime:${IMAGE_TAG}" \
             -t "ghcr.io/${GITHUB_REPOSITORY_OWNER}/paa/runtime:latest" \
@@ -249,7 +287,22 @@ jobs:
       - name: build the embed image
         run: |
           set -eu
-          docker build -f Dockerfile.embed \
+          # Same retry posture as the base build above. The derived
+          # image's own install step carries its own retry loop and
+          # pip budget; this loop covers the build invocation itself.
+          retry() {
+            attempt=0;
+            until "$@"; do
+              attempt=$((attempt + 1));
+              if [ "$attempt" -ge 5 ]; then
+                echo "giving up after $attempt attempts: $*" >&2;
+                return 1;
+              fi;
+              echo "attempt $attempt failed: $* — retrying in $((attempt * 10))s" >&2;
+              sleep $((attempt * 10));
+            done;
+          }
+          retry docker build -f Dockerfile.embed \
             -t "paa/runtime:embed" \
             -t "ghcr.io/${GITHUB_REPOSITORY_OWNER}/paa/runtime:embed" \
             .

@@ -14,7 +14,7 @@ confidence: high
 
 | # | Doc location | Old ref → New ref | What the new line holds [VERIFIED] | Verified |
 |---|---|---|---|---|
-| 1 | component-interactions.md:226 | `runtime.py:431` → `runtime.py:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] — `_acquire_sandbox` definition; bounded probe described in following docstring | yes |
+| 1 | component-interactions.md:226 | `runtime.py:432` → `runtime.py:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] — `_acquire_sandbox` definition; bounded probe described in following docstring | yes |
 | 2 | overview.md:59 | `README.md:97` → `README.md:177` | ```` ``` ```` fence opening the Architecture diagram (heading at :172) [README.md:177] — reproduced diagram start; old :94 was fence start pre-f8c12a6 [git show f8c12a6^:README.md:97] | yes |
 | 3 | overview.md:96 | `:383` → `:423` | `def _try_queue(settings: Settings, db: RelationalBackend) -> Any:` [src/paa/runtime.py:423] — third function in the list (`_try_vector/_try_graph/_try_queue/_acquire_sandbox`) | yes |
 | 4 | overview.md:96 | `:393` → `:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] — fourth function in the list | yes |
@@ -22,12 +22,12 @@ confidence: high
 | 6 | data-lifecycle.md:126 | `README.md:90` → `README.md:354` | `Defects found by tests rather than by reading: OFFSET pagination skipping rows while` [README.md:354] — OFFSET/keyset defect; old :87 was `- Keyset vs OFFSET pagination ...` pre-f8c12a6 | yes |
 | 7 | persistence-and-storage.md:154 | `runtime.py:392` → `runtime.py:394` | `# ---------------------------------------------------------------------------` header start of Optional-backend construction block [src/paa/runtime.py:394] — range start of `_try_vector..` block; old :392 was same header | yes |
 | 8 | persistence-and-storage.md:154 | `:398` → `:400` | `def _try_vector(settings: Settings) -> tuple[Any, Any]:` [src/paa/runtime.py:400] — range end; old :398 was same def | yes |
-| 9 | Plan1.md:119 | `daemon.py:179` → `daemon.py:189` | `return self._rt.memory_creator or MemoryCreator(self._rt.db)` [src/paa/daemon.py:189] — MemoryCreator construction inside `_memory_creator()` (def at :180, import at :187); old :179 was the import inside same builder [git show c5766c8^:src/paa/daemon.py:179]. Chose construction line, not blind +8 to import line, per AGENTS "read not re-number" | yes |
-| 10 | daemon.md:60 | `daemon.py:163` → `daemon.py:173` | `await DecaySweeper(self._rt.db).sweep()` [src/paa/daemon.py:173] — `sweep()` call; old :163 was `from paa.memory.decay import DecaySweeper` inside `_maintenance_loop` [git show c5766c8^:src/paa/daemon.py:163] | yes |
-| 11 | sandbox.md:114 | `runtime.py:431` → `runtime.py:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] — section header target | yes |
-| 12 | sandbox.md:151 | `runtime.py:431` → `runtime.py:496` | same def [src/paa/runtime.py:496] — table Source column | yes |
+| 9 | Plan1.md:119 | `daemon.py:180` → `daemon.py:189` | `return self._rt.memory_creator or MemoryCreator(self._rt.db)` [src/paa/daemon.py:189] — MemoryCreator construction inside `_memory_creator()` (def at :180, import at :187); old :179 was the import inside same builder [git show c5766c8^:src/paa/daemon.py:180]. Chose construction line, not blind +8 to import line, per AGENTS "read not re-number" | yes |
+| 10 | daemon.md:60 | `daemon.py:163` → `daemon.py:174` | `await DecaySweeper(self._rt.db).sweep()` [src/paa/daemon.py:174] — `sweep()` call; old :163 was `from paa.memory.decay import DecaySweeper` inside `_maintenance_loop` [git show c5766c8^:src/paa/daemon.py:163] | yes |
+| 11 | sandbox.md:114 | `runtime.py:432` → `runtime.py:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] — section header target | yes |
+| 12 | sandbox.md:151 | `runtime.py:432` → `runtime.py:496` | same def [src/paa/runtime.py:496] — table Source column | yes |
 | 13 | storage.md:85 | `runtime.py:398` → `runtime.py:400` | `def _try_vector(settings: Settings) -> tuple[Any, Any]:` [src/paa/runtime.py:400] — optional-backends construction; old :398 was same def | yes |
-| 14 | storage.md:86 | `runtime.py:431` → `runtime.py:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] | yes |
+| 14 | storage.md:86 | `runtime.py:432` → `runtime.py:496` | `async def _acquire_sandbox(settings: Settings) -> Any:` [src/paa/runtime.py:496] | yes |
 | 15 | validation.md:83 | `runtime.py:495` → `runtime.py:571` | `from paa.validation.engine import DeterministicValidationEngine` [src/paa/runtime.py:571] inside `try:` at :570 / `except` at :577–:578 with `runtime.validator_unavailable` warning — lazy import + graceful degrade claimed. Old :495 was a `)` closing the sandbox log line [git show c5766c8^:src/paa/runtime.py:495] — already stale at doc time; new line genuinely holds the claim | yes |
 | 16 | deployment-and-runtime.md:37 | `runtime.py:392` → `runtime.py:394` | header start [src/paa/runtime.py:394] — same as #7 | yes |
 | 17 | deployment-and-runtime.md:37 | `:398` → `:400` | `def _try_vector` [src/paa/runtime.py:400] — same as #8 | yes |
@@ -47,7 +47,7 @@ Method per AGENTS.md rule: for each citation I read doc context, read target fil
 
 ## 4. Review audit
 
-- Self-review of diff: [MINOR, noted] overview.md:96 siblings `:359`/`:372` are non-blank (not in broken set) but do not hold `_try_vector/_try_graph` (they are `recovery=recovery,` and `"runtime.built",`) — they were already approximate at doc time [git show 3c500de:src/paa/runtime.py:359,372]. Left unchanged per brief scope (17 broken only); reported here as follow-up. Similarly component-interactions.md:223 `runtime.py:387` is non-blank but now points inside `log.info` (`graph=...`), not the `_try_*` factories — not in broken set, left unchanged, flagged below.
+- Self-review of diff: [MINOR, noted] overview.md:96 siblings `:359`/`:372` are non-blank (not in broken set) but do not hold `_try_vector/_try_graph` (they are `recovery=recovery,` and `"runtime.built",`) — they were already approximate at doc time [git show 3c500de:src/paa/runtime.py:359,372]. Left unchanged per brief scope (17 broken only); reported here as follow-up. Similarly component-interactions.md:223 `runtime.py:388` is non-blank but now points inside `log.info` (`graph=...`), not the `_try_*` factories — not in broken set, left unchanged, flagged below.
 - [MINOR, noted] Several docs say the sandbox probe is bounded at 5s (component-interactions:225, storage:86, deployment:40) but `_SANDBOX_PROBE_BOUND_SECONDS = 30.0` [src/paa/runtime.py:63] and sandbox.md:115–118 correctly says 30s. Prose value mismatch is separate from line-reference breakage; left untouched (out of scope) and flagged below.
 - No independent reviewer available (nested spawn would hit depth limit, same as IMPR-01); self-review + test run substituted. Fresh-context reviewer should still audit.
 
@@ -68,7 +68,7 @@ Method per AGENTS.md rule: for each citation I read doc context, read target fil
 ## 7. Unverified assumptions & remaining risks / out-of-scope findings
 
 - [ASSUMED] None that affect the gate. Every new line was read in the current tree and holds the claimed content (table above).
-- FINDING (non-blocking, needs ORCH decision — FINDING only, not fixed): overview.md:96 `:359`/`:372` and component-interactions.md:223 `runtime.py:387` are non-blank but semantically stale for `_try_*` claims; a fuller sweep would update them to `:400`/`:413` (and `:400–:430` range) respectively.
+- FINDING (non-blocking, needs ORCH decision — FINDING only, not fixed): overview.md:96 `:359`/`:372` and component-interactions.md:223 `runtime.py:388` are non-blank but semantically stale for `_try_*` claims; a fuller sweep would update them to `:400`/`:413` (and `:400–:430` range) respectively.
 - FINDING (non-blocking): 5s vs 30s probe-bound prose mismatch noted in §4 (sandbox.md is correct at 30s). Fixing prose is outside this line-reference brief.
 - No other findings. Ownership violations: none. Forbidden files untouched (`git status` shows only WRITE-SET docs + this report + brief).
 

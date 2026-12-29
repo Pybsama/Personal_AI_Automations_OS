@@ -138,7 +138,7 @@ as unsupported.
   `docs/architecture/overview.md:85,96(x2)`, `docs/architecture/repository-map.md:126`,
   `docs/backend/overview.md:23`, `docs/modules/memory.md:100,116`,
   `docs/operations/deployment-and-runtime.md:29` — cited lines are blank in
-  `src/paa/runtime.py` (260/359/423), `src/paa/memory/curator.py:62`,
+  `src/paa/runtime.py` (260/359/423), `src/paa/memory/curator.py:64`,
   `src/paa/memory/world_model.py:185`.
 - Evidence: [RAN docs lock -> 11 entries]; [RAN `git show f31fb4f` -> all 5 target lines were
   non-blank there]. W3 inserted lines (runtime +12, curator +20, world_model +254) and the
@@ -149,7 +149,7 @@ as unsupported.
   cannot pass until re-pointed.**
 
 ### R-W3-002 [MAJOR] Sweeper lineage becomes a permanent open phantom task at the first live tick
-- Location: `src/paa/memory/tier.py:56-60` (single deterministic CID) × `src/paa/ledger/recovery.py:243-308,441-474`.
+- Location: `src/paa/memory/tier.py:56-60` (single deterministic CID) × `src/paa/ledger/recovery.py:244-308,441-474`.
 - Evidence: TIER_* events are non-terminal → head stays open; a TIER-only lineage projects to
   phase `CREATED`, attempts 0 → `recover_correlation` returns RESUMED (workspace reconcile is a
   no-op without a checkpoint) and `_requeue` enqueues it to `orchestrator:core` on **every boot**.
@@ -197,7 +197,7 @@ as unsupported.
   known siblings.
 
 ### R-W3-006 [MINOR] `/health` and the 2s tick pay ~3×50 sequential ledger projections
-- Location: `src/paa/tui/runner.py:157-230` (three independent scans) + `src/paa/api/app.py:73-104`.
+- Location: `src/paa/tui/runner.py:157-230` (three independent scans) + `src/paa/api/app.py:79-110`.
 - Evidence: `decision_tracker`, `autonomy_state`, `agent_monitor` each call
   `open_correlations()` and then `project_lineage`/`read_correlation` per lineage (≤50 each),
   sequentially; `_gather_rows` repeats the same projections a third time in the TUI tick.
