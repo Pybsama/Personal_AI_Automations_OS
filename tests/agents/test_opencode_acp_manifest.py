@@ -47,6 +47,19 @@ from paa.thread.harness import get_binding
 
 
 class _StubSandbox:
+    """Answers the binding's version probe and refuses every other one-shot run.
+
+    ``HarnessRunner.prepare()`` probes the installed CLI through ``sandbox.run``
+    before the adapter hands the launch to the client's ``start`` (#301), and
+    the ``opencode-acp`` row carries the verified ``>=1.19.6,<3.0.0`` range, so
+    that probe is the one run this stub answers. The agent itself is never run
+    one-shot — the ACP adapter drives it through the client — so any other
+    command is a contract breach.
+    """
+
+    def __init__(self) -> None:
+        self.specs: list[SandboxSpec] = []
+
     @property
     def name(self) -> str:
         return "stub-acp"
@@ -56,7 +69,17 @@ class _StubSandbox:
         return IsolationLevel.NONE
 
     async def run(self, spec: SandboxSpec) -> SandboxResult:
-        raise AssertionError("ACP adapter must not call sandbox.run")
+        if spec.command[-1:] != ("--version",):
+            raise AssertionError(f"ACP adapter must not call sandbox.run for {spec.command!r}")
+        self.specs.append(spec)
+        return SandboxResult(
+            exit_code=0,
+            stdout="1.19.6\n",
+            stderr="",
+            duration_ms=1.0,
+            timed_out=False,
+            killed_reason=None,
+        )
 
     async def open(self, spec: SandboxSpec) -> Any:
         raise AssertionError("stub does not open duplex session")
@@ -199,8 +222,9 @@ async def test_opencode_acp_runs_through_adapter_and_stays_capped_at_t1(
         seen_commands.append(command)
         return fake_client
 
+    sandbox = _StubSandbox()
     adapter = AcpSubagentAdapter(
-        sandbox=_StubSandbox(),
+        sandbox=sandbox,
         policy=ToolPermissionPolicy(),
         ledger=None,
         client_factory=factory,
@@ -232,3 +256,5 @@ async def test_opencode_acp_runs_through_adapter_and_stays_capped_at_t1(
     assert len(seen_commands) == 1
     assert seen_commands[0] == ("/opt/opencode", "acp")
     assert "run" not in seen_commands[0]
+    # The one one-shot run is the verified row's version probe (#301) and nothing else.
+    assert [spec.command for spec in sandbox.specs] == [("/opt/opencode", "--version")]
