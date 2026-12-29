@@ -29,6 +29,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `paa doctor` no longer hangs at exit when the process reading its output goes away (a `| head`,
+  a verification harness): teardown now reaches the relational substrate even when every log
+  write fails, a failed WAL checkpoint no longer skips the write connection's close, and a
+  connect or close report on a dead stream can no longer escape with the pool open — on the
+  PostgreSQL substrate too, where a pool whose `open()` failed is now closed (#379).
 
 ### Removed
 
