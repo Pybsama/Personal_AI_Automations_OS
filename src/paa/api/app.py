@@ -737,6 +737,8 @@ def _register_inbox_routes(app: FastAPI, runtime: Runtime, auth: list[Any]) -> F
 #: Principal recorded in the audit ledger for requests authenticated with the
 #: single shared API bearer token (until per-operator credentials exist, #308).
 API_BEARER_PRINCIPAL = "api-bearer-token"
+
+
 def _register_chat_task_routes(
     app: FastAPI,
     runtime: Runtime,
