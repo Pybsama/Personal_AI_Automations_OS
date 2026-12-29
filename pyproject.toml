@@ -45,7 +45,7 @@ graph = ["kuzu>=0.11"]
 # Real sentence embeddings. Pulls torch (~2 GB on disk); the hash-embedder
 # fallback keeps the runtime functional without it.
 embeddings = ["sentence-transformers>=3.3"]
-api = ["fastapi>=0.115", "uvicorn[standard]>=0.32"]
+api = ["fastapi>=0.115", "uvicorn[standard]>=0.58.0"]
 # Real Ed25519 signing for the attested change bundle (SPEC 2 C7.2). The
 # HMAC fallback stays importable without it, but attestation refuses to
 # produce an ambiguous "signed" artifact unless the asymmetric backend is
