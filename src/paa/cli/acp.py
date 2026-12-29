@@ -400,10 +400,12 @@ def opencode(
     try:
         command = resolve_opencode_acp_command()
     except PaaError as exc:
-        # The refusal carries the vendor's raw banner in `actual`; escaping
-        # keeps a bracketed banner from parsing as rich markup here, the
-        # same discipline the acp client's failure door already follows.
-        console.print(f"[red]opencode ACP refused:[/red] {rich.markup.escape(str(exc))}")
+        # The refusal carries no raw banner anywhere (#290): its message
+        # quotes only the parser's digits-and-dots token, the registry's
+        # range and fixed prose, and its details report the banner's
+        # length — bracket-free by construction, the same reason the
+        # harness gate's version refusals may be printed unescaped.
+        console.print(f"[red]opencode ACP refused:[/red] {exc}")
         raise typer.Exit(2) from exc
 
     client(

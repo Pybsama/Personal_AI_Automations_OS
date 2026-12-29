@@ -132,3 +132,42 @@ class TestTheScopeGuards:
             "the deferred pip install site changed; that is P-003/T-202 scope "
             "and needs its own fail-first evidence"
         )
+
+
+def _install_step_block() -> str:
+    text = _workflow_text()
+    marker = "      - name: Install paa with the extras the evidence boundary needs\n"
+    start = text.index(marker)
+    next_step = text.find("\n      - name:", start + len(marker))
+    return text[start:] if next_step == -1 else text[start:next_step]
+
+
+class TestThePipInstallRetries:
+    """Issue #358: eval-integration.yml follows the repo's pip retry convention."""
+
+    def test_pip_retry_env_vars_are_set(self):
+        block = _install_step_block()
+        assert re.search(r'PIP_DISABLE_PIP_VERSION_CHECK:\s*"1"', block), (
+            'install step must set PIP_DISABLE_PIP_VERSION_CHECK: "1"'
+        )
+        assert re.search(r'PIP_RETRIES:\s*"10"', block), (
+            'install step must set PIP_RETRIES: "10"'
+        )
+        assert re.search(r'PIP_TIMEOUT:\s*"120"', block), (
+            'install step must set PIP_TIMEOUT: "120"'
+        )
+
+    def test_pip_install_uses_retry_loop(self):
+        block = _install_step_block()
+        assert "retry()" in block, (
+            "install step must define a retry() shell helper for pip install"
+        )
+        assert 'until "$@"; do' in block, (
+            "install step retry() must use the until-style loop (no trailing sleep)"
+        )
+        assert "return 1;" in block or "return 1\n" in block, (
+            "install step retry() must return non-zero (return 1) on exhaustion"
+        )
+        assert 'retry python -m pip install -e ".[dev]"' in block, (
+            'install step must wrap `python -m pip install -e ".[dev]"` in `retry`'
+        )

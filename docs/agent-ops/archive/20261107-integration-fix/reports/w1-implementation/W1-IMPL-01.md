@@ -97,7 +97,7 @@ Phases (atomic):
 - 0039 coder fallback (memory/touch.py, Runtime.embedder field, keyword-first, degrade when absent).
 - 0040 cost gate (advisory only, utility=0 -> inf, storage+maintenance source gaps named, threshold positive scale).
 - 0041 specialists (coding-only pilot, RFC §11.8 = 10, "21" phantom closed, STATE_ROLLBACK_TRIGGERED reuse —
-  existing resumable wiring cited src/paa/core/types.py:165, src/paa/ledger/replay.py:166, TERMINAL_EVENTS
+  existing resumable wiring cited src/paa/core/types.py:166, src/paa/ledger/replay.py:166, TERMINAL_EVENTS
   src/paa/core/types.py:187; no new terminal event claimed).
 - 0042 embeddings image (FROM paa/runtime:4.1 pinned per docker-compose.yml:67; plan --no-index corrected:
   derived image has no wheelhouse -> online install with PIP_RETRIES + retry loop; digest rule n/a for local builds).

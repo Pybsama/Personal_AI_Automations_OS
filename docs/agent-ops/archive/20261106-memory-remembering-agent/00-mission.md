@@ -14,7 +14,7 @@
 
 ## Baseline (captured 2026-11-06, before any change, no agents running)
 
-- Ruff: `All checks passed!` (1 pre-existing warning: invalid `# noqa` directive `src/paa/storage/relational/migrations.py:542` — not a finding, not ours)
+- Ruff: `All checks passed!` (1 pre-existing warning: invalid `# noqa` directive `src/paa/storage/relational/migrations.py:544` — not a finding, not ours)
 - Mypy: **3 errors pre-existing** `src/paa/sandbox/subprocess_backend.py:548` — `os.killpg/getpgid/SIGKILL` missing on win32 (host/platform). Zero-baseline gate is defined for Linux CI; on this Windows host expect exactly these 3 until fixed upstream. Do NOT fix in this run (out of scope, hotspot-adjacent).
 - Pytest: **12 failures, all pre-existing, none memory-related** (Windows/host):
   - `tests/sandbox/test_docker_backend.py` ×9: `os.getuid/geteuid` missing (win32), `Path` backslash vs POSIX expectations, HOME/tmpdir env not matching Linux assumptions
