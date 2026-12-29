@@ -346,13 +346,19 @@ class TestTheTrustedGate:
         self,
     ):
         text = _workflow_text()
-        # The trusted ref: the event-time tip of the pull_request target
-        # branch (base-repo history, authored by writers only) — falling back
-        # to the dispatched commit on workflow_dispatch.
-        assert "ref: ${{ github.event.pull_request.base.sha || github.sha }}" in text
+        # The trusted ref: the live head of the base repository's default
+        # branch on pull_request (matching bundle-verify-required.yml so aged
+        # PRs never grade against a stale event-time base.sha, and staying
+        # outside PR-author control) — falling back to the dispatched commit
+        # on workflow_dispatch.
+        assert (
+            "ref: ${{ github.event_name == 'pull_request' "
+            "&& github.event.repository.default_branch || github.sha }}"
+        ) in text
+        assert "github.event.pull_request.base.sha" not in _code_text(WORKFLOW)
         assert f"path: {TRUSTED_CHECKOUT_DIR}" in text
         assert "persist-credentials: false" in text
-        # Full history so the base sha is reachable on a fork pull_request.
+        # Full history kept for the trusted checkout.
         assert "fetch-depth: 0" in text
 
     def test_the_trusted_checkout_holds_the_real_action_files(self):
@@ -395,9 +401,9 @@ class TestTheNamedSkipVocabulary:
     """A-010 (live CI evidence: run 49365261397, job 151923072878).
 
     The shipped pull_request path failed raw in two real cases. (1) BOOTSTRAP:
-    the trusted checkout is the event-time tip of the base branch, so the pull
-    request that INTRODUCES the action cannot run it -- its base predates it
-    and GitHub dies with "Can't find 'action.yml' ... under
+    the trusted checkout is the live head of the base repository's default branch,
+    so the pull request that INTRODUCES the action cannot run it -- its base
+    predates it and GitHub dies with "Can't find 'action.yml' ... under
     'paa-verify-trusted/.github/actions/paa-verify'". (2) EVERY ordinary PR of
     this bundle-less repo carries no attested-bundle/ in its tree, and the
     shipped design failed it closed -- a check that is ALWAYS red is a
