@@ -26,11 +26,11 @@ ORCH-DIGEST:END
 
 ## 1. On-disk data model inventory (the export contract's subject)
 
-All state roots derive from `PAA_HOME` (`config.py:59-67`, default `~/.paa`; env override; `Settings.home` field at `config.py:1235`).
+All state roots derive from `PAA_HOME` (`config.py:61-69`, default `~/.paa`; env override; `Settings.home` field at `config.py:1237`).
 
 ### 1.1 Relational DB — `state/paa.db` (SQLite, WAL) or Postgres
 
-Single substrate choice via `StorageSettings.backend_relational` [VERIFIED config.py:83; relational/__init__.py:76-130]. SQLite opened in WAL mode + `synchronous=NORMAL` [VERIFIED database.py:307-311]; on clean close the WAL is checkpointed **TRUNCATE** so "a copy of the single .db file is a complete backup" [VERIFIED database.py:262-268]. Schema applied on boot via `MigrationRunner` (fresh = whole `.sql` file in one transaction; existing = stepwise migrations; **newer-than-build version refused by name** — `SchemaVersionError` [VERIFIED migrations.py:2139-2143, 2219]). Current `SCHEMA_VERSION = 7`, MIGRATIONS = versions 2..7 [RAN `.venv/bin/python -c "...print(SCHEMA_VERSION, [m.version...])"` -> `7, [2,3,4,5,6,7]`].
+Single substrate choice via `StorageSettings.backend_relational` [VERIFIED config.py:85; relational/__init__.py:76-130]. SQLite opened in WAL mode + `synchronous=NORMAL` [VERIFIED database.py:307-311]; on clean close the WAL is checkpointed **TRUNCATE** so "a copy of the single .db file is a complete backup" [VERIFIED database.py:262-268]. Schema applied on boot via `MigrationRunner` (fresh = whole `.sql` file in one transaction; existing = stepwise migrations; **newer-than-build version refused by name** — `SchemaVersionError` [VERIFIED migrations.py:2139-2143, 2219]). Current `SCHEMA_VERSION = 7`, MIGRATIONS = versions 2..7 [RAN `.venv/bin/python -c "...print(SCHEMA_VERSION, [m.version...])"` -> `7, [2,3,4,5,6,7]`].
 
 Tables (schema_sqlite.sql, with source-of-truth classification):
 
@@ -63,12 +63,12 @@ Tables (schema_sqlite.sql, with source-of-truth classification):
 
 ### 1.2 Cold lake CAS — `cold_lake/`
 
-`ContentAddressedStore` [VERIFIED cas.py:159-199]: blobs at `blobs/<hash[:2]>/<hash[2:4]>/<hash>.zst` (compressed, default) or `.bin` (raw); `staging/` for `.part` files with 1h grace [VERIFIED cas.py:88-97]. Every read verifies sha256 and raises `Corrupt` on mismatch [VERIFIED cas.py:422-430]. Content-addressed → dedup, no refcount; **garbage-collectible only via reference scan** (D3's problem). S3 backend (`minio_backend.py`) is the alternate substrate behind the same contract [VERIFIED config.py:88-100].
+`ContentAddressedStore` [VERIFIED cas.py:159-199]: blobs at `blobs/<hash[:2]>/<hash[2:4]>/<hash>.zst` (compressed, default) or `.bin` (raw); `staging/` for `.part` files with 1h grace [VERIFIED cas.py:88-97]. Every read verifies sha256 and raises `Corrupt` on mismatch [VERIFIED cas.py:422-430]. Content-addressed → dedup, no refcount; **garbage-collectible only via reference scan** (D3's problem). S3 backend (`minio_backend.py`) is the alternate substrate behind the same contract [VERIFIED config.py:90-102].
 
 ### 1.3 Derived indexes on disk
 
-- `state/qdrant` — vector index (embeddings of facts; fact table is the truth, `embedding_status` column is the drain queue) [VERIFIED config.py:105, schema_sqlite.sql:288].
-- `state/graph` — Kuzu graph mirror of `hot_serving_relationships` (rebuildable from relational truth) [VERIFIED config.py:108, schema_sqlite.sql:341-342].
+- `state/qdrant` — vector index (embeddings of facts; fact table is the truth, `embedding_status` column is the drain queue) [VERIFIED config.py:107, schema_sqlite.sql:288].
+- `state/graph` — Kuzu graph mirror of `hot_serving_relationships` (rebuildable from relational truth) [VERIFIED config.py:110, schema_sqlite.sql:341-342].
 - FTS5 virtual table + triggers — inside the DB, derived.
 
 ### 1.4 Other PAA_HOME roots (from full sweep [RAN rg 'home / "' src/paa -> all sites])
@@ -76,9 +76,9 @@ Tables (schema_sqlite.sql, with source-of-truth classification):
 | Path | Class | Evidence |
 |---|---|---|
 | `vault/` (+ `vault/governance/`, `.paa-managed-hashes.json`) | **user data** (markdown strategic memory, RFC §9) | [VERIFIED world_model.py:21,37,73] |
-| `workspaces/` | **user data** (host workspaces; effect rollback targets) | [VERIFIED config.py:138] |
+| `workspaces/` | **user data** (host workspaces; effect rollback targets) | [VERIFIED config.py:140] |
 | `state/workspace_restore_backups/` | derived (rollback prior-state captures) | [VERIFIED runtime.py:1052] |
-| `threads/<id>.json` | **user data** (durable thread records) | [VERIFIED thread/record.py:285-302] |
+| `threads/<id>.json` | **user data** (durable thread records) | [VERIFIED thread/record.py:286-302] |
 | `sessions/` | **user data** (coder/pipeline transcripts) | [VERIFIED coder/agent.py:206, cli/pipeline.py:675] |
 | `attest/attest-key.json` | **SECRET** (signing key, mode 0600; Ed25519 or HMAC dev fallback) | [VERIFIED cli/attest.py:163-191, attest/bundle.py:146-238] |
 | `attest/<stamp>/`, `attest/record-<run_id>/` | **user data** (signed evidence bundles) | [VERIFIED cli/attest.py:214, recorder/core.py:602] |
@@ -89,11 +89,11 @@ Tables (schema_sqlite.sql, with source-of-truth classification):
 | `skills/personal/`, `skills/installed/` | **user data** (skills) | [VERIFIED chat/extensions.py:478-483] |
 | `pipelines/` (+ `installed/`, forks) | **user data** (pipeline declarations) | [VERIFIED pipelines/registry.py:450, packages.py:992] |
 | `credentials/<name>.json` | **SECRET** (broker-held credentials) | [VERIFIED credentials/broker.py:187-203] |
-| `api-token` | **SECRET** (0600 bearer token) | [VERIFIED api/app.py:67-74] |
-| `logs/` | derived (chat/runtime logs) | [VERIFIED cli/chat.py:220, tui/chat/journal.py:118] |
+| `api-token` | **SECRET** (0600 bearer token) | [VERIFIED api/app.py:79-86] |
+| `logs/` | derived (chat/runtime logs) | [VERIFIED cli/chat.py:221, tui/chat/journal.py:118] |
 | `ui/chat-draft.json`, `exports/` | derived (TUI state) | [VERIFIED tui/chat/app.py:800,961] |
 
-Secrets also live outside home: provider keys via `.env`/env (ADR-0020 [VERIFIED config.py:125-130 for S3; models use env names]), never in config values or ledger payloads. Attest bundle builder *actively refuses* secret-looking content (AKIA/sk-/PRIVATE KEY regexes) [VERIFIED attest/bundle.py:106-141] — precedent for the backup payload's no-secrets rule.
+Secrets also live outside home: provider keys via `.env`/env (ADR-0020 [VERIFIED config.py:127-132 for S3; models use env names]), never in config values or ledger payloads. Attest bundle builder *actively refuses* secret-looking content (AKIA/sk-/PRIVATE KEY regexes) [VERIFIED attest/bundle.py:106-141] — precedent for the backup payload's no-secrets rule.
 
 ## 2. Existing JSONL export — exactly what it is and is not
 

@@ -110,14 +110,15 @@ def test_mismatch_refusal_carries_the_install_the_verified_build_remedy(
     assert exc.details["hint"] == f"required version range: {_VERIFIED_RANGE}"
 
 
-def test_mismatch_refusal_strips_the_probe_output_in_actual(
+def test_mismatch_refusal_reports_the_banner_length_not_the_banner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The stdout/stderr join is a real newline, so `.strip()` actually strips."""
+    """The refusal's details carry the banner's length, never its bytes (#290)."""
 
     for stdout in ("opencode v3.0.0\n", "opencode v3.0.0\n\n"):
         exc = _resolved(monkeypatch, _banner_run(stdout))
-        assert exc.details["actual"] == "opencode v3.0.0", stdout
+        assert exc.details["output_chars"] == len("opencode v3.0.0"), stdout
+        assert "actual" not in exc.details, stdout
 
 
 def test_unparseable_version_banner_gets_its_own_named_refusal(
@@ -156,7 +157,7 @@ def test_version_reported_only_on_stderr_is_still_parsed_and_quoted(
 
     exc = _resolved(monkeypatch, _banner_run("", "opencode v3.0.0\n"))
     assert "3.0.0" in exc.message
-    assert exc.details["actual"] == "opencode v3.0.0"
+    assert exc.details["output_chars"] == len("opencode v3.0.0")
 
 
 def test_markup_banner_cannot_ride_into_the_refusal_message(

@@ -319,27 +319,32 @@ class MessageQueue(abc.ABC):
         enqueues unconditionally — callers that mean to dedupe always have
         the lineage id.
 
-        Deliberately *not* folded into :meth:`enqueue`: ordinary publishes
-        legitimately repeat a correlation (an attention-allocation notify
-        rides the same lineage as the task it notifies), so blanket dedupe
-        would silently drop real messages. Only an explicit caller — the
-        recovery requeue — wants the guarded form.
+        Deliberately *not* folded into :meth:`enqueue`: ``enqueue`` consults
+        no live row and admits a publish whatever the queue already holds
+        for its correlation — but the partial unique index
+        ``uq_queue_live_correlation`` (one live ``ready``/``claimed`` row per
+        ``(stream, correlation_id)`` on both SQLite and PostgreSQL) rejects a
+        *second* live row for the same pair at the insert. A publish that
+        legitimately rides a lineage a live task message already drives — an
+        attention-allocation notify — therefore carries ``correlation_id=None``
+        (the allocator's notify does). Only an explicit caller — the recovery
+        requeue — wants the guarded form, which suppresses quietly where a
+        plain ``enqueue`` of the duplicate would raise.
 
-        Admission is atomic on the substrates the queue owns, not
-        check-then-act: the SQLite backend runs the live-check and the
-        insert inside one ``BEGIN IMMEDIATE`` transaction (an atomicity
-        that derives from the SQLite relational backend's write lock),
-        and the Redis backend admits through a ``SET NX EX`` marker
-        before the enqueue (one key, one command — cluster-safe, no
+        Admission is atomic on every substrate, not check-then-act: the
+        SQLite backend runs the live-check and the insert inside one
+        transaction, and the partial unique index on ``(stream,
+        correlation_id)`` — in both schema files and in migration v11 — is
+        what closes the count-then-insert interleave on a PostgreSQL
+        relational backend (a supported server topology), where two READ
+        COMMITTED transactions can both pass the count: the loser's insert
+        fails with ``UniqueViolation`` and the backend reads that as
+        "already present". The Redis backend admits through a ``SET NX EX``
+        marker before the enqueue (one key, one command — cluster-safe, no
         Lua), so two concurrent requeues for one lineage cannot both be
-        admitted. Scope, honestly: the sqlite queue's transaction rides
-        whatever relational backend built it — against a PostgreSQL
-        relational backend (a supported server topology) the transaction
-        is a plain READ COMMITTED one with no unique index, so the
-        count-then-insert interleave remains possible there. The redis
-        marker is TTL-bounded: a requeuer that dies between the marker
-        and the enqueue suppresses rivals for the marker's TTL, never
-        longer.
+        admitted. The redis marker is TTL-bounded: a requeuer that dies
+        between the marker and the enqueue suppresses rivals for the
+        marker's TTL, never longer.
         """
 
     @abc.abstractmethod

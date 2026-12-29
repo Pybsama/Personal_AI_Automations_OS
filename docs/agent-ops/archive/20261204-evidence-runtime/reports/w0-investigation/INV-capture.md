@@ -64,7 +64,7 @@ claim is tagged accordingly.
      - Sandbox facts: `child_spawned` (backend, isolation_level, budgets) + `child_exit`
        (memory_enforcement, peak_rss) `[VERIFIED src/paa/recorder/core.py:260-300]`.
      - Before/after state: `snapshot_before`/`snapshot_after` events + the observe bundle
-       `[VERIFIED src/paa/recorder/core.py:302-355]`.
+       `[VERIFIED src/paa/recorder/core.py:304-355]`.
 
   3. *Every mediated tool request and result has stable sequence identity and causal linkage* —
      **PARTIAL.** Each `tool_call`/`tool_result` event carries a stable chain `seq` and `prev`
@@ -197,8 +197,8 @@ claim is tagged accordingly.
 - **Evidence (per P0.3 bullet):**
 
   1. *Read-only verifier with machine-readable JSON* — **EXISTS.** `--json` emits a structured
-     verdict `[VERIFIED src/paa/cli/attest.py:314-335]`; `verify_bundle` returns a `VerificationResult`
-     of named `CheckResult`s `[VERIFIED src/paa/attest/verify.py:124-157,296-639]`.
+     verdict `[VERIFIED src/paa/cli/attest.py:315-335]`; `verify_bundle` returns a `VerificationResult`
+     of named `CheckResult`s `[VERIFIED src/paa/attest/verify.py:125-157,296-639]`.
 
   2. *Stable exit codes for invalid, valid-with-warnings, valid, policy-rejected* — **PARTIAL.**
      The CLI uses `0` (ok) / `1` (verify failed or hostile input) / `2` (usage / attest-build / pr
@@ -272,7 +272,7 @@ claim is tagged accordingly.
 
 - **Blast radius (grep counts):**
   - `verify_bundle` callers — `attest/{__init__,verify}.py`, `cli/attest.py`, `evals/{runner,scoring}.py` `[RAN grep -rln -> 5 source files]`. Changing the *return shape* (adding a `state`/exit-code mapping) is additive; callers that read `.ok`/`.checks` are unaffected.
-  - `VerificationResult` fields consumed in `cli/attest.py` (`.ok`,`.checks`,`.warnings`, counts) `[VERIFIED src/paa/cli/attest.py:314-369]` — additive `state` field is safe.
+  - `VerificationResult` fields consumed in `cli/attest.py` (`.ok`,`.checks`,`.warnings`, counts) `[VERIFIED src/paa/cli/attest.py:315-369]` — additive `state` field is safe.
   - `evals/scoring.py` consumes `verify_bundle(...).ok` `[VERIFIED src/paa/evals/scoring.py]` — an added field does not break it; an exit-code change is CLI-only.
   - Exit-code vocabulary is shared with INV-cli (§6 report states, GitHub Action) — **coordinate**.
   - Hostile tests live in `tests/attest/test_verify.py` (40 tests) `[RAN grep -c -> 40]`.

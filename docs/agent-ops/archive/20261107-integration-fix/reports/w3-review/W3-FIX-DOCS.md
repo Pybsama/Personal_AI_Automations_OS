@@ -22,13 +22,13 @@ Evidence = current target line content [VERIFIED by grep/read at final line numb
 ### runtime.py → `async def build(` at 271 (base 260)
 
 All seven claim the `Runtime.build()` composition root/entry. Base 260 = `async def build(` (verified by git show); current 271 = `async def build(` (the `@classmethod` at 270 is the decorator, so 271 is the def line per the brief's rule). W3's +11 insertion lands between current lines 326 and 359 (base-326 vs current-326 identical; base-359 `router=` vs current-370), plus the `embedder=embedder` kwarg after current 383 — so the +12 total is file-end only above 383.
-- docs/README.md:53 — `src/paa/runtime.py:260` → `:271` [VERIFIED runtime.py:271 `async def build(`; sentence: "composition root is `Runtime.build()`"]
-- docs/architecture/component-interactions.md:86 — `runtime.py:260` → `:271` [same; table entry point `Runtime.build()`]
-- docs/architecture/component-interactions.md:232 — `runtime.py:260` → `:271` [sentence: "`Runtime.build` accepts `model_adapter`, `model_router` overrides..." → the build def line]
-- docs/architecture/overview.md:85 — `src/paa/runtime.py:260` → `:271` [stands under the `Runtime.build()` construction tree, lines 74-83]
-- docs/architecture/repository-map.md:126 — `src/paa/runtime.py:260` → `:271` ["Programmatic runtime | `Runtime.build()`"]
-- docs/backend/overview.md:23 — `src/paa/runtime.py:260` → `:271` ["`Runtime.build()` | Programmatic composition root"]
-- docs/operations/deployment-and-runtime.md:29 — `src/paa/runtime.py:260` → `:271` ["Programmatic: `Runtime.build()`"]
+- docs/README.md:53 — `src/paa/runtime.py:261` → `:271` [VERIFIED runtime.py:271 `async def build(`; sentence: "composition root is `Runtime.build()`"]
+- docs/architecture/component-interactions.md:86 — `runtime.py:261` → `:271` [same; table entry point `Runtime.build()`]
+- docs/architecture/component-interactions.md:232 — `runtime.py:261` → `:271` [sentence: "`Runtime.build` accepts `model_adapter`, `model_router` overrides..." → the build def line]
+- docs/architecture/overview.md:85 — `src/paa/runtime.py:261` → `:271` [stands under the `Runtime.build()` construction tree, lines 74-83]
+- docs/architecture/repository-map.md:126 — `src/paa/runtime.py:261` → `:271` ["Programmatic runtime | `Runtime.build()`"]
+- docs/backend/overview.md:23 — `src/paa/runtime.py:261` → `:271` ["`Runtime.build()` | Programmatic composition root"]
+- docs/operations/deployment-and-runtime.md:29 — `src/paa/runtime.py:261` → `:271` ["Programmatic: `Runtime.build()`"]
 
 ### runtime.py overview:96 — four-slot citation line (see note)
 - `src/paa/runtime.py:359` → `:412` [VERIFIED runtime.py:412 `def _try_vector(settings...)`; sentence §2 names `_try_vector` first of the four degrade functions]

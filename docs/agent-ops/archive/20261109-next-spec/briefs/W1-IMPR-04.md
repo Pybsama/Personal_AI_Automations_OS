@@ -7,7 +7,7 @@ Your role: implementer (coder).
 ## 2. Required reading
 1. STANDING-ORDERS
 2. W1-REV-03 review: reports/w1-review/W1-REV-03-review.md §4 BLOCKER-1/MAJOR-1/MAJOR-2, §5 P1-P7 (exact probes + fix shape)
-3. src/paa/coder/git_tools.py:314-333 _jail_paths, :516 argv; fs_write_tools.py:489,498; validation/patch.py:588 wants_trailing, :335 patch-size, fs_write_tools.py:81-86 MAX_CONTENT_BYTES
+3. src/paa/coder/git_tools.py:314-333 _jail_paths, :516 argv; fs_write_tools.py:489,498; validation/patch.py:589 wants_trailing, :335 patch-size, fs_write_tools.py:81-86 MAX_CONTENT_BYTES
 4. W1-IMPL-04 + W1-IMPL-06 reports, tests/coder/test_fs_write_tools.py, test_git_tools.py
 5. Template: report-implementation.md, COMMS.md
 6. Workspace jail invariant: jail-then-protect per path + expansion (see REV-03 fix shape: refuse dir/./magic/glob OR expand via git ls-files + is_protected on every expansion all-or-nothing)
