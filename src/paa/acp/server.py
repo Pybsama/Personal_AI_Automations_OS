@@ -392,7 +392,7 @@ class ACPServer:
         ):
             # Checked before ``create_session`` so a refusal opens no lineage.
             raise AcpError(RESOURCE_NOT_FOUND, limit_reached)
-        chat_id = await self._chat.create_session(scope=_ACP_SCOPE)
+        chat_id = await self._chat.create_session(scope=_ACP_SCOPE, mandate_ref="acp")
         session_id = str(chat_id)  # the ACP session id IS the chat session id
         new_session = _AcpSession(session_id=session_id, chat_id=chat_id, cwd=cwd)
         while len(self._sessions) >= self._max_sessions:
