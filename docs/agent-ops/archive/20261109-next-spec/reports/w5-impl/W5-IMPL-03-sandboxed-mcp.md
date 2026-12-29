@@ -285,7 +285,7 @@ timing-exercised — is what my new `TestFrameReassembly` closes (§3).
    `sandbox/base.py:55` → `:59` (`class IsolationLevel`), `:306` → `:628`
    (`def assert_inside_workspace`), the first `:338` → `:660`
    (`def build_child_env`, for the bootstrap-keys-plus-`spec.env` sentence),
-   and `sandbox/base.py:275` → `config.py:467` (the `max_capture_bytes`
+   and `sandbox/base.py:275` → `config.py:468` (the `max_capture_bytes`
    setting — the constant no longer lives in base.py at all). The old
    numbers were renumbered without being read: they passed the conventions
    lock because their lines exist and are non-blank, which is exactly the

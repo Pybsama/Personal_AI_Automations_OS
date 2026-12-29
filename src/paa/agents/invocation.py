@@ -83,6 +83,7 @@ class InvocationContext:
     task_context: str = ""
     granted_capabilities: frozenset[str] | None = None
     granted_effects: frozenset[str] | None = None
+    thread_id: str | None = None
 
 
 class InvocationOutcome(str, enum.Enum):

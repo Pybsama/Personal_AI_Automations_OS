@@ -21,7 +21,7 @@ A task is a directory the loader turns into an `EvalTask` (`load_task`, `src/paa
 ```text
 evals/tasks/<task-id>/
   task.json          the manifest (schema paa-eval-task/1, src/paa/evals/tasks.py:78)
-  workspace/...      fixture files laid into the run's workspace (EvalTask.layout, src/paa/evals/tasks.py:151)
+  workspace/...      fixture files laid into the run's workspace (EvalTask.layout, src/paa/evals/tasks.py:152)
   tests/...          the task's own pytest suite, laid in beside them
   solution/...       the reference diff — the intended final files
 ```

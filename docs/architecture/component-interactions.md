@@ -83,8 +83,8 @@ flowchart TD
 
 | Component | Responsibility | Entry point | Key dependencies | Consumers | State / side effects |
 |---|---|---|---|---|---|
-| `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1395`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
-| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
+| `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1406`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
+| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:625`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
 | `LedgerStore` (`ledger/store.py:108`) | Append-only event log; idempotency, state_version, hash chain, head projection | `LedgerStore.append()` (`ledger/store.py:145`) | `Database` | Orchestrator, recovery, replay, API (`/ledger/{id}`), CLI (`paa ledger`) | Appends rows to `system_state_ledger`; updates `system_state_correlation_head` |
 | `Database` (`storage/relational/database.py:111`) | Async SQLite access layer; single writer + read pool; WAL | `Database.connect()` (`storage/relational/database.py:168`) | `aiosqlite`, `sqlite3` | Nearly every storage-writing/reading module | Creates/mutates `paa.db`; applies schema on connect |
 | `StrategicPlanner` (`agents/reasoning.py:62`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:78`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
@@ -117,9 +117,9 @@ CLI `paa submit` (cli/main.py:244)
       → LedgerStore.append(TASK_QUEUED)
       → queue.enqueue(StreamName.ORCHESTRATOR_CORE) (src/paa/agents/orchestrator.py:384)
 CLI `paa run <id>` / daemon dispatch / API `?run=true`
-  → Runtime.run() (runtime.py:813)
-    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:582)
-      → project(ledger, cid) (ledger/replay.py:600)
+  → Runtime.run() (runtime.py:824)
+    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:625)
+      → project(ledger, cid) (ledger/replay.py:607)
       → _hydrate → context builder (context_agents.py:457)
       → _plan → planner (reasoning.py:89)
       → _check_policy → policy agent (policy.py:256)
@@ -147,7 +147,7 @@ Agent.handle (reasoning.py)
 ### Chain C: Signal ingestion → memory creation
 
 ```
-API POST /signals (api/app.py:166)
+API POST /signals (api/app.py:172)
   → SignalRepository.record() (signals.py:173)
     → cold_lake_signals row (+ CAS blob if oversized)
 Daemon ingestion loop (daemon.py:239)
@@ -187,7 +187,7 @@ paa agent "prompt" (cli/coder.py:44)
         → confirm callback on ASK (loop.py:231)
         → tool.run() → build_runtime_tools tool (runtime_tools.py)
           → e.g. submit_task → Runtime.submit() (runtime.py:703)
-          → e.g. run_task → Runtime.run() (runtime.py:813)
+          → e.g. run_task → Runtime.run() (runtime.py:824)
         → HookRegistry.fire(POST_TOOL_USE)
 ```
 
@@ -220,16 +220,16 @@ paa agent "prompt" (cli/coder.py:44)
   `src/paa/pipelines/builtin.py:951`); the `DelegationGraph` enforces depth/cycle/node
   bounds (`delegation.py:87`).
 - **Storage substrates degrade, never raise:** `_try_vector/_try_graph/_try_queue`
-  catch all exceptions and return `None` with a warning (`runtime.py:1645-1668`).
+  catch all exceptions and return `None` with a warning (`runtime.py:1666-1689`).
 - **Sandbox probe is bounded at 40s:** `_acquire_sandbox` uses
   `asyncio.wait_for(..., timeout=_SANDBOX_PROBE_BOUND_SECONDS)` then falls
-  back to subprocess (`runtime.py:1913`).
+  back to subprocess (`runtime.py:1934`).
 - **API is an edge layer only:** `create_app` parses/validates and delegates to
   `Runtime`; it holds no application state and makes no model calls
-  (`api/app.py:54`).
+  (`api/app.py:60`).
 - **Everything is injected:** `Runtime.build` accepts `model_adapter`,
   `model_router` overrides; agents take their collaborators in constructors
-  (`runtime.py:1395`).
+  (`runtime.py:1406`).
 
 ## 6. What would break if changed or removed
 

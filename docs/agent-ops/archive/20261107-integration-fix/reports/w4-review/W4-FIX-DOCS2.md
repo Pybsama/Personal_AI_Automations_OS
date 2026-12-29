@@ -74,7 +74,6 @@ Evidence = orchestrator.py line content at HEAD, verified by read/grep.
 - docs/flows/workflow-01-submit-and-run.md:20 `orchestrator.py:247` -> `:352` [L352 `def _classify(`; sentence names `_classify()`]
 - docs/flows/workflow-01-submit-and-run.md:23 `orchestrator.py:263` -> `:264` [L264 `async def _emit(`; sentence names `_emit()`]
 - docs/flows/workflow-01-submit-and-run.md:36 `orchestrator.py:292` -> `:397` [names `run(cid)`]
-- docs/flows/workflow-01-submit-and-run.md:44 `orchestrator.py:467` -> `:468`
 - docs/flows/workflow-01-submit-and-run.md:60 `orchestrator.py:542` -> `:543`
 - docs/flows/workflow-01-submit-and-run.md:90 `orchestrator.py:515` -> `:718`
 - docs/flows/workflow-01-submit-and-run.md:112 `orchestrator.py:577` -> `:780`
@@ -85,9 +84,7 @@ Evidence = orchestrator.py line content at HEAD, verified by read/grep.
 - docs/interfaces/api-reference.md:101 `orchestrator.py:1015` -> `:1016` ["can clear its own gate" = `clear_human_gate`]
 - docs/interfaces/integrations-and-communication.md:103 `orchestrator.py:467`–`:811` -> `:468`–`:812`
 - docs/modules/agents.md:45 `orchestrator.py:295` -> `:400` [same terminal-return sentence as request-lifecycle:24]
-- docs/modules/agents.md:46 `:467` -> `:468`
 - docs/modules/agents.md:48 `:542` -> `:543`
-- docs/modules/agents.md:49 `:441` -> `:581`
 - docs/modules/agents.md:53 `:515` -> `:718`
 - docs/modules/agents.md:109 `:471` -> `:667` [row: "calls `agent.run(message, ctx)` | Drive lifecycle phases" — holder is the policy phase's call site, see companions below]
 - docs/modules/agents.md:110 `orchestrator.py:833` -> `:834`

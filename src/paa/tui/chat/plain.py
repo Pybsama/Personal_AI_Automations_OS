@@ -45,19 +45,18 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from rich.console import Console
 
 from paa import __version__
-from paa.chat.loop import build_chat_model
+from paa.chat.loop import CHAT_CAPABILITIES, build_chat_model
 from paa.chat.session import (
     NAME_SOURCE_MODEL,
     NAME_SOURCE_USER,
     SessionNotFoundError,
     bound_session_name,
 )
-from paa.chat.status import format_phase
 from paa.core.errors import PaaError
 from paa.memory.facts import FactRepository
 from paa.models.registry import UnknownProviderError
 from paa.pipelines.base import PipelineStatus
-from paa.tui.chat.errors import ECHO_NOTICE, NO_SESSION_NOTE, ErrorKind, classify, microcopy
+from paa.tui.chat.errors import NO_SESSION_NOTE, ErrorKind, classify, microcopy
 from paa.tui.chat.journal import Journal, journal_for_home
 from paa.tui.chat.render import (
     RAIL_STATEMENT_WIDTH,
@@ -68,6 +67,7 @@ from paa.tui.chat.render import (
     truncate_cells,
 )
 from paa.tui.chat.wiring import ChatWiring
+from paa.tui.dashboard import fmt_age
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Mapping
@@ -95,7 +95,10 @@ PLAIN_SLASH_COMMANDS: Final[dict[str, str]] = {
     "/sessions": "list sessions (resume with --session next time)",
     "/memory": "memory snapshot — the substrate's own numbers",
     "/details": "diagnostics for the last turn (/details full: memory rail)",
+    "/tasks": "open tasks on the ledger, newest first (#307)",
+    "/gates": "human gates waiting on an answer (#307)",
     "/model": "show or set the model; save persists it (opt-in)",
+    "/policy": "the policy in effect — mode, grants, session fence (#318)",
     "/help": "list the plain-mode slash commands",
     "/quit": "leave paa chat",
 }
@@ -129,13 +132,12 @@ _THINKING_AFTER_SECONDS: Final[float] = 0.3
 _THINKING_PREFIX: Final = "thinking… "
 
 
-def _prime_readline(home: Path | None) -> bool:
+def _prime_readline(home: Path | None) -> None:
     """Enable readline line-editing for ``input()`` when the platform has it.
     Importing :mod:`readline` is what wires the GNU hooks into ``input()`` —
     there is nothing to call for the editing itself; the calls here bound the
     history so a long session cannot eat memory and bind Tab to the plain
-    slash set's completer. Returns whether the editing is active (Windows
-    without pyreadline: it is not).
+    slash set's completer.
 
     With a home, the previous run's history file (``_HISTORY_FILE``) is
     folded in at boot so ↑ recalls across runs, not just within one; a
@@ -145,7 +147,7 @@ def _prime_readline(home: Path | None) -> bool:
     try:
         import readline
     except ImportError:  # pragma: no cover — platform-specific
-        return False
+        return
     with contextlib.suppress(Exception):
         readline.set_history_length(_HISTORY_LINES)
         readline.set_completer(_slash_completer)
@@ -155,7 +157,6 @@ def _prime_readline(home: Path | None) -> bool:
         # whole; the cap bounds what this run writes back out.
         with contextlib.suppress(OSError):
             readline.read_history_file(str(home / _HISTORY_FILE))
-    return True
 
 
 def _write_history(home: Path | None) -> None:
@@ -243,7 +244,7 @@ class PlainChat:
             model=self._wiring.settings.model,
             policy=self._wiring.permission_mode.value,
         )
-        readline_active = _prime_readline(self._wiring.home)
+        _prime_readline(self._wiring.home)
         # The work door's ASK half (issue #64, M3): when the host bound a
         # workspace, this surface owns the confirm — a y/N read. The
         # getattr is the duck-typed fake wiring the tests build (the
@@ -266,11 +267,6 @@ class PlainChat:
                     kind=kind.value,
                     error=f"{type(exc).__name__}: {exc}",
                 )
-            self._print_header(readline_active)
-            # Issue #53: the header names the model but not what "echo"
-            # means; one note says so and gives the ways out.
-            if self._wiring.settings.model == "echo":
-                self._note(ECHO_NOTICE)
             while not self._stop:
                 try:
                     line = input(_PROMPT)
@@ -286,10 +282,6 @@ class PlainChat:
                 else:
                     self._run_turn(text)
         finally:
-            self._note(
-                f"left — session {self._short_id()} stays on the ledger; resume "
-                "with paa chat --session <id>"
-            )
             self._journal.log("ui.exit", surface="plain")
             _write_history(self._wiring.home)
 
@@ -503,7 +495,7 @@ class PlainChat:
             return
         if self._wiring.resilient.breaker_open:
             self._note(
-                "model circuit open — 3 consecutive failures reached. Next: "
+                "model calls are paused — 3 turns in a row failed. Next: "
                 "/model echo for the offline path, or restart paa chat."
             )
             return
@@ -601,17 +593,18 @@ class PlainChat:
         Runs on the loop thread — printing here is the same thread every
         turn line already prints from — but the read must not block the
         loop the turns run on, so it happens on a worker thread. The args
-        are shown through the ledger's own redaction vocabulary (never
-        the raw values), the same rule the TOOL_CALL rows follow. EOF or
-        any read error is a refusal: a prompt that cannot be answered
-        must not silently approve.
+        line is the full non-secret rendering — shown locally only, secret
+        keys masked, the ledger's TOOL_CALL rows still redacted. An
+        unreadable prompt is a refusal — never a silent approval.
         """
-        from paa.coder.journal import args_preview_redacted
+        from paa.coder.journal import args_for_display
+        from paa.tui.chat.render import sanitize_tool_args
 
         self._print_dim(
             f"? {tool} wants to run — {reason or 'policy asks for confirmation'}"
         )
-        self._print_dim(f"  args: {args_preview_redacted(tool, args)}")
+        shown = sanitize_tool_args(args_for_display(tool, args))
+        self._print_dim(f"  args (shown locally only — not stored): {shown}", highlight=False)
         self._write_raw("  allow? [y/N] ")
         try:
             answer = await asyncio.to_thread(input)
@@ -657,11 +650,10 @@ class PlainChat:
             self._write_raw(sanitizer.feed(delta))
 
         async def on_status(phase: str, detail: Mapping[str, Any]) -> None:
-            # One dim note per phase transition, in the house shape; the
-            # note helper closes an open reply line first, so a phase that
-            # lands mid-stream (a skill round) starts on its own line
-            # instead of over the reply.
-            self._note(format_phase(phase, detail))
+            # Lifecycle phases stay in the journal and /details. They are
+            # implementation chatter, not part of the conversation shown to
+            # the operator.
+            del phase, detail
 
         try:
             result = await self._wiring.service.send(
@@ -704,13 +696,10 @@ class PlainChat:
             # Auto naming's one-way note (#62): the service named the session
             # on this turn's completion; the cache adopts it and one dim line
             # says so — the ledger row is the truth this mirrors.
-            if result.session_name is not None:
-                self._session_name = result.session_name
+            session_name = getattr(result, "session_name", None)
+            if session_name is not None:
+                self._session_name = session_name
                 self._session_name_source = NAME_SOURCE_MODEL
-                self._note(
-                    f"session named '{result.session_name}' (auto) — a CHAT_"
-                    "SESSION_NAMED row; /rename to change it"
-                )
         else:
             self._journal.log(
                 "chat.turn_failed",
@@ -788,8 +777,14 @@ class PlainChat:
             self._submit_degrading(self._show_memory())
         elif command == "/model":
             self._model_command(argument)
+        elif command == "/policy":
+            self._show_policy()
         elif command == "/details":
             self._submit_degrading(self._show_details(full=argument == "full"))
+        elif command == "/tasks":
+            self._submit_degrading(self._show_open_tasks())
+        elif command == "/gates":
+            self._submit_degrading(self._show_open_gates())
         elif command == "/help":
             self._print_help()
         elif command == "/quit":
@@ -886,6 +881,75 @@ class PlainChat:
         if len(facts) > _RAIL_FACT_LIMIT:
             self._print_dim(f"  … and {len(facts) - _RAIL_FACT_LIMIT} more (hot tables)")
 
+    async def _show_open_tasks(self) -> None:
+        """``/tasks`` — the open tasks on the substrate's ledger, as lines.
+
+        The plain twin of the Textual ``/tasks``: the same wiring read model
+        (``GET /tasks``'s fold) rendered as lines, so an operator without
+        screens still sees the open set — id, phase, goal — without knowing
+        a correlation id (#307).
+        """
+        tasks = await self._wiring.open_tasks()
+        if not tasks:
+            self._note("no open tasks — the ledger's open set is empty.")
+            return
+        self._console.print("OPEN TASKS — newest first", markup=False)
+        for task in tasks:
+            requester = (
+                f"  · requester {task.requester}" if task.requester else ""
+            )
+            self._print_dim(
+                f"  ▸ {task.correlation_id[:12]}…  {task.phase}  "
+                f"{truncate_cells(task.goal, 60)}{requester}"
+            )
+
+    async def _show_open_gates(self) -> None:
+        """``/gates`` — the questions waiting for a human, as lines.
+
+        The plain twin of the Textual ``/gates``: the same wiring read model
+        (``GET /gates``'s fold, question read from the attestation event)
+        rendered as lines — id, role, question, how long it has waited
+        (#307).
+        """
+        gates = await self._wiring.open_gates()
+        if not gates:
+            self._note("no gates waiting — nothing is parked on a human question.")
+            return
+        self._console.print("OPEN GATES — longest-waiting first", markup=False)
+        for gate in gates:
+            self._print_dim(
+                f"  ▸ {gate.correlation_id[:12]}…  {gate.role}: "
+                f"{truncate_cells(gate.question, 60)}"
+                f"  · waiting {fmt_age(gate.age_seconds)}"
+            )
+    def _show_policy(self) -> None:
+        """/policy — the grants in effect, as lines (issue #318).
+
+        The TUI's ``/policy`` opens the policy screen, whose grants block
+        names the capabilities minted per turn, the permission mode and the
+        session fence. This surface has no screens, so the same facts render
+        as lines — the POLICY microcopy's tail sends ``/policy`` here, and
+        an advertised door must open. The denial log the screen pairs them
+        with stays a ledger read on this surface: each refusal already
+        names its rule in the chat, and the ledger keeps every row. The tail
+        also mirrors the microcopy's recovery door — the env key that
+        actually changes the mode — so seeing the policy ends with a way
+        to change it.
+        """
+        mode = self._wiring.permission_mode.value
+        fence = (
+            "isolated"
+            if not self._wiring.settings.cross_session_episodic
+            else "cross-session episodic ON"
+        )
+        grants = ", ".join(sorted(capability.value for capability in CHAT_CAPABILITIES))
+        self._note(f"policy in effect — permission mode: {mode} · session fence: {fence}")
+        self._print_dim(f"  capabilities (minted per turn): {grants}")
+        self._print_dim(
+            "  denials name the rule that fired and are recorded in the ledger; "
+            "change the mode with PAA_POLICY__MODE in your .env file"
+        )
+
     def _model_command(self, argument: str) -> None:
         """/model — show the model, or set it for subsequent turns."""
         if argument == "save":
@@ -969,38 +1033,6 @@ class PlainChat:
 
     # -- output --------------------------------------------------------------------
 
-    def _print_header(self, readline_active: bool) -> None:
-        fence = (
-            "isolated"
-            if not self._wiring.settings.cross_session_episodic
-            else "cross-session episodic ON"
-        )
-        from paa.config import chat_model_source_label
-
-        label = chat_model_source_label(getattr(self._wiring, "model_source", None))
-        model_bit = f"model:{self._wiring.settings.model}"
-        if label:
-            model_bit += f" ({label})"
-        # The session's name rides the boot header when it has one (#62) —
-        # the header is printed once, so the name shown is the name the boot
-        # landed on; /rename's note and /sessions are the live views.
-        name_bit = f" · {self._session_name}" if self._session_name else ""
-        self._console.print(
-            f"paa chat — plain surface · session {self._short_id()}{name_bit} · "
-            f"{fence} · {model_bit} · "
-            f"policy:{self._wiring.permission_mode.value}",
-            markup=False,
-        )
-        hints = (
-            "type a message; /help for commands; /details for diagnostics; "
-            "Ctrl+C stops a streaming reply; Ctrl+D leaves"
-        )
-        if readline_active:
-            hints += "; Tab completes the slash set"
-        else:
-            hints += " (no readline on this terminal)"
-        self._print_dim(hints)
-
     def _write_raw(self, text: str) -> None:
         """Stream text without a newline (reply deltas). Never raises."""
         try:
@@ -1018,10 +1050,18 @@ class PlainChat:
             self._write_raw("\n")
         self._reply_open = False
 
-    def _print_dim(self, text: str) -> None:
-        """One indented, dim line — the rail's and hints' house shape."""
+    def _print_dim(self, text: str, *, highlight: bool = True) -> None:
+        """One indented, dim line — the rail's and hints' house shape.
+
+        ``highlight=False`` is for the one line that can run to the
+        sanitizer's whole budget — the consent's args line. The default
+        highlighter is a regex pass whose cost grows with the square of
+        the run it scans, so a 100k-char ``write_file`` body would hold
+        the prompt for the better part of a minute before the operator
+        saw the very line they are being asked to approve.
+        """
         with contextlib.suppress(OSError, ValueError):
-            self._console.print(text, style="dim", markup=False)
+            self._console.print(text, style="dim", markup=False, highlight=highlight)
 
     def _note(self, text: str) -> None:
         """One system note line — sanitized, like the TUI's system lines."""

@@ -42,7 +42,7 @@ from paa.chat.loop import CHAT_CAPABILITIES
 from paa.core.errors import PaaError
 from paa.pipelines.conformance import ConformanceReport, render_reports
 from paa.pipelines.registry import RegisteredPipeline
-from paa.tui.chat.composer import Composer
+from paa.tui.chat.composer import Composer, SlashSuggestionBar
 from paa.tui.chat.console import (
     PERSONAL_SOURCE_WORD,
     ConsoleService,
@@ -175,7 +175,11 @@ class ChatScreen(Screen[None]):
             yield MessageStream(id="msg-stream")
             yield MemoryRail(id="rail")
         yield StatusLine(id="status-line")
-        yield Composer(id="prompt", placeholder="message — or / for commands (Ctrl+J: new line)")
+        yield Composer(
+            id="prompt",
+            placeholder="message — or / for commands (Tab completes; Ctrl+J: new line)",
+        )
+        yield SlashSuggestionBar(id="slash-suggestions")
         yield Footer(show_command_palette=True)
 
     @property
@@ -201,6 +205,11 @@ class ChatScreen(Screen[None]):
     def on_mount(self) -> None:
         """Kick session setup and apply the initial terminal-width layout."""
         self._apply_rail_layout(self.size.width)
+        # Import lazily: the app owns the command handlers while this screen
+        # owns the editor, so module import order cannot create a cycle.
+        from paa.tui.chat.app import SLASH_COMMANDS
+
+        self.prompt.set_slash_commands(tuple(SLASH_COMMANDS))
         self.run_worker(_chat_app(self).setup_session(), exclusive=True)
 
     def on_resize(self, event: Any) -> None:
@@ -255,6 +264,10 @@ class ChatScreen(Screen[None]):
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         """Debounced draft journaling (spec §3.2 crash-safety, 250 ms)."""
         _chat_app(self).note_draft(event.text_area.text)
+        if isinstance(event.text_area, Composer):
+            self.query_one("#slash-suggestions", SlashSuggestionBar).show_matches(
+                event.text_area.refresh_suggestions()
+            )
 
 
 class _PaaModal(ModalScreen[None]):
@@ -1612,11 +1625,13 @@ class ToolConfirmModal(ModalScreen[bool]):
     its ASK outcome; the chat door holds no UI of its own, so the surface
     binds this modal as the door's confirm callback
     (``ChatWorkTools.bind_confirm``). The modal shows the tool, the
-    policy's reason, and the ledger's own redacted args preview — never
-    the raw values, the same rule the ``TOOL_CALL_*`` rows follow — and
-    answers with the keyboard: ``y`` allows, ``n``/Escape refuses.
-    Dismissal is the typed answer, so ``push_screen_wait`` resolves to
-    exactly one bool.
+    policy's reason, and the full non-secret args — rendered for local
+    display only, secret-named keys masked at every nesting level and
+    nothing persisted (issue #314's split: the ledger's own
+    ``TOOL_CALL_*`` rows keep their shape-only redaction) — and answers
+    with the keyboard: ``y`` allows, ``n``/Escape refuses. Dismissal is
+    the typed answer, so ``push_screen_wait`` resolves to exactly one
+    bool.
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -1640,6 +1655,8 @@ class ToolConfirmModal(ModalScreen[bool]):
         self._on_unmount_cb = on_unmount
 
     def compose(self) -> ComposeResult:
+        from paa.tui.chat.render import sanitize_tool_args
+
         yield VerticalScroll(
             Static(Text("TOOL CONFIRMATION", style="bold"), id="tool-confirm-title"),
             Static(Text(self._tool, style="bold"), id="tool-confirm-tool"),
@@ -1647,7 +1664,13 @@ class ToolConfirmModal(ModalScreen[bool]):
                 Text(self._reason or "the session's policy asks for confirmation"),
                 id="tool-confirm-reason",
             ),
-            Static(Text(self._args_preview), id="tool-confirm-args"),
+            Static(
+                Text("shown locally only — not stored in the ledger", style="dim"),
+                id="tool-confirm-note",
+            ),
+            Static(
+                Text(sanitize_tool_args(self._args_preview)), id="tool-confirm-args"
+            ),
             Static(
                 Text("y — allow   n / Esc — deny", style="dim"),
                 id="tool-confirm-keys",

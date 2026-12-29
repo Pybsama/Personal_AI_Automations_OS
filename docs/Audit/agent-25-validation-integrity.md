@@ -65,7 +65,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
    `ValidationArtifact` with `source_files`, `patch`, `payload(+schema)`,
    `workspace_path=settings.storage.workspace_root` — and **never** sets `run_tests` or
    `expected_manifest_hash`; `DeterministicValidationEngine()` is constructed with no sandbox
-   (`runtime.py:1665`), so `test_runner` is `None`. The wired gate therefore runs at most
+   (`runtime.py:1686`), so `test_runner` is `None`. The wired gate therefore runs at most
    schema → AST → patch. Check order and short-circuit semantics verified
    (`src/paa/validation/engine.py:228-259`); empty-artifact → FAIL verified (`src/paa/validation/engine.py:263-264`).
 2. **Critic consumption** (`reasoning.py:310-321 _deterministic`): catches any engine exception
@@ -582,7 +582,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security (fail-open posture)
 - Component: runtime
-- Location: src/paa/runtime.py:1628-1629 (`except Exception: log.warning("runtime.validator_unavailable")`
+- Location: src/paa/runtime.py:1649-1650 (`except Exception: log.warning("runtime.validator_unavailable")`
   — the critic then runs with `validation_engine=None`; reasoning.py:280-281 treats a None
   validator as "pass deterministic stage")
 - Root cause: import/construction failure of first-party validation code is absorbed as a
@@ -652,7 +652,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: consistency / docs
 - Component: attest/verify (Scenario J)
-- Location: src/paa/attest/verify.py:597-639 (`observed == 0` → warning only; `ok` at :627 is
+- Location: src/paa/attest/verify.py:1620-1624 (`observed == 0` → warning only; `ok` at :627 is
   the conjunction of integrity checks), :503-523 (signature door never checks
   `tool_version` against anything; signed header includes it at :528 but no policy), and no
   field anywhere in the format for pytest/python/toolchain versions or environment
@@ -666,7 +666,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
   is absent from the index (verify.py:991-998). A re-signed bundle with a fresh self-asserted
   key verifies intact with the "self-asserted key" wording (verify.py:1041-1049), and
   `hmac-dev-fallback` bundles fail signature outright (format.py:147-158 — correct fail-closed
-  behavior, with the forgeability warning at verify.py:602-606).
+  behavior, with the forgeability warning at verify.py:883-887).
 - Expected: the acceptance question — "does offline verification detect a fabricated or
   altered result?" — is answered *partially*: alteration yes (bytes/chain/signature);
   fabrication yes at the row-citation level; but "the tests passed" as a claim is not a

@@ -130,10 +130,10 @@ def dispatch(raw: str, snapshot: Snapshot) -> CommandResult:
                 args={"correlation_id": str(cid)},
             )
         case "gate":
-            # gate <id> [--approve|--reject] [--note <text> | --note=<text>]
+            # gate <id> --approve|--reject [--note <text> | --note=<text>]
             if len(rest) < 1:
                 raise ValueError(
-                    "usage: gate <correlation-id> [--approve|--reject] [--note <text>]"
+                    "usage: gate <correlation-id> --approve|--reject [--note <text>]"
                 )
             cid = parse_correlation_id(rest[0])
             approved: bool | None = None

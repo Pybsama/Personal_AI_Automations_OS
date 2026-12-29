@@ -5,7 +5,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ## Unreleased
 
+### Added
+
+- Chat task-tools door (#306), opt-in with `PAA_CHAT__TASK_TOOLS_ENABLED=true`: a chat turn can
+  submit a task parked for human approval (`pending_approval` on `POST /tasks`, refused together with
+  `run=true`), read a task's status, swap a thread's harness and record a steering message for its
+  planner or executor, all through the bearer-authenticated API. New routes `POST /threads/{id}/swap`
+  and `POST /tasks/{id}/message` sit behind the same token as the gate route. `PAA_CHAT__API_BASE_URL`
+  must be an absolute `http(s)` URL and, with the door enabled, loopback unless
+  `PAA_ALLOW_NON_LOOPBACK=1` is set — the API bearer travels to it.
+
 ### Security
+
+- The RPC pipeline host compares the run nonce with `secrets.compare_digest` over the
+  encoded bytes instead of `!=` (the contract module's own standard), and a non-string
+  token still refuses as the named capability error. The forged-token journaling
+  question #297 raised is decided and documented at the check: no `DENIED` row — the
+  journal's frozen vocabulary stays PROPOSED/COMPLETED/FAILED — and the call budget is
+  the flood defence, so the legacy path now increments `max_calls` *before* the token
+  check, the same order the reshaped path documents for its bearer (#297).
+
+- Attestation evidence verification (`paa attest`) now chain-checks a `paa-record/1` flight record in full before redacting it, refuses hostile record lines (an unhashable `kind`, lone surrogates) by name instead of raising, and refuses an extra-evidence file that declares an embedded observe blob under a second kind (#298, PR #478).
+- Third-party skills (every provider but `native`) now need a sandbox with real containment
+  (`NAMESPACE` or better) before any of their code runs: at the install-time smoke test
+  (`PackageInstaller`), at `UnifiedSkillAdapter.dispatch`, and at the chat `dispatch_skill` door,
+  which journals the denial as `TOOL_CALL_DENIED`. On a `PROCESS`/`NONE` sandbox each door refuses
+  fail-closed with `REAL_CONTAINMENT_REQUIRED` — `backend="auto"` degrading to the process backend is
+  never inherited silently. The weaker mode is an explicit operator opt-in — `paa skills install
+  --allow-weak-isolation`, `paa pipeline install --allow-weak-isolation`, or
+  `allow_weak_isolation=True` on the Python doors — taken with a structured
+  `*.weak_isolation_opt_in` warning. The Loop Console's install door and the unattended doors
+  (`paa serve`, `paa acp`, `paa mcp`) carry no opt-in and refuse (#313).
 
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied
   `deploy/docker/daemon.json`, remove that argument from `/etc/docker/daemon.json` and restart
@@ -13,6 +43,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 - `paa tui`: command errors are shown in the error colour without literal `[red]` tags, and a failed
   `drive` now shows its error (#118).
+
+### Added
+
+- Thread records carry an optional `parent_task_correlation_id`, and a delegated external subagent
+  opens (or reuses, one per task lineage and harness) a thread linked under its parent task: the
+  link is journaled as `THREAD_LINKED_TO_TASK` on both the thread's and the task's lineage, and the
+  child's `SUBAGENT_CHILD_STARTED` and terminal rows carry its `thread_id` when one was linked
+  (#300).
 
 ### Changed
 
@@ -34,6 +72,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Fixed
 
+- In chat, Esc on a tool confirmation now declines the request and closes the dialog
+  without cancelling the turn (#316).
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).

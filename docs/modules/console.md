@@ -3,7 +3,7 @@
 ## Module identity
 
 - **Name:** Loop Console (SPEC 2 Wave 8, row C8.5)
-- **Path:** `src/paa/tui/chat/console.py` (the textual-free service) + `ConsoleScreen` and its modals in `src/paa/tui/chat/screens.py:1060`
+- **Path:** `src/paa/tui/chat/console.py` (the textual-free service) + `ConsoleScreen` and its modals in `src/paa/tui/chat/screens.py:1079`
 - **Main responsibility:** loop management as a TUI surface — the registry panel (trust, tier, version, evidence badge), install/activate/fork, and the six-check conformance run. A view plus a thin dispatcher: no new authority, no new gate, nothing model-decided.
 - **Architectural layer:** Presentation, on the C4.4 chat kit's thin-boundary rule (the operator dashboard stays Rich; the console is a screen of the chat app, not a sibling product)
 - **Entrypoints:** `ChatApp.console_service` (`src/paa/tui/chat/app.py:538`), the Ctrl+B binding (`src/paa/tui/chat/app.py:263-269`), and `paa chat --console` (`src/paa/cli/chat.py:355-357`)
@@ -19,7 +19,7 @@ console can only ever be a thinner or thicker view of the same rules the
 CLI verbs enforce:
 
 - **The registry panel** reads `PipelineRegistry` (`src/paa/pipelines/registry.py:394`) — rows come from `registry.list()`, never a parallel hand-maintained list, so the panel cannot disagree with `paa pipeline list`. Installed extensions merge their two sources of truth: the marketplace package row (the five-gate record) and the skills-registry row (what a chat turn can dispatch) in `skill_rows` (`src/paa/tui/chat/console.py:336`).
-- **Install / activate** drive the C8.4 `ChatExtensionSurface` (`src/paa/chat/extensions.py:402`) whole — discovery through the Claw-Hub adapter, install through ALL five gates (the smoke gate really stages and runs the entrypoint under the sandbox), activation against the staged bytes. The surface is built per action (`src/paa/tui/chat/console.py:429`) with the operator's own opt-in for unsigned local skills, so what runs is exactly what `paa skills` runs.
+- **Install / activate** drive the C8.4 `ChatExtensionSurface` (`src/paa/chat/extensions.py:418`) whole — discovery through the Claw-Hub adapter, install through ALL five gates (the smoke gate really stages and runs the entrypoint under the sandbox), activation against the staged bytes. The surface is built per action (`src/paa/tui/chat/console.py:429`) with the operator's own opt-in for unsigned local skills, so what runs is exactly what `paa skills` runs.
 - **Fork** is pinned to the two mechanisms the kit already offers, one per kind of loop (see below).
 - **The conformance run** drives the six-check runner for the chosen pipeline on a throwaway ledger (`src/paa/tui/chat/console.py:557`); the page rendered is the standard's own `render_reports` output (`src/paa/pipelines/conformance.py:130`), so the console cannot show a verdict the standard would phrase differently.
 
@@ -39,18 +39,18 @@ No new event type and no new gate: mutations ride the extension surface's own `E
 
 ### `screens.py` — the screen and its modals
 
-`ConsoleScreen` (`src/paa/tui/chat/screens.py:1060`) binds the keys: `i` inspect (the declaration read out, `src/paa/tui/chat/screens.py:1242`), `c` conformance, `f` fork, `d` install, `a` activate, `r` refresh. Its modals:
+`ConsoleScreen` (`src/paa/tui/chat/screens.py:1079`) binds the keys: `i` inspect (the declaration read out, `src/paa/tui/chat/screens.py:1255`), `c` conformance, `f` fork, `d` install, `a` activate, `r` refresh. Its modals:
 
-- `ConsoleInspectModal` (`src/paa/tui/chat/screens.py:782`) — one pipeline's declaration as text, the facts `paa pipeline inspect` prints.
-- `ConformanceModal` (`src/paa/tui/chat/screens.py:799`) — the standard's own one-page report, verdict per check.
-- `ForkNameModal` (`src/paa/tui/chat/screens.py:827`) — one input; a refused fork name is shown inside the still-open modal, so the operator fixes the name in place.
-- `InstallSourceModal` (`src/paa/tui/chat/screens.py:881`) — two stages in one modal: the source (a directory, or `personal`), then the candidate list; Enter is the operator's opt-in for unsigned local skills, the same opt-in `paa skills install --allow-unverified` asks for.
+- `ConsoleInspectModal` (`src/paa/tui/chat/screens.py:801`) — one pipeline's declaration as text, the facts `paa pipeline inspect` prints.
+- `ConformanceModal` (`src/paa/tui/chat/screens.py:818`) — the standard's own one-page report, verdict per check.
+- `ForkNameModal` (`src/paa/tui/chat/screens.py:846`) — one input; a refused fork name is shown inside the still-open modal, so the operator fixes the name in place.
+- `InstallSourceModal` (`src/paa/tui/chat/screens.py:900`) — two stages in one modal: the source (a directory, or `personal`), then the candidate list; Enter is the operator's opt-in for unsigned local skills, the same opt-in `paa skills install --allow-unverified` asks for.
 
 The one-line status area names outcomes with glyphs (✓/✗), never colour alone.
 
 ### The doors
 
-Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:428`), and `paa chat --console` opens the app on the console with Esc climbing back to the conversation (`src/paa/tui/chat/app.py:683-694`). The flag refuses the `--plain` combination rather than silently opening a surface the plain loop does not have (`src/paa/cli/chat.py:378-382`).
+Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:281`), and `paa chat --console` opens the app on the console with Esc climbing back to the conversation (`src/paa/tui/chat/app.py:2163-2171`). The flag refuses the `--plain` combination rather than silently opening a surface the plain loop does not have (`src/paa/cli/chat.py:378-382`).
 
 ## Inputs and outputs
 
