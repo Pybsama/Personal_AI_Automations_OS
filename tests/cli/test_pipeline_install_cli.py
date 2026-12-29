@@ -140,7 +140,7 @@ class TestLocalDirectoryInstall:
 
         result = runner.invoke(
             app,
-            ["pipeline", "install", "--allow-unverified", str(source)],
+            ["pipeline", "install", "--allow-unverified", "--allow-weak-isolation", str(source)],
             input="y\n",
         )
 
@@ -175,7 +175,7 @@ class TestLocalDirectoryInstall:
 
         result = runner.invoke(
             app,
-            ["pipeline", "install", "--allow-unverified", str(source)],
+            ["pipeline", "install", "--allow-unverified", "--allow-weak-isolation", str(source)],
             input="n\n",
         )
 
@@ -207,7 +207,7 @@ class TestLocalDirectoryInstall:
 
         result = runner.invoke(
             app,
-            ["pipeline", "install", "--allow-unverified", str(source)],
+            ["pipeline", "install", "--allow-unverified", "--allow-weak-isolation", str(source)],
             input="y\n",
         )
 
@@ -222,8 +222,8 @@ class TestGitInstall:
 
         result = runner.invoke(
             app,
-            ["pipeline", "install", "--allow-unverified", f"git+{repo.as_uri()}",
-             "--ref", sha],
+            ["pipeline", "install", "--allow-unverified", "--allow-weak-isolation",
+             f"git+{repo.as_uri()}", "--ref", sha],
             input="y\n",
         )
 

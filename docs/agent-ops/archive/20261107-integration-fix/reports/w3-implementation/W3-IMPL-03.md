@@ -132,7 +132,7 @@ without crashing the loop — every branch has a fallback `Text(str(value))`.
 
 ### Phase 5 — API mirror (`src/paa/api/app.py` + `src/paa/api/schemas.py`)
 
-[VERIFIED `src/paa/api/app.py:73-104`, `src/paa/api/schemas.py:140-147`]
+[VERIFIED `src/paa/api/app.py:79-110`, `src/paa/api/schemas.py:147-153`]
 `HealthResponse` gains the same 5 fields (all `Any | None = None`). `/health`
 calls the same `build_panel_fields(runtime.settings, runtime)` (imported
 function-locally so the API module's import time does not pull the TUI) and

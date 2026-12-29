@@ -699,7 +699,11 @@ def _observed_row(summary: dict[str, Any], blob_sha: str) -> dict[str, Any]:
         "evidence_sha256": blob_sha,
         "exit_code": exit_code,
         "state": summary.get("state"),
-        "command_green": exit_code == 0 if isinstance(exit_code, int) else None,
+        "command_green": (
+            exit_code == 0
+            if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+            else None
+        ),
     }
 
 
@@ -980,12 +984,21 @@ def build_bundle(
     # digest is stamped here, from the stored bytes, because the blob's
     # name is the checksum: a caller cannot cite a digest this bundle
     # does not actually carry.
+    extra_blobs_by_digest: dict[str, tuple[str, bytes]] = {}
+    # The pre-redaction bytes of every extra evidence blob redaction
+    # rewrote, keyed by the digest of the redacted copy. The redacted copy
+    # cannot be chain-checked (the digests cover the bytes redaction
+    # changed), so an observed row citing it is validated against the
+    # original here, in full, while the builder still holds it.
+    redacted_originals: dict[str, bytes] = {}
     for role, path, row_fields in extra_evidence:
         raw = path.read_bytes()
+        original: bytes | None = None
         if redactor is not None:
             redacted = redactor.redact_file_bytes(str(path), raw)
             if redacted != raw:
                 digest_remap[_sha256_bytes(raw)] = _sha256_bytes(redacted)
+                original = raw
                 raw = redacted
         _refuse_secrets(f"extra evidence {path}", raw.decode("utf-8", errors="replace"))
         ref = store.put(raw, compress=False)
@@ -1017,6 +1030,22 @@ def build_bundle(
         # without guessing: both sides are inside the signed manifest, so
         # a relabel needs a re-sign.
         row["index_role"] = index_role
+        # One digest, one kind — whether the other declaration is another
+        # extra file or an embedded observe bundle indexed above. Two kinds
+        # on one blob are a row a reader cannot interpret, and the offline
+        # verifier refuses the whole bundle for it; refused at the door.
+        declared_kind = next(
+            (str(r.get("kind")) for r in evidence_rows if r.get("sha256") == ref.sha256),
+            None,
+        )
+        if declared_kind is not None and declared_kind != kind:
+            raise PaaError(
+                f"extra evidence {path} shares digest {ref.sha256[:12]!r} "
+                f"with conflicting kinds ({declared_kind!r} vs {kind!r})"
+            )
+        if original is not None:
+            redacted_originals[ref.sha256] = original
+        extra_blobs_by_digest[ref.sha256] = (kind, raw)
         evidence_rows.append(row)
 
     # The recorder's command rows (C7.3): commands a flight record
@@ -1025,6 +1054,8 @@ def build_bundle(
     # evidence digest names no blob in *this* bundle is exactly the
     # quietly-false citation the observed/asserted split exists to
     # prevent, so it is refused, loudly.
+    from paa.attest.verify import evidence_chain_defect, validate_observed_row_against_evidence
+
     backed_digests = {b["sha256"] for b in blob_entries}
     for row_index, raw_row in enumerate(observed_command_rows):
         row = dict(raw_row)
@@ -1057,16 +1088,48 @@ def build_bundle(
             )
         _refuse_secrets("an observed command row", *command)
         exit_code = row.get("exit_code")
-        command_rows.append(
-            {
-                "command": command,
-                "source": "observed",
-                "evidence_sha256": cited,
-                "exit_code": exit_code,
-                "state": row.get("state"),
-                "command_green": exit_code == 0 if isinstance(exit_code, int) else None,
-            }
+        candidate_row: dict[str, Any] = {
+            "command": command,
+            "source": "observed",
+            "evidence_sha256": cited,
+            "exit_code": exit_code,
+            "state": row.get("state"),
+            "command_green": (
+                exit_code == 0
+                if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+                else None
+            ),
+        }
+        ev_entry = extra_blobs_by_digest.get(cited)
+        if ev_entry is None:
+            # May cite an embedded observe bundle stored earlier.
+            ev_meta = next((r for r in evidence_rows if r.get("sha256") == cited), None)
+            ev_kind = str((ev_meta or {}).get("kind") or "paa-observe-bundle/1")
+            ev_bytes = store.get(cited)
+        else:
+            ev_kind, ev_bytes = ev_entry
+        # Redaction rewrote this evidence: its chain is relaxed below (the
+        # digests cover the original bytes), so the ORIGINAL is proven in
+        # full first — a tampered record is not made trustworthy by carrying
+        # a secret that redaction scrubbed.
+        original = redacted_originals.get(cited)
+        if original is not None:
+            chain_defect = evidence_chain_defect(ev_kind, original)
+            if chain_defect is not None:
+                raise PaaError(
+                    "an observed command row cites redacted evidence whose "
+                    f"original does not verify: {chain_defect}"
+                )
+        defect = validate_observed_row_against_evidence(
+            ev_kind,
+            ev_bytes,
+            candidate_row,
+            # Only a blob redaction actually rewrote gets its chain relaxed.
+            allow_redacted_chain=original is not None,
         )
+        if defect is not None:
+            raise PaaError(f"observed command row failed evidence verification: {defect}")
+        command_rows.append(candidate_row)
 
     # -- phase 2b: the six section payloads ---------------------------------
     mandate = explicit_mandate(
@@ -1207,6 +1270,10 @@ def build_bundle(
     redaction_block: dict[str, Any] | None = None
     if redactor is not None:
         redaction_block = redactor.signed_block()
+        if digest_remap:
+            redaction_block["redacted_evidence_digests"] = sorted(
+                set(digest_remap.values())
+            )
         _refuse_secrets(
             "the redaction summary",
             json.dumps(redaction_block, sort_keys=True),
