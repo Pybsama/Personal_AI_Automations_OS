@@ -109,6 +109,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   at `paa record proxy`: claude-code receives it through `--mcp-config` and opencode through
   `OPENCODE_CONFIG`. Codex has no verified MCP config flag, so its recorded segments stay
   observed. The config builders live in `paa.recorder.core`, shared with the evals launchers (#415).
+- `paa acp serve` declares its v1 contract as chat-only: `--help` says so, and the `initialize`
+  reply carries `agentCapabilities._meta = {"mode": "chat-only", "workspaceTools": false}`. The
+  session cwd jails `fs/read_text_file` reads, but prompt turns wire no coder file-write, shell or
+  git tools (#419).
 
 ### Fixed
 
