@@ -49,6 +49,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from paa.recorder.core import MCP_SERVERS_CONFIG_NAME, OPENCODE_MCP_CONFIG_NAME
 from paa.sandbox.base import RESERVED_CHILD_ENV, Sandbox, SandboxSpec
 from paa.thread.errors import ThreadError
 
@@ -125,6 +126,8 @@ class BindingContext:
     task_prompt: str = ""
     approve_for_me: bool = False
     """Opt into Codex's automatic approval review for this one segment."""
+    record_run_dir: Path | None = None
+    """Recorder run directory when ``paa thread run --record`` is active."""
 
     def __post_init__(self) -> None:
         if len(self.task_prompt) > _MAX_TASK_PROMPT_CHARS:
@@ -276,19 +279,24 @@ def _claude_argv(context: BindingContext) -> tuple[str, ...]:
 
     ``--print`` (non-interactive), ``--output-format json`` (a single
     result object), ``--permission-mode acceptEdits`` (unattended file
-    edits — the evals launcher's own value). No ``--mcp-config`` here: the
-    record-proxy upgrade belongs to a cooperating run mode, and until it
-    is integration-proven this row's cap is T1 and means it.
+    edits — the evals launcher's own value). When ``context.record_run_dir``
+    is set (``paa thread run --record``), passes ``--mcp-config`` pointing
+    at ``<run_dir>/mcp-servers.json`` (the verified 2.1.333 flag) so tool
+    calls can route through ``paa record proxy``. The row's tier cap stays
+    T1 until live integration proves mediation end-to-end.
     """
-    return (
+    argv = [
         _vendor_bin("claude"),
         "--print",
         "--output-format",
         "json",
         "--permission-mode",
         "acceptEdits",
-        _brief(context),
-    )
+    ]
+    if context.record_run_dir is not None:
+        argv.extend(["--mcp-config", str(context.record_run_dir / MCP_SERVERS_CONFIG_NAME)])
+    argv.append(_brief(context))
+    return tuple(argv)
 
 
 def _codex_argv(context: BindingContext) -> tuple[str, ...]:
@@ -300,6 +308,12 @@ def _codex_argv(context: BindingContext) -> tuple[str, ...]:
     ``-s workspace-write`` (codex's own sandbox posture for the work),
     ``-C`` pinning its working root to the segment's workspace, and the
     brief as the trailing prompt.
+
+    No MCP config flag is appended for ``record_run_dir``: the 2026-12-18
+    ``codex-cli 0.179.0`` probe verified no CLI flag or env var for MCP
+    config, so inventing one here would break launches. ``paa thread run
+    --record`` still writes ``<run_dir>/mcp-servers.json`` as the evidence
+    artifact beside ``PAA_RECORD_PROXY_CMD``.
 
     Honesty note (ADR-0060, Issue #421): ``context.approve_for_me``
     (``--approve-for-me``) has NOT been re-verified against an installed
@@ -338,9 +352,18 @@ def _opencode_argv(context: BindingContext) -> tuple[str, ...]:
     the segment's; model credentials come from opencode's own provider
     store, reached through the XDG state roots the row's allowlist
     forwards — the store is opencode's own state, not a named operator
-    env var.
+    env var. MCP proxy config rides ``OPENCODE_CONFIG`` in
+    :func:`_opencode_env`, not an argv flag.
     """
     return (_vendor_bin("opencode"), "run", "--format", "json", _brief(context))
+
+
+def _opencode_env(context: BindingContext) -> dict[str, str]:
+    """Thread markers plus ``OPENCODE_CONFIG`` when recording is active."""
+    env = _marker_env(context)
+    if context.record_run_dir is not None:
+        env["OPENCODE_CONFIG"] = str(context.record_run_dir / OPENCODE_MCP_CONFIG_NAME)
+    return env
 
 
 @dataclass(frozen=True, slots=True)
@@ -819,7 +842,7 @@ OPENCODE = HarnessBinding(
         "command binding, tier cap T1"
     ),
     argv_factory=_opencode_argv,
-    env_factory=_marker_env,
+    env_factory=_opencode_env,
     host_path_argv=True,
     env_allowlist=(
         "XDG_CONFIG_HOME",
