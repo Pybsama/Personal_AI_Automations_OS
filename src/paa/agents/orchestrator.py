@@ -52,7 +52,7 @@ from paa.core.types import (
 )
 from paa.ledger.events import LedgerEvent
 from paa.ledger.mandate import Mandate
-from paa.ledger.profiles import PROFILE_VERSION, PolicyProfile, profile_digest
+from paa.ledger.profiles import PROFILE_SPECS, PROFILE_VERSION, PolicyProfile, profile_digest
 from paa.ledger.replay import TaskPhase, TaskProjection, project
 from paa.observability.tracing import Tracer
 from paa.pipelines.base import GateQuestion, PipelineTask
@@ -247,6 +247,7 @@ class ChiefOrchestrator:
         tracer: Tracer | None = None,
         subagent_registry: SubagentRegistry | None = None,
         package_trust_boundary: PackageTrustBoundary | None = None,
+        thread_engine: Any = None,
         memory_hub: MemoryHub | None = None,
     ) -> None:
         self._ledger = ledger
@@ -255,10 +256,8 @@ class ChiefOrchestrator:
         self._recovery = recovery
         self._metrics = metrics
         self._mode = permission_mode
-        # The P0.4 profile (ADR-0056), when one is configured. The settings
-        # validator guarantees mode is the profile's own mode, so every
-        # mode-keyed consumer below is profile-consistent without a single
-        # "profile overrides mode" branch. None = mode-only run.
+        # The P0.4 profile (ADR-0056), when configured (mode is profile-consistent;
+        # None = mode-only run).
         self._policy_profile = policy_profile
         self._max_step_retries = max_step_retries
         # Optional by injection rather than by import success: a test (or a
@@ -282,6 +281,7 @@ class ChiefOrchestrator:
         # question is not a pass), while every built-in row — unbound —
         # dispatches as it always has.
         self._package_trust_boundary = package_trust_boundary
+        self._thread_engine = thread_engine
         self._agent_manifest_ids: dict[str, str] = {}
         # The memory substrate behind the facade's recall/remember doors
         # (#407): injected rather than reached for, the same discipline as
@@ -310,16 +310,16 @@ class ChiefOrchestrator:
         self._init_dispatch_lineage_state()
 
         # P1.2: the strategy is a pipeline; the orchestrator is its host.
-        # The stage agents are captured here, at construction, so a
-        # registration that arrives later cannot change what a run reaches
-        # (the registry serves delegation, not the stage slots). The direct
-        # per-stage references the old code kept are deliberately gone: the
-        # pipeline's StageAgents is the one holder now, and a second copy
-        # here would be write-only state that could drift from it.
+        # Stage agents are captured at construction so later registrations
+        # cannot alter what a run reaches (the registry serves delegation,
+        # not the stage slots). The pipeline's StageAgents is the sole holder
+        # of stage references; a second copy here would be write-only state
+        # that could drift.
         self._pipeline = BuiltinPlanExecuteCritique(
             host=self,
             stages=StageAgents(
                 context_builder=context_builder,
+                worker_context_builder=worker_context_builder,
                 planner=planner,
                 policy=policy,
                 worker=worker,
@@ -436,13 +436,28 @@ class ChiefOrchestrator:
 
     # -- submission --------------------------------------------------------
 
-    async def submit(self, request: TaskRequest) -> CorrelationId:
+    async def submit(
+        self, request: TaskRequest, *, pending_approval: bool = False
+    ) -> CorrelationId:
         """Record a new task and return its lineage key.
 
         Deliberately does not execute. Submission must be cheap and always
         succeed so the caller's request is durable before any work is
         attempted — that is what lets a crash mid-execution be recovered
         rather than losing the request entirely.
+
+        ``pending_approval`` (the #306 chat task-tools door's posture)
+        records the task *parked for a human*: the ``AWAITING_HUMAN_ATTESTATION``
+        row is appended here, after ``TASK_QUEUED`` and **before the queue
+        leg**, and no queue message is minted at all. The daemon's claim loop
+        runs every claimed lineage unconditionally, so the only thing that
+        stands between a parked task and auto-execution is that no message for
+        it ever exists — parking after the enqueue (the shape the API route
+        first shipped) leaves exactly that window open under ``paa serve``.
+        The park row carries the orchestrator's role and a gate
+        discriminator minted by the same answered-ordinal scheme
+        :meth:`open_gate_with_id` uses, so ``clear_human_gate`` →
+        ``_readmit_lineage`` is the one door that re-admits the lineage.
         """
         correlation_id = new_correlation_id()
         modality = request.modality or self._classify(request)
@@ -508,6 +523,34 @@ class ChiefOrchestrator:
             modality=modality,
             role=AgentRole.ORCHESTRATOR,
         )
+
+        if pending_approval:
+            # Park before any queue message can exist, and mint none: the
+            # phase folds to AWAITING_HUMAN on this row, so the boot sweep
+            # parks it too (recovery never auto-clears a human gate) — the
+            # invariant is one shape on every path, not a race between the
+            # park row and an enqueue that already happened.
+            questions = await self.gate_history(correlation_id)
+            await self.emit(
+                correlation_id,
+                EventType.AWAITING_HUMAN_ATTESTATION,
+                session_id=request.session_id,
+                payload={
+                    "reason": "submitted pending human approval",
+                    "source": "submit",
+                },
+                modality=modality,
+                role=AgentRole.ORCHESTRATOR,
+                discriminator=self._gate_discriminator(questions, AgentRole.ORCHESTRATOR),
+            )
+            log.info(
+                "orchestrator.submitted",
+                correlation_id=str(correlation_id),
+                modality=modality.value,
+                goal=request.goal[:80],
+                pending_approval=True,
+            )
+            return correlation_id
 
         if self._queue is not None:
             from paa.storage.queue.base import StreamName
@@ -1204,12 +1247,17 @@ class ChiefOrchestrator:
         resume_phase: TaskPhase | None = None,
         note: str | None = None,
         approver: Mapping[str, str] | None = None,
+        authenticated_principal: str | None = None,
     ) -> TaskProjection:
         """Record a human's decision on a parked task.
 
         ``approver`` is ``{"kind": ..., "id": ...}`` as *asserted* by the
-        caller. It is recorded as ``approver_asserted`` and is not
-        authentication. When omitted the key is absent, as in older events.
+        caller. It is recorded as ``approver_asserted`` with
+        ``approver_self_asserted: True`` and is not authentication. When
+        ``authenticated_principal`` is provided (for example the API's shared
+        bearer-token principal), it is recorded separately so the audit trail
+        distinguishes the authenticated caller from the self-asserted body
+        approver. When omitted these keys are absent, as in older events.
 
         Only a real caller reaches this. Nothing in the automated path can
         clear its own gate, which is what makes ``AWAITING_HUMAN_ATTESTATION``
@@ -1274,6 +1322,7 @@ class ChiefOrchestrator:
                 phase=state.phase.value,
             )
 
+        principal = authenticated_principal.strip() if authenticated_principal else None
         phase = resume_phase or _GATE_RESUME_PHASES.get(question.role, TaskPhase.EXECUTING)
         await self.emit(
             cid,
@@ -1284,7 +1333,12 @@ class ChiefOrchestrator:
                 "note": note,
                 "gate": question.discriminator,
                 "gate_role": question.role,
-                **({"approver_asserted": asserted} if asserted else {}),
+                **(
+                    {"approver_asserted": asserted, "approver_self_asserted": True}
+                    if asserted
+                    else {}
+                ),
+                **({"authenticated_principal": principal} if principal else {}),
             },
             modality=state.modality,
             role=AgentRole.ORCHESTRATOR,
@@ -1763,6 +1817,9 @@ class ChiefOrchestrator:
         )
         from paa.agents.command_adapter import CommandSubagentAdapter
         from paa.coder.permissions import ToolPermissionPolicy
+        from paa.config import get_settings
+        from paa.recorder.core import RecorderCore
+        from paa.thread.harness_runner import HarnessRunner
 
         policy = ToolPermissionPolicy()
         registry[AdapterKind.ACP] = AcpSubagentAdapter(
@@ -1770,6 +1827,7 @@ class ChiefOrchestrator:
             policy=policy,
             ledger=self._ledger,
             client_factory=make_acp_client_factory(policy, self._ledger),
+            runner=HarnessRunner(sandbox=sandbox),
         )
         # The T3 wiring (INV-07; the CONTRACT line W2-IMPL-04 posted): the
         # command slot's recorder is built over the very sandbox this
@@ -1782,12 +1840,11 @@ class ChiefOrchestrator:
         # settings-source discipline runtime.py's F13 records. The adapter
         # keeps tier honesty: the recorder-mediated execution raises the
         # evidence ceiling for a capped binding, never the attestation.
-        from paa.config import get_settings
-        from paa.recorder.core import RecorderCore
-
+        command_recorder = RecorderCore(sandbox, home=get_settings().home)
         registry[AdapterKind.COMMAND] = CommandSubagentAdapter(
             sandbox=sandbox,
-            recorder=RecorderCore(sandbox, home=get_settings().home),
+            recorder=command_recorder,
+            runner=HarnessRunner(sandbox=sandbox, recorder=command_recorder),
         )
         return registry
 
@@ -1865,6 +1922,94 @@ class ChiefOrchestrator:
         from paa.ledger.events import canonical_json
 
         return canonical_json(payload)[:_CHILD_PROMPT_CHARS]
+
+    async def _link_child_thread(
+        self,
+        ctx: AgentContext,
+        manifest: SubagentManifest,
+        *,
+        workspace: str,
+    ) -> str | None:
+        """Open or reuse the thread a delegated external child runs under (#300).
+
+        The reuse rule: a thread whose record carries the parent task's
+        correlation id and the manifest's binding is reused — one thread per
+        (task lineage, harness) pair — and only when none exists is one
+        minted, with the task lineage named as the parent so the engine's
+        own journaling links both lineages (``THREAD_LINKED_TO_TASK``).
+        An external manifest always names a binding (ADR-0059's own
+        registration rule), so the harness filter is never skipped here.
+
+        Degrade-never-raise, by contract: the link enriches the child
+        lifecycle, it never gates it. Any refusal the engine raises — an
+        unverified or unknown binding (the same
+        ``get_binding(..., require_verified=True)`` gate the adapter is
+        about to refuse on, a declared workspace directory that does not
+        exist, a thread file the reuse scan cannot read) — is logged and
+        the child proceeds unlinked, exactly the pre-#300 shape, with the
+        adapter's own refusal still journaled as the FAILED fate it is
+        through the try below. The alternative — letting the refusal
+        escape — would break the method's own invariant (a STARTED row and
+        exactly one terminal row per child) over bookkeeping the child can
+        run without. Cancellation is not degraded:
+        :exc:`asyncio.CancelledError` is a ``BaseException`` and never
+        enters the guard, so a parent cancellation unwinds as before.
+
+        The mint runs *before* the STARTED row (not after it) so that row
+        can carry the linked ``thread_id`` — the review's own contract —
+        and the terminal rows repeat it; the thread's own rows are
+        ledger-first inside the engine, so a crash between the mint and
+        the STARTED row leaves an attributable linked lineage, not a
+        silent one.
+
+        The minted thread's mandate is stamped with the policy the
+        delegation actually runs under, never ``PolicySettings()``'s
+        defaults: the mode is the delegation's own — the grant-bounded
+        permission mode on the context, the same mode the child's gates
+        read — over the profile the run carries. A profile whose implied
+        mode no longer matches the bounded mode (a resumed lineage whose
+        recorded posture tightened below the profile's) is dropped
+        rather than constructed: the mode is the grant truth the
+        mandate's policy version hashes, and a posture bundle that
+        stopped describing the run is not something to attest.
+
+        Returns the linked thread's id, or ``None`` when no engine is
+        wired, no workspace is declared, or the link degraded.
+        """
+        engine = self._thread_engine
+        if engine is None or not workspace:
+            return None
+        try:
+            thread = engine.find_by_parent_task(
+                ctx.correlation_id,
+                default_harness=manifest.binding_id,
+            )
+            if thread is None:
+                from pathlib import Path
+
+                from paa.config import PolicySettings
+
+                mode = ctx.permission_mode
+                profile = ctx.policy_profile
+                if profile is not None and PROFILE_SPECS[profile].mode is not mode:
+                    profile = None
+                thread = await engine.create_thread(
+                    title=f"subagent:{manifest.id}",
+                    workspace=Path(workspace),
+                    policy=PolicySettings(mode=mode, profile=profile),
+                    requester_id=f"orchestrator:{ctx.task_id}",
+                    default_harness=manifest.binding_id,
+                    parent_task_correlation_id=ctx.correlation_id,
+                )
+            return str(thread.id)
+        except Exception as exc:
+            log.warning(
+                "orchestrator.child_thread_link_failed",
+                manifest=manifest.id,
+                binding=manifest.binding_id,
+                error=str(exc),
+            )
+            return None
 
     async def _invoke_external_child(
         self,
@@ -1962,6 +2107,21 @@ class ChiefOrchestrator:
             ),
             "manifest_digest": _manifest_digest(manifest),
         }
+        workspace_str = self._child_workspace_of(ctx)
+        linked_thread_id = await self._link_child_thread(
+            ctx, manifest, workspace=workspace_str
+        )
+
+        started_payload: dict[str, Any] = {
+            **identity,
+            "evidence_tier_cap": manifest.evidence_tier,
+            "bypass_paths": sorted(manifest.known_bypass_paths),
+            "timeout_s": decision.enforcement.wall_clock_limit_s,
+            "started_at": started_at,
+        }
+        if linked_thread_id is not None:
+            started_payload["thread_id"] = linked_thread_id
+
         # Ledger before side effect: the child-start row commits before the
         # adapter is even resolved, so a crash here leaves a lineage that
         # says a child was launched and nothing about its fate yet — the
@@ -1970,13 +2130,7 @@ class ChiefOrchestrator:
             ctx.correlation_id,
             EventType.SUBAGENT_CHILD_STARTED,
             session_id=ctx.session_id,
-            payload={
-                **identity,
-                "evidence_tier_cap": manifest.evidence_tier,
-                "bypass_paths": sorted(manifest.known_bypass_paths),
-                "timeout_s": decision.enforcement.wall_clock_limit_s,
-                "started_at": started_at,
-            },
+            payload=started_payload,
             modality=ctx.modality,
             role=AgentRole.ORCHESTRATOR,
             attempt=0,
@@ -1994,7 +2148,8 @@ class ChiefOrchestrator:
             task_prompt=self._child_task_prompt(payload),
             timeout_s=decision.enforcement.wall_clock_limit_s,
             env_release=self._release_env_for(manifest),
-            task_context=self._child_workspace_of(ctx),
+            task_context=workspace_str,
+            thread_id=linked_thread_id,
         )
         # The spend-enforcement place the obligations name (ADR-0060 §4): one
         # source, journaled on every terminal row (see the payload contract
@@ -2028,6 +2183,7 @@ class ChiefOrchestrator:
                 resume_policy=mandate.resume_policy,
                 parked=False,
                 detail="the parent cancelled the child; the adapter killed and reaped it",
+                thread_id=linked_thread_id,
             )
             raise
         except PaaError as exc:
@@ -2050,6 +2206,7 @@ class ChiefOrchestrator:
                 resume_policy=mandate.resume_policy,
                 parked=False,
                 detail=_abandon_child_failure(self, child_ctx, exc),
+                thread_id=linked_thread_id,
             )
             return AgentResult.failure(exc)
         except Exception as exc:
@@ -2074,6 +2231,7 @@ class ChiefOrchestrator:
                     f"{type(exc).__name__}: {exc}",
                     None,
                 ),
+                thread_id=linked_thread_id,
             )
             return AgentResult.failure(
                 PaaError(
@@ -2099,6 +2257,7 @@ class ChiefOrchestrator:
             resume_policy=mandate.resume_policy,
             parked=parked if event is EventType.SUBAGENT_CHILD_OUTCOME_UNKNOWN else False,
             detail=result.detail,
+            thread_id=linked_thread_id,
         )
         return _child_agent_result(result, parked=parked)
 
@@ -2118,6 +2277,7 @@ class ChiefOrchestrator:
         parked: bool,
         detail: str,
         budget_authority: str,
+        thread_id: str | None = None,
     ) -> None:
         """Write the one terminal row an external child's run ends with.
 
@@ -2126,7 +2286,10 @@ class ChiefOrchestrator:
         adapter's attested facts ride the payload when it returned a result,
         and the park facts ride every FAILED and OUTCOME_UNKNOWN row.
         ``budget_authority`` is the obligations' spend-enforcement place
-        (ADR-0060 §4), repeated on every terminal row.
+        (ADR-0060 §4), repeated on every terminal row. ``thread_id`` —
+        present exactly when the STARTED row carried one (#300) — repeats
+        the link on the last row a reader replays, the same
+        repeat-the-STARTED-identity rule the contract states.
         """
         payload: dict[str, Any] = {
             **identity,
@@ -2143,6 +2306,13 @@ class ChiefOrchestrator:
             # ASSIGNED row journals reconciled.
             "budget_authority": budget_authority,
         }
+        if thread_id is not None:
+            # #300, additive: the thread the delegation ran under, repeated
+            # from the STARTED row so the last row a reader replays keeps
+            # the link; honest-absent when no thread was linked (no engine
+            # wired, or the link degraded), and a row written without the
+            # key replays unchanged (payload-only, no phase change).
+            payload["thread_id"] = thread_id
         if result is not None:
             payload["evidence_tier_achieved"] = result.evidence_tier_achieved
             payload["bypass_paths"] = sorted(result.bypass_paths)
@@ -2874,8 +3044,8 @@ def _internal_agent_result(result: InvocationResult) -> AgentResult[Any]:
     the parent keeps receiving the ``AgentResult`` shape ``delegate`` has
     always returned: COMPLETED carries the child's bounded result text
     (and its own usage/latency accounting, which the in-process adapter
-    sees directly), a known non-completion — failed, timed out,
-    cancelled — is a structured failure naming the fate, and a genuinely
+    sees directly), a known non-completion — failed or timed
+    out — is a structured failure naming the fate, and a genuinely
     unknown outcome is a failure the caller parks, never an automatic
     retry. The mapping mirrors :func:`_child_agent_result` so both paths
     speak one failure vocabulary.

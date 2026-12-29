@@ -173,11 +173,12 @@ def test_schema_version_is_seven() -> None:
 
     The name carries the historical version this test first pinned; the
     value is the CURRENT version — v8 (stored fact normalisation, #95), v9
-    (the entity rowid pinned as an INTEGER PRIMARY KEY, #96) and v10 (#107:
-    the session column on the chat signal row) landed after this file's
-    own v7 — so 10 is the expected number now.
+    (the entity rowid pinned as an INTEGER PRIMARY KEY, #96), v10 (#107:
+    the session column on the chat signal row) and v11 (#343: the partial
+    unique index on live queue_messages correlations) landed after this
+    file's own v7 — so 11 is the expected number now.
     """
-    assert SCHEMA_VERSION == 10
+    assert SCHEMA_VERSION == 11
 
 
 async def test_a_fresh_database_admits_the_pipeline_kind(tmp_path: Path) -> None:

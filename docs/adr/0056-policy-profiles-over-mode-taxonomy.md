@@ -74,7 +74,7 @@ table at `src/paa/ledger/profiles.py:125`.
    | `ci_verify_only` | LOCKDOWN (backstop only) | none | nothing runs anyway; the tightest posture if a context ever exists |
 
 2. **`read_only` joins the grant matrix.** A new `PermissionMode.READ_ONLY`
-   member (`src/paa/core/types.py:801`) with the row
+   member (`src/paa/core/types.py:748`) with the row
    {SANDBOX_RUN, SECRET_READ} (`src/paa/core/types.py:841`): sandbox
    inspection plus vault reads; every write, egress, delete, DDL,
    escalation and cross-session permission denied. SECRET_READ cannot
@@ -105,7 +105,7 @@ table at `src/paa/ledger/profiles.py:125`.
 
 5. **A profile implies its mode; a conflicting explicit mode is refused at
    settings load.** The `PolicySettings.profile` field plus the
-   `_profile_implies_its_mode` validator (`src/paa/config.py:521`) refuse
+   `_profile_implies_its_mode` validator (`src/paa/config.py:523`) refuse
    `PAA_POLICY__PROFILE=read_only` + `PAA_POLICY__MODE=LOCKDOWN` (and any
    other mismatch) instead of precedence-resolving. No consumer needs a
    "profile overrides mode" branch: the settings object *is* the
@@ -119,7 +119,7 @@ table at `src/paa/ledger/profiles.py:125`.
    |---|---|---|
    | task submission | terminal `POLICY_BLOCKED`, discriminator `profile-admission`, before any planner/model call (`src/paa/agents/orchestrator.py:509`) | terminal lineage BLOCKED |
    | facade capabilities | the profile leg of the grant intersection, ceiling ∅ (`src/paa/pipelines/base.py:308`) → `require()` fails | −32006 |
-   | MCP tool calls | `_policy_ceiling` profile arm (`src/paa/mcp/server.py:854`) → the existing ceiling-difference branch | −32002 (the operator's posture refused the call — the honest code there; −32006 would tell a pipeline author their manifest was wrong when it was the profile) |
+   | MCP tool calls | `_policy_ceiling` profile arm (`src/paa/mcp/server.py:876`) → the existing ceiling-difference branch | −32002 (the operator's posture refused the call — the honest code there; −32006 would tell a pipeline author their manifest was wrong when it was the profile) |
    | `paa record run` | the wrap door refuses (`src/paa/cli/record.py:230`): mediating a harness is agent execution | exit 1 |
 
    `submit()` is deliberately not the refusal point: its contract is

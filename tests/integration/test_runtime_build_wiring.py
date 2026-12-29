@@ -1,12 +1,15 @@
 """The composition root's boot-time guarantees, pinned at the wiring level.
 
-Three ``Runtime.build`` contracts the audit campaign found once broken and
-now fixed live, each pinned here because the component-level suites cannot
-see them: the substrate's lifecycle spans the whole construction (a failed
-build used to leak the already-connected database), the creator's drain cap
-must come from the runtime's *own* Settings (not the ``get_settings()``
-singleton), and the vault's ``anti_goals.md`` is operator data whose
-encoding is nobody's contract but the reader's.
+``Runtime.build`` contracts the audit campaign and the PR reviews found once
+broken and now fixed live, each pinned here because the component-level
+suites cannot see them: the substrate's lifecycle spans the whole
+construction (a failed build used to leak the already-connected database),
+the creator's drain cap must come from the runtime's *own* Settings (not the
+``get_settings()`` singleton), the vault's ``anti_goals.md`` is operator
+data whose encoding is nobody's contract but the reader's, and the
+orchestrator's delegation thread link (#300) is wired with the engine the
+composition root builds — the seam a constructor-injected component test
+cannot prove is reached in production.
 """
 
 from __future__ import annotations
@@ -127,6 +130,40 @@ def test_a_legacy_encoded_anti_goals_file_decodes_lossily_not_fatal(
     )
     goals = _load_anti_goals(settings)
     assert goals == ["caf\ufffd never deploys"]
+
+
+async def test_the_composition_root_hands_the_orchestrator_a_thread_engine(
+    integration_home: Path,
+) -> None:
+    """The orchestrator's #300 delegation link is wired at the composition root.
+
+    ``ChiefOrchestrator`` takes ``thread_engine`` as an optional seam, and a
+    seam no production call site fills is a feature that never runs — the
+    first cut of #300 shipped exactly that shape (the engine-level half
+    tested, the orchestrator half dead), and no constructor-injected
+    component test could see it. This pins the wiring itself: the runtime
+    hands the orchestrator a real :class:`ThreadEngine` over the runtime's
+    *own* ledger and home — the same two stores the run's rows land in, so
+    a delegated external child's ``THREAD_LINKED_TO_TASK`` rows journal
+    where the child lifecycle rows already do — with the sandbox the
+    runtime's own containment backend resolved to.
+    """
+    from paa.thread.engine import ThreadEngine
+
+    runtime = await Runtime.build(
+        _boot_settings(integration_home),
+        model_adapter=ScriptedModel(),
+        run_recovery=False,
+        enable_optional_backends=False,
+    )
+    try:
+        engine = runtime.orchestrator._thread_engine
+        assert isinstance(engine, ThreadEngine)
+        assert engine._ledger is runtime.ledger
+        assert engine._home == runtime.settings.home
+        assert engine._sandbox is runtime.sandbox
+    finally:
+        await runtime.close()
 
 
 async def test_runtime_persists_finished_span_and_metrics_with_run_row(

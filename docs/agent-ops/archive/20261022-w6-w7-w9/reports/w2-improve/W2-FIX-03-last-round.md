@@ -177,8 +177,8 @@ forced tool call). The assertions that matter:
 **Two implementations, and that is all.** `grep -rn "def complete_structured"
 src/paa` finds six, of which two are `ModelProvider` implementations
 (`base.py`, `anthropic_provider.py`); the other four are *delegations* —
-`models/router.py:436` (to the provider), `runtime.py:131` (to the router),
-`agents/reasoning.py:33` (a `ModelLike` protocol) — and `EchoProvider`
+`models/router.py:436` (to the provider), `runtime.py:132` (to the router),
+`agents/reasoning.py:34` (a `ModelLike` protocol) — and `EchoProvider`
 inherits the base. So the rule now holds on every path that can reach a
 provider. The router does not swallow the error: it catches
 `StructuredOutputError` and `ModelUnavailableError` only

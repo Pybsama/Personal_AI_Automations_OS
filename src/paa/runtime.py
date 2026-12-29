@@ -27,6 +27,7 @@ lives.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import math
 import uuid
 from dataclasses import dataclass, field
@@ -292,6 +293,31 @@ def _token_usage_status(usage: dict[str, Any]) -> str:
     if unreported > 0 or partial > 0 or failed > 0:
         return "partial"
     return "complete"
+
+
+def _report_close_failure(component: str, exc: Exception) -> None:
+    """Log one component's teardown failure — and never raise doing it.
+
+    Issue #379: the log write goes to the same stream the process is
+    unwinding on, and that stream can already be gone. When the consumer of
+    the CLI's output — a black-box verification harness, a ``| head`` —
+    stops reading mid-command, the next ``print(file=stderr, flush=True)``
+    raises :class:`BrokenPipeError`. Raised from a ``close()`` handler's
+    own warning call, that exception replaces the one being handled and
+    aborts the teardown loop: every component after the failing one —
+    ``db`` last — is never closed. The relational substrate's aiosqlite
+    worker threads are non-daemon and only stop when their connection is
+    closed, so the interpreter then blocks forever in
+    ``threading._shutdown`` waiting for them, and ``paa doctor`` never
+    terminates (``timeout`` exit 124). A close failure must be reported,
+    but reporting it must never become the thing that prevents the close.
+    """
+    try:
+        log.warning("runtime.close_error", component=component, error=str(exc))
+    except Exception:
+        # The stream itself is gone — there is nowhere left to report to,
+        # and the components still queued behind this one have to close.
+        return
 
 
 class TurnUsageRecorder:
@@ -623,14 +649,16 @@ class Runtime:
 
     async def close(self) -> None:
         """Release every resource, in reverse dependency order."""
-        # The OTLP BatchSpanProcessor owns a worker thread. Close it with
-        # the runtime rather than relying on the Tracer's atexit fallback:
-        # runtimes are often released before process exit, and the fallback
-        # deliberately holds only a weak reference.
+        # Close the OTLP BatchSpanProcessor worker thread with the runtime
+        # rather than relying on the Tracer's weak-ref atexit fallback
+        # (runtimes are often released before process exit).
         try:
             self.tracer.shutdown()
         except Exception as exc:  # telemetry teardown must not mask runtime shutdown
-            log.warning("runtime.close_error", component="tracer", error=str(exc))
+            # Through the never-raising reporter, for the same reason the
+            # component loop below uses it: the tracer failure and its
+            # report both race the same dying stream (issue #379).
+            _report_close_failure("tracer", exc)
 
         for closer, name in (
             (getattr(self.graph_store, "close", None), "graph"),
@@ -638,6 +666,7 @@ class Runtime:
             (getattr(self.queue, "close", None), "queue"),
             (self._close_model_layer, "model_router"),
             (getattr(self.specialist_registry, "close", None), "specialist_registry"),
+            (lambda: _close_sandbox(self.sandbox), "sandbox"),
             (self.db.close, "db"),
         ):
             if closer is None:
@@ -645,7 +674,11 @@ class Runtime:
             try:
                 await closer()
             except Exception as exc:  # teardown must not mask the real error
-                log.warning("runtime.close_error", component=name, error=str(exc))
+                # Reported through the never-raising helper (issue #379): a
+                # warning that itself raises here would skip every component
+                # queued after the failing one — ``db`` last, whose aiosqlite
+                # worker threads never stop and hang the process at exit.
+                _report_close_failure(name, exc)
 
     async def _close_model_layer(self) -> None:
         """Release the model layer's HTTP sessions — named at every step.
@@ -710,6 +743,7 @@ class Runtime:
         target_agent: str | None = None,
         mandate: Mandate | None = None,
         pipeline: str | None = None,
+        pending_approval: bool = False,
     ) -> CorrelationId:
         """Record a task and return its lineage id. Does not execute it.
 
@@ -744,6 +778,15 @@ class Runtime:
         A refusal is its own lineage (no work proceeded under it). Its
         correlation id is carried in the exception's ``details`` so the
         caller can find the refusal record again.
+
+        ``pending_approval`` records the task parked on the human gate —
+        ``AWAITING_HUMAN_ATTESTATION`` lands inside the orchestrator's
+        submit, *before* the queue leg, and no queue message is minted, so
+        an ambient daemon (``paa serve``) cannot claim and run it: the
+        release path — ``clear_human_gate`` — is the only door back into
+        flight (#306). It is a refusal-grade combination with ``run``-style
+        synchronous execution at the API edge, which checks the pair
+        before calling here.
         """
         effective = effective_policy_version(self.settings.policy)
         resolved = mandate if mandate is not None else implicit_mandate(self.settings.policy)
@@ -789,7 +832,8 @@ class Runtime:
                 target_agent=target_agent,
                 mandate=resolved,
                 pipeline=pipeline,
-            )
+            ),
+            pending_approval=pending_approval,
         )
 
     async def _refuse_mandate(self, mandate: Mandate, *, reason: str) -> CorrelationId:
@@ -1590,6 +1634,26 @@ class Runtime:
                 db, settings
             )
 
+            # The thread engine the orchestrator's delegation link runs over
+            # (#300) — the same construction the CLI's thread door builds
+            # (``paa.cli.thread._build_engine``: the ledger, the home, the
+            # sandbox), built here because this is the composition root: the
+            # one place the engine is handed in, so a run through the
+            # runtime's own door is a run whose delegated external children
+            # open or reuse a thread under the task lineage. The memory half
+            # is deliberately absent: it serves ``run_segment``'s context
+            # assembly, which the orchestrator never drives — it links
+            # threads, the CLI's door runs them — and the engine is
+            # stateless per call, so the engine a later ``paa thread run``
+            # builds over this same runtime loses nothing by the difference.
+            from paa.thread.engine import ThreadEngine
+
+            thread_engine = ThreadEngine(
+                ledger=ledger,
+                home=settings.home,
+                sandbox=sandbox,
+            )
+
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1608,6 +1672,7 @@ class Runtime:
                 tracer=tracer,
                 subagent_registry=specialist_rows,
                 package_trust_boundary=specialist_boundary,
+                thread_engine=thread_engine,
                 memory_hub=memory_hub,
             )
 
@@ -1631,7 +1696,7 @@ class Runtime:
                 specialist_registry=specialist_registry,
                 usage_recorder=usage_recorder,
             )
-
+            _bind_coding_specialist(runtime)
             if run_recovery:
                 await runtime.boot_recovery()
 
@@ -1780,11 +1845,11 @@ def _wire_specialists(db: RelationalBackend, settings: Settings) -> tuple[Any, A
     PostgreSQL backend gets the warning and the fail-closed default — a
     named follow-up, not a silent ignore.
 
-    Last, the C6 crash-window sweep (§7.3's named deferral: staged bytes
-    land before the evidence row, and the zero-trace cleanup covers raised
-    exceptions only) runs here, after the DB is connected, in its own
-    degrade-never-raise guard so a sweep failure can never cost the wiring
-    — it reclaims disk only.
+    Last, the C6 boot reconcile sweep (recovers abandoned replacement
+    transactions via the per-package ``flock`` lock, tx marker, and row
+    digest verification, then reclaims orphaned ``<version>`` dirs) runs
+    here, after the DB is connected, in its own degrade-never-raise guard
+    so a sweep failure can never cost the wiring.
     """
     registry: Any = None
     try:
@@ -2074,18 +2139,18 @@ async def _build_agents(
         "router": router,
         "worker": worker,
     }
-    # Wiring status of the worker context builder (WS-M6 routed): the
-    # built-in pipeline's execute stage has no worker-context stage slot
-    # (``StageAgents`` carries only planner/policy/worker/critic), so
-    # nothing in the pipeline dispatches ``worker_ctx`` today — wiring it
-    # is a ``paa.pipelines.builtin.py`` change this module cannot make.
-    # It is nevertheless registered, and stays registered: the orchestrator's
-    # delegation registry resolves any registered agent by name
-    # (``mediate_delegation``), so the builder is delegation-addressable,
-    # not dead code — removing it here would silently shrink the delegation
-    # surface and strand its two hard rules (no narrative, no holes) behind
-    # a missing agent failure. Its wiring status is stated on the class
-    # docstring; this comment states the runtime side of the same fact.
+    # Wiring status of the worker context builder (#413): ``Runtime.build``
+    # passes ``worker_ctx`` to ``ChiefOrchestrator`` as
+    # ``worker_context_builder``, which populates
+    # ``StageAgents.worker_context_builder``. Before each plan step,
+    # ``BuiltinPlanExecuteCritique._execute_steps`` dispatches
+    # ``AgentRole.CONTEXT_BUILDER_WORKER`` so the worker packet is hydrated
+    # with both hard rules enforced:
+    # 1. no narrative domains enter the sandbox worker packet;
+    # 2. no vacant required primitives (``hydration_required`` refuses cleanly).
+    # It also stays registered under ``context_builder_worker`` so explicit
+    # delegation by name (``mediate_delegation``) remains available alongside
+    # the wired built-in pipeline stage.
     # ADR-0041 pilot: the coding specialist registers only when its nested
     # toggle is on. Disabled means absent (not a placeholder): delegation to
     # "coding" then returns the orchestrator's no-agent failure. The router is
@@ -2117,3 +2182,57 @@ def _load_anti_goals(settings: Settings) -> list[str]:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     return [line for line in lines if line]
+
+
+def _bind_coding_specialist(runtime: Runtime) -> None:
+    """Attach runtime-owned coder tools and journals to the coding specialist (#305)."""
+    coding = runtime.agents.get("coding")
+    if not isinstance(coding, CodingSpecialist):
+        return
+
+    def _tools_factory(workspace: Path | None) -> dict[str, Any]:
+        from paa.coder.runtime_tools import build_runtime_tools
+
+        tools: dict[str, Any] = dict(build_runtime_tools(runtime))
+        if workspace is not None and workspace.is_dir():
+            # ``build_work_tools`` lives in ``paa.coder.agent`` (there is no
+            # ``paa.coder.work_tools`` module) and takes the runtime itself —
+            # it pulls the sandbox off the runtime internally and merges the
+            # filesystem/shell/git catalogues bound to this one workspace
+            # into the same single ``{name: Tool}`` dict the coder loop
+            # composes through.
+            from paa.coder.agent import build_work_tools
+            from paa.coder.workspace import Workspace
+
+            tools.update(build_work_tools(runtime, Workspace(workspace)))
+        return tools
+
+    coding.bind_runtime(
+        ledger=runtime.ledger,
+        # A real cold-lake store, not a field the Runtime never had: the
+        # classic coder loop wires ``get_blob_store(settings.storage)``
+        # exactly so an oversized journal payload (a >8 KB tool call —
+        # ordinary coding work) is journalled as a blob instead of raising
+        # out of ``facade.think`` and aborting the whole delegation. Same
+        # degrade-never-raise factory the recovery engine's wiring uses
+        # (``_try_blob_store``); a second CAS instance over the same root
+        # is the intended use.
+        blob_store=_try_blob_store(runtime.settings),
+        tools_factory=_tools_factory,
+        transcript_dir=runtime.settings.home / "coder" / "transcripts",
+        model_router=runtime.model_router,
+    )
+async def _close_sandbox(sandbox: Any) -> None:
+    """Release the sandbox backend, supporting both async and sync closers.
+
+    Prefers ``aclose`` over ``close`` when present, awaits any awaitable
+    result, and safely skips backends (or test doubles) that omit both.
+    """
+    if sandbox is None:
+        return
+    closer = getattr(sandbox, "aclose", None) or getattr(sandbox, "close", None)
+    if closer is None:
+        return
+    result = closer()
+    if inspect.isawaitable(result):
+        await result

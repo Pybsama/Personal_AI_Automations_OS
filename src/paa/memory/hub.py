@@ -42,7 +42,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import Any
 
 import structlog
 
@@ -51,12 +52,8 @@ from paa.memory.facts import Fact, FactRepository
 from paa.memory.touch import touch_recalled
 from paa.models.base import redact
 from paa.storage.coldlake.signals import Signal, SignalRepository
+from paa.storage.relational.base import RelationalBackend
 from paa.storage.relational.database import dumps, to_iso, utc_now
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
-    from paa.storage.relational.base import RelationalBackend
 
 __all__ = ["PIPELINE_CHANNEL", "MemoryHub"]
 
