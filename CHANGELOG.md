@@ -34,6 +34,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Fixed
 
+- `@paa/pipeline-client` (the TypeScript SDK): a pipeline child that exits while `initialize()`,
+  `run()` or another request is in flight now fails those requests with a `ConnectionError`
+  instead of leaving them pending forever, a ctx reply written to the dead child's stdin no longer
+  crashes the host on EPIPE, and a child that cannot be spawned is reported the same way instead
+  of killing the host with an unhandled `error` event (#351).
+
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
