@@ -37,6 +37,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- `paa backup import` rebuilds the correlation heads by streaming the restored ledger in
+  batches through a keyset cursor (`sequence_id > ? … LIMIT ?`) instead of loading every ledger row
+  into memory at once, so a large restore no longer risks running out of memory at the head-rebuild
+  step after the ledger had already been restored (#344). A non-positive `batch_size` is now
+  refused before the journal, the lock, or any write exists.
 
 ### Removed
 
