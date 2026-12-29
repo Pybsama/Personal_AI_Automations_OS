@@ -326,13 +326,7 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 | Credential broker v0 + connector manifests + the harness engineer's config gate (ADR-0062) | Tested | 80 (credentials 23 + connectors 26 + harness_engineer 31) |
 
 <!-- STATUS:BEGIN -->
-**Generated status** (`scripts/status.py`): 337 `src/**/*.py` files, 189,342 physical lines; 11,704 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,877 physical lines; 11,516 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,896 physical lines; 11,518 tests collected.
-**Generated status** (`scripts/status.py`): 335 `src/**/*.py` files, 186,048 physical lines; 11,525 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,928 physical lines; 11,514 tests collected.
-**Generated status** (`scripts/status.py`): 335 `src/**/*.py` files, 186,393 physical lines; 11,517 tests collected.
-**Generated status** (`scripts/status.py`): 334 `src/**/*.py` files, 185,889 physical lines; 11,515 tests collected.
+**Generated status** (`scripts/status.py`): 338 `src/**/*.py` files, 189,740 physical lines; 11,745 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 
