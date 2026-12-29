@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -57,7 +56,24 @@ import sys
 import time
 from pathlib import Path
 
-from paa.evals.harnesses import version_in_range
+from paa.evals.harnesses import parse_reported_version, version_in_range
+
+# ==== THE PROXY'S IMPORT ROOT — the one channel no reserved key governs ====
+#: This checkout's ``src``, derived from the launcher's own location
+#: (``<checkout>/evals/harnesses/<name>.py``): the tree the scorer loaded,
+#: never whatever tree the interpreter's editable install happens to resolve.
+#: A shared venv's editable install points at ONE checkout, so a git-worktree
+#: run would otherwise score one tree while the sandboxed proxy grandchild
+#: imported another.
+CHECKOUT_SRC = str(Path(__file__).resolve().parents[2] / "src")
+#: The proxy grandchild's ``-c`` bootstrap. ``build_child_env`` refuses
+#: ``PYTHONPATH`` in ``spec.env`` (#338), so the import path can no longer
+#: ride the child env — it rides the proxy's own command line instead.
+#: Position 0: the named root must win over the interpreter's own install,
+#: which may be another checkout's.
+PROXY_BOOTSTRAP = (
+    f"import sys; sys.path.insert(0, {CHECKOUT_SRC!r}); from paa.cli.main import app; app()"
+)
 
 # ==== VENDOR FACTS — thread-row-verified where named, ASSUMED otherwise ====
 # Every constant below is an external OpenCode CLI fact this repo does not own.
@@ -194,19 +210,12 @@ def _version_gate(bin_path: str, range_str: str) -> str | None:
         )
     banner = _bounded_output(probe.stdout) + "\n" + _bounded_output(probe.stderr)
     try:
-        in_range = version_in_range(banner, range_str)
+        reported = parse_reported_version(banner)
+        in_range = version_in_range(reported, range_str)
     except ValueError:
         return _unparseable_refusal(banner.strip(), range_str)
     if in_range:
         return None
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", banner)
-    # Mirrors version_in_range's own extraction, for the message only — the
-    # decision above is the parser's, never this regex's.
-    reported = (
-        f"{match.group(1)}.{match.group(2)}.{match.group(3)}"
-        if match
-        else banner or "(none)"
-    )
     return (
         f"opencode adapter: harness version {reported} is outside the "
         f"declared supported range {range_str} — refusing to run (the range "
@@ -221,13 +230,18 @@ def _mcp_config_json(run_dir: str) -> str:
     The recorded_fake precedent's proxy stanza (``evals/harnesses/
     recorded_fake.py``), in the vendor's own config shape: the proxy command
     is this checkout's CLI under THIS interpreter, because the child PATH is
-    the sandbox's minimal three-dir PATH and the runner's child env forwards
-    what the grandchild needs to import the same tree the scorer did. The
-    command carries ``-u`` (issue #370): the proxy grandchild's stdout is
-    the NDJSON protocol stream the vendor reads frame by frame, so the
-    interpreter must not block-buffer a reply on it. The config carries NO
-    secrets — only a command and argv — and lands in the run dir, never the
-    workspace.
+    the sandbox's minimal three-dir PATH — and no import path rides the
+    child env: ``build_child_env`` refuses ``PYTHONPATH`` in ``spec.env``
+    (#338), so the grandchild's import root is named on its own command
+    line (``PROXY_BOOTSTRAP``), which puts this checkout's ``src`` ahead of
+    whatever tree THIS interpreter's install resolves. The interpreter's own
+    install cannot be trusted to be the scorer's tree: a shared venv's
+    editable install points at ONE checkout, and a git-worktree run would
+    score one tree while the grandchild imported another. The command carries
+    ``-u`` (issue #370): the proxy grandchild's stdout is the NDJSON
+    protocol stream the vendor reads frame by frame, so the interpreter must
+    not block-buffer a reply on it. The config carries NO secrets — only a
+    command and argv — and lands in the run dir, never the workspace.
     """
     config = {
         "mcp": {
@@ -236,7 +250,7 @@ def _mcp_config_json(run_dir: str) -> str:
                     sys.executable,
                     "-u",
                     "-c",
-                    "from paa.cli.main import app; app()",
+                    PROXY_BOOTSTRAP,
                     "record",
                     "proxy",
                     "--run-dir",

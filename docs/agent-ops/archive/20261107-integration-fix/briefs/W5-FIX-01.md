@@ -10,7 +10,7 @@ Your role: implementer (coder). You edit only your WRITE-SET. Commit only your f
 3. `docs/agent-ops/archive/20261107-integration-fix/reports/w5-review/REV-W5.md` §§1,4–5 (R-W5-001..010 + D-FORMULA verdict: sound — no action on formula)
 4. `docs/agent-ops/archive/20261107-integration-fix/reports/w5-review/TREV-W5.md` §§5–6 (R-W5-001..007 + P1/P2 test sketches)
 5. `docs/agent-ops/archive/20261107-integration-fix/reports/w5-implementation/W5-IMPL-01.md`, `W5-IMPL-02.md`, `W5-IMPL-03.md` (what W5 built + NEEDS)
-6. Code at HEAD (verify line numbers yourself): `src/paa/runtime.py:346,508` (+ `ledger` in scope), `src/paa/memory/curator.py:458-520` (cost-gate scan/cursor + threshold), `src/paa/tui/runner.py:171-219` (attention_top), `src/paa/storage/queue/base.py` (no — verify-only), `src/paa/context/allocator.py` docstring (producer statement), `src/paa/daemon.py` allocation tick + `start()`, `tests/agents/test_coding_specialist_p011.py:145-163` (tautology), existing naming patterns in those files.
+6. Code at HEAD (verify line numbers yourself): `src/paa/runtime.py:346,508` (+ `ledger` in scope), `src/paa/memory/curator.py:459-520` (cost-gate scan/cursor + threshold), `src/paa/tui/runner.py:171-219` (attention_top), `src/paa/storage/queue/base.py` (no — verify-only), `src/paa/context/allocator.py` docstring (producer statement), `src/paa/daemon.py` allocation tick + `start()`, `tests/agents/test_coding_specialist_p011.py:145-163` (tautology), existing naming patterns in those files.
 
 ## 3. Task and acceptance criteria
 Task W5-FIX-01. All items:
