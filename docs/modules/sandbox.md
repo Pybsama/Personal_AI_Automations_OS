@@ -240,7 +240,7 @@ enforcement (ADR-0009); heartbeat liveness with miss tolerance
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `WorkerCell` → `Sandbox` | `run(spec)` | Execute step | `reasoning.py:502` |
+| `WorkerCell` → `Sandbox` | `run(spec)` | Execute step | `reasoning.py:646` |
 | `PytestRunner` → `Sandbox` | `run(spec)` | Run tests | `validation/test_runner.py` |
 | `Runtime._acquire_sandbox` → `get_sandbox` | select backend | Compose runtime | `runtime.py:1934` |
 | `ClawHubAdapter` → `Sandbox` | `run(SandboxSpec)` | Run skill entrypoint | `skills/adapters/claw_hub.py:457` |

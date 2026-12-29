@@ -109,7 +109,7 @@ The critic runs deterministic validation first; the model's verdict can only
 downgrade, never upgrade, a failing check. `StructuredOutputError` and AST
 rejections are authoritative. "No model sits in the security loop."
 
-`src/paa/agents/reasoning.py:194`, `src/paa/validation/engine.py:10`.
+`src/paa/agents/reasoning.py:291`, `src/paa/validation/engine.py:10`.
 
 ### 5. Pluggable sandbox with honest containment
 
@@ -200,6 +200,8 @@ These are deliberate, documented, and cited in source:
 | `EXECUTION_COMPLETED` is per-step, not terminal | ADR-0010, `core/types.py:273` | Treating it as terminal skips remaining steps |
 | Optional router; bypassed when a target agent is named | ADR-0011, `src/paa/agents/reasoning.py:323` | Explicit user direction |
 | Peak RSS, not ∫Memory·dt | ADR-0009, `config.py:516` | The RFC's rule is dimensionally wrong |
+| Optional router; bypassed when a target agent is named | ADR-0011, `src/paa/agents/reasoning.py:424` | Explicit user direction |
+| Peak RSS, not ∫Memory·dt | ADR-0009, `config.py:515` | The RFC's rule is dimensionally wrong |
 | 18 memory domains over 6 mechanisms | ADR-0014, `memory/domains.py:79` | Most RFC rows differ only by label |
 
 Full ADR list that exists on disk: `0008`, `0010`, `0015`, `0019`–`0026`,

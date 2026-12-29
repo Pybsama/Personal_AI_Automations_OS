@@ -21,7 +21,7 @@ never decide whether an action is safe** — that decision is deterministic Pyth
   arithmetic, cosine threshold (`policy.py:7`–`:11`).
 - The critic runs deterministic validation first; the model's verdict can only
   *downgrade*, never upgrade, a failing check. A model saying PASS cannot
-  overturn an AST rejection or failing test suite (`agents/reasoning.py:194`,
+  overturn an AST rejection or failing test suite (`agents/reasoning.py:291`,
   `validation/engine.py:238`).
 - `StructuredOutputError` and AST rejections are authoritative (`base.py`,
   `engine.py`).
