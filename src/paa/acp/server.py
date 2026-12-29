@@ -14,7 +14,9 @@ What the server does with each method (the v1-minimal subset, ADR-0053):
     server's pinned major version (ACP's negotiation contract — a client
     that asked for a different major decides for itself whether to
     disconnect), and ``agentCapabilities`` declares exactly what v1
-    supports: no ``loadSession``, no image/audio/embedded-context prompts.
+    supports: no ``loadSession``, no image/audio/embedded-context prompts,
+    and ``_meta`` declaring ``chat-only`` with ``workspaceTools: false``
+    (chat turns have no coder file-write, shell, or git tools).
     Streaming is not a capability in ACP — ``session/update`` with
     ``agent_message_chunk`` is baseline — so there is nothing to overclaim.
 
@@ -341,9 +343,13 @@ class ACPServer:
         return {
             "protocolVersion": PROTOCOL_VERSION,
             # Declared exactly: no loadSession, no richer prompt content, no
-            # MCP connections on the editor's behalf. Streaming is baseline
-            # ACP (session/update), not a capability to advertise.
-            "agentCapabilities": {"loadSession": False},
+            # MCP connections on the editor's behalf, and chat-only with no
+            # workspace tools (coder file-write, shell, git are not wired).
+            # Streaming is baseline ACP (session/update), not a capability.
+            "agentCapabilities": {
+                "loadSession": False,
+                "_meta": {"mode": "chat-only", "workspaceTools": False},
+            },
             "agentInfo": {"name": AGENT_NAME, "version": AGENT_VERSION},
             "authMethods": [],
         }

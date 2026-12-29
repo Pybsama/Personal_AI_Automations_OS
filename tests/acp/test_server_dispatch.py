@@ -135,10 +135,24 @@ class TestHandshake:
         h = acp()
         result = await h.initialize()
         assert result["protocolVersion"] == wire.PROTOCOL_VERSION
-        assert result["agentCapabilities"] == {"loadSession": False}
+        assert result["agentCapabilities"] == {
+            "loadSession": False,
+            "_meta": {"mode": "chat-only", "workspaceTools": False},
+        }
         assert result["agentInfo"]["name"] == wire.AGENT_NAME
         assert result["agentInfo"]["version"] == wire.AGENT_VERSION
         assert result["authMethods"] == []
+
+    def test_serve_help_documents_chat_only_no_workspace_tools(self) -> None:
+        from typer.testing import CliRunner
+
+        from paa.cli.acp import app
+
+        result = CliRunner().invoke(app, ["serve", "--help"])
+        assert result.exit_code == 0
+        output = " ".join(result.output.lower().split())
+        assert "chat-only" in output
+        assert "no workspace tools" in output
 
     async def test_a_different_client_version_still_gets_our_pinned_one(self, acp) -> None:
         """ACP's negotiation contract: the reply carries OUR version; the
