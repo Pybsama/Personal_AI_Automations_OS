@@ -177,7 +177,11 @@ class CommandSubagentAdapter:
         launch_request = HarnessLaunchRequest(
             harness_name=binding.name,
             workspace=workspace,
-            thread_id=ctx.correlation_id,
+            # #300: the thread slot carries the ThreadEngine thread the
+            # orchestrator linked under the parent task when one exists — a
+            # minted thread id the harness markers attribute the run to — else
+            # the correlation id, an attribution marker with no thread record.
+            thread_id=ctx.thread_id or ctx.correlation_id,
             segment_id=ctx.invocation_id,
             timeout_s=timeout_s,
             memory_mb=_MEMORY_MB,

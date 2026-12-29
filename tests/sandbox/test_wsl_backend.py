@@ -26,6 +26,7 @@ import pytest
 import structlog.testing
 
 from paa.config import SandboxSettings
+from paa.core.errors import SandboxError
 from paa.sandbox import wsl_backend
 from paa.sandbox.base import IsolationLevel, SandboxSpec
 from paa.sandbox.wsl_backend import WslSandbox
@@ -792,17 +793,19 @@ class TestTheEnvAssignmentsAreIdentifierChecked:
     """``spec.env`` keys must be POSIX names before they reach the shell string.
 
     The assignments are assembled as ``env -i NAME=value ...`` — the *values*
-    go through ``_shell_quote``, but the keys are interpolated raw, and
-    ``SandboxSpec.env`` has no key-name validator while its keys come from
-    caller code (skill manifests included). A key with a space, ``;``,
-    ``$(`` — or even a harmless ``=`` — breaks out of the assignment and
+    go through ``_shell_quote``, but the keys are interpolated raw, and the
+    keys come from caller code (skill manifests included). A key with a space,
+    ``;``, ``$(`` — or even a harmless ``=`` — breaks out of the assignment and
     injects into the command line. Quoting the key is not an answer either:
-    ``env`` cannot parse ``'A B'=x`` as an assignment. So non-identifier keys
-    are **dropped loudly** — the identifier keys the workload was actually
-    promised still travel.
+    ``env`` cannot parse ``'A B'=x`` as an assignment. Since #338 the refusal
+    lives at the owning boundary — ``build_child_env`` refuses every
+    non-identifier name, so a run with one raises ``SandboxError`` naming the
+    keys and the workload never starts. The identifier check in this
+    backend's own assembly stays as the second line, so a builder that ever
+    regresses still cannot put such a key into a shell string.
     """
 
-    async def test_non_identifier_keys_are_dropped_and_identifier_keys_travel(
+    async def test_non_identifier_keys_are_refused_at_the_boundary(
         self, tmp_path: Path, fake_wsl: _FakeWslRunner
     ) -> None:
         spec = SandboxSpec(
@@ -820,23 +823,13 @@ class TestTheEnvAssignmentsAreIdentifierChecked:
             },
         )
 
-        with structlog.testing.capture_logs() as captured:
-            result = await _ready_backend().run(spec)
+        with pytest.raises(SandboxError) as exc_info:
+            await _ready_backend().run(spec)
 
-        wrapped = fake_wsl.run_wrapped_command()
-        assert result.ok
-        # The names a shell accepts as an assignment travel, values quoted.
-        assert "GOOD_KEY='value'" in wrapped
-        assert "OK_2='fine'" in wrapped
-        # Every key outside ^[A-Za-z_][A-Za-z0-9_]*$ is gone — payload and all.
-        assert "injected" not in wrapped
-        assert "corrupt" not in wrapped
-        assert "boom" not in wrapped
-        assert "digit-led" not in wrapped
-        # The loss is a warning that names what was dropped, not silence.
-        dropped = [e for e in captured if e.get("event") == "sandbox.wsl.env_keys_dropped"]
-        assert dropped, "dropping env keys must be visible, not silent"
-        assert dropped[0]["keys"] == sorted(["9KEY", "A B", "A=B", "$(evil)"])
+        # Every name outside ^[A-Za-z_][A-Za-z0-9_]*$ is named, sorted, and
+        # nothing reached wsl.exe: there is no spawn to carry a shell string.
+        assert exc_info.value.details["keys"] == ["$(evil)", "9KEY", "A B", "A=B"]
+        assert fake_wsl.run_calls == []
 
     async def test_a_spec_with_clean_env_keys_drops_nothing(
         self, tmp_path: Path, fake_wsl: _FakeWslRunner
@@ -856,7 +849,7 @@ class TestTheEnvAssignmentsAreIdentifierChecked:
         assert not [e for e in captured if e.get("event") == "sandbox.wsl.env_keys_dropped"]
 
     async def test_windows_bootstrap_keys_never_reach_the_distro_env(
-        self, tmp_path: Path, fake_wsl: _FakeWslRunner
+        self, tmp_path: Path, fake_wsl: _FakeWslRunner, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The Windows-host bootstrap vars are filtered, not shipped.
 
@@ -865,23 +858,24 @@ class TestTheEnvAssignmentsAreIdentifierChecked:
         have anything sizing parallelism from it (``make -j
         $NUMBER_OF_PROCESSORS``) read a fact about the *host*, not the VM.
         ``build_child_env`` writes it (and ``SYSTEMROOT``/``WINDIR``/
-        ``PATHEXT``/``TEMP``/``TMP``) on a Windows host, and a caller can
-        also set them through ``spec.env`` — so the ``env -i`` assembly
-        excludes them by name (``_RESERVED_ENV_KEYS``) the same way the
-        docker backend's ``_WINDOWS_ONLY_ENV_KEYS`` does.
+        ``PATHEXT``/``TEMP``/``TMP``) on a Windows host — so the ``env -i``
+        assembly excludes them by name (``_RESERVED_ENV_KEYS``) the same way
+        the docker backend's ``_WINDOWS_ONLY_ENV_KEYS`` does.
         """
+        from paa.sandbox import base as sandbox_base
+
+        monkeypatch.setattr(sandbox_base, "IS_WINDOWS", True)
+        monkeypatch.setenv("NUMBER_OF_PROCESSORS", "64")
+        monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+        monkeypatch.setenv("WINDIR", r"C:\Windows")
+        monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT")
+
         spec = SandboxSpec(
             command=("python", "-c", "print('ok')"),
             workspace_path=tmp_path,
             memory_mb=256,
             timeout_seconds=5.0,
             env={
-                "NUMBER_OF_PROCESSORS": "64",
-                "SYSTEMROOT": r"C:\Windows",
-                "WINDIR": r"C:\Windows",
-                "PATHEXT": ".COM;.EXE;.BAT",
-                "TEMP": r"C:\Temp",
-                "TMP": r"C:\Temp",
                 "GOOD_KEY": "travels",
             },
         )

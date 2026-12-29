@@ -75,6 +75,12 @@ from paa.thread.record import (
     save_thread,
     thread_path,
 )
+from paa.thread.scheduler import (
+    ScheduledSegment,
+    ScheduledSegmentResult,
+    SegmentRunner,
+    ThreadScheduler,
+)
 
 __all__ = [
     "BindingContext",
@@ -87,12 +93,16 @@ __all__ = [
     "MergeProposal",
     "MergeValidator",
     "PreparedHarness",
+    "ScheduledSegment",
+    "ScheduledSegmentResult",
     "Segment",
     "SegmentOutcome",
+    "SegmentRunner",
     "ThreadEngine",
     "ThreadError",
     "ThreadJournal",
     "ThreadRecord",
+    "ThreadScheduler",
     "ThreadStatus",
     "ValidatorOutcome",
     "apply",

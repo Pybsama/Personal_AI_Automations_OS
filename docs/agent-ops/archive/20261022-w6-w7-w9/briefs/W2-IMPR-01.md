@@ -1,7 +1,7 @@
 # Brief — W2-IMPR-01 (fixer) · wave 2 improve · run 20261022-w6-w7-w9
 
 **Task:** fix **F-1** of `docs/agent-ops/archive/20261022-w6-w7-w9/reports/w2-review/W2-REV-01-code.md`
-(MAJOR · `src/paa/agents/orchestrator.py:561` and `:445`). Read that finding
+(MAJOR · `src/paa/agents/orchestrator.py:562` and `:445`). Read that finding
 in full before you start. **You are not the reviewer and you are not the
 implementer of the original wave-2 work** — you are the fixer.
 

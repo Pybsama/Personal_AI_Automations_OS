@@ -7,6 +7,7 @@ plain and testable on a minimal install.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -71,6 +72,12 @@ class TaskRequestBody(BaseModel):
         description="Run to completion synchronously. When false, the task is "
         "recorded and queued for the daemon to execute.",
     )
+    pending_approval: bool = Field(
+        default=False,
+        description="Park the task on the human gate instead of queueing it: no "
+        "queue message is minted, an ambient daemon cannot claim it, and only "
+        "POST /tasks/{id}/gate releases it. Cannot be combined with run=true (422).",
+    )
 
 
 class TaskSubmitResponse(BaseModel):
@@ -99,6 +106,21 @@ class ApproverAsserted(BaseModel):
 
     kind: str = Field(min_length=1, max_length=64, pattern=r"\S")
     id: str = Field(min_length=1, max_length=256, pattern=r"\S")
+
+
+class TaskSummaryView(BaseModel):
+    correlation_id: str
+    phase: str
+    goal: str
+    requester: str | None = None
+
+
+class OpenGateView(BaseModel):
+    correlation_id: str
+    role: str
+    question: str
+    asked_at: datetime
+    age_seconds: float
 
 
 class GateRequest(BaseModel):
@@ -306,4 +328,55 @@ __all__ += [
     "InboxRouteResponse",
     "InboxSwitchRequest",
     "RouteDecisionView",
+]
+
+
+class ThreadSwapRequest(BaseModel):
+    """Swap a thread's default harness (#306).
+
+    ``reason`` is the caller's stated why, recorded on the swap row and never
+    consulted to decide anything: the route is an explicit, logged verb, and
+    a row that says *what* hand took over without *why* answers only half the
+    question ``paa thread show`` exists for.
+    """
+
+    to_harness: str = Field(min_length=1, max_length=100)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ThreadSwapResponse(BaseModel):
+    """Result of swapping a thread's default harness."""
+
+    thread_id: str
+    from_harness: str
+    to_harness: str
+
+
+class TaskMessageRequest(BaseModel):
+    """Record a steering message on a task's lineage for its planner or executor (#306).
+
+    The message is journalled as ``TASK_STEERING_MESSAGE`` (redacted); it is
+    not injected into a live prompt — the row is the whole effect, which is
+    what the route's ``recorded`` answers for. The bound is the journal's: a
+    steering note is prompt-sized guidance, not a document, and every row is
+    kept forever.
+    """
+
+    target: Literal["planner", "executor"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class TaskMessageResponse(BaseModel):
+    """Acknowledgement of a recorded task message."""
+
+    correlation_id: str
+    target: str
+    recorded: bool = True
+
+
+__all__ += [
+    "TaskMessageRequest",
+    "TaskMessageResponse",
+    "ThreadSwapRequest",
+    "ThreadSwapResponse",
 ]
