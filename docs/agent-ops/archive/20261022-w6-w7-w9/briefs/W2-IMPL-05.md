@@ -111,7 +111,7 @@ needed for a test suite — **say so in your report**; if you think one is
 needed, `ESCALATE` and explain), `docs/adr/README.md`, `docs/plans/**`,
 `AGENTS.md`.
 
-**One thing is already yours, by deferral:** `src/paa/observability/runs.py:41`
+**One thing is already yours, by deferral:** `src/paa/observability/runs.py:42`
 keeps `RelationalBackend` under `if TYPE_CHECKING:` — the eighth member of
 wave 1's family, deferred to this task. Wave 1's lock
 (`tests/conventions/test_import_conventions.py`) records it as a **deferral

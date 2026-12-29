@@ -24,10 +24,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import structlog
 
+from paa.api.listing import list_open_gates, list_open_tasks
 from paa.chat.loop import build_chat_model
 from paa.chat.service import ChatService
 from paa.config import (
@@ -50,7 +51,9 @@ from paa.tui.chat.resilience import (
 )
 
 if TYPE_CHECKING:
+    from paa.api.schemas import OpenGateView, TaskSummaryView
     from paa.chat.extensions import ChatExtensionSurface
+    from paa.chat.task_tools import ChatTaskTools
     from paa.chat.work_tools import ChatWorkTools
     from paa.memory.facts import Fact
     from paa.runtime import Runtime
@@ -60,6 +63,12 @@ if TYPE_CHECKING:
 __all__ = ["ChatWiring"]
 
 log = structlog.get_logger(__name__)
+
+#: How many rows a chat-side listing shows (#307). One bound for both chat
+#: surfaces and both listings — the wiring is one object, and the operator
+#: reading ``/tasks`` on the Textual app and on ``--plain`` must see the same
+#: window, not different truncations of the same ledger.
+_CHAT_LISTING_LIMIT: Final[int] = 20
 
 
 def _work_tools_door(
@@ -131,6 +140,15 @@ class ChatWiring:
     #: (C8.5). ``None`` degrades exactly as a runtime without a sandbox
     #: does — nothing here builds one behind the wiring's back.
     sandbox: Sandbox | None = None
+    #: The Loop Console install door's opt-in to run a third-party skill's
+    #: smoke test on a sandbox below NAMESPACE (#313). ``False`` keeps the
+    #: door fail-closed: the console has no weak-isolation consent phrase, so
+    #: on a PROCESS-only host the smoke gate refuses with
+    #: ``REAL_CONTAINMENT_REQUIRED`` and the operator's opt-in is the CLI's
+    #: ``paa skills install --allow-weak-isolation``. Only the console service
+    #: the app builds reads it — ``extensions`` arrives opted in, or not, by
+    #: whoever built that surface.
+    allow_weak_isolation: bool = False
     #: The extension surface the service's turns dispatch through (C8.4).
     #: ``None`` is the no-catalogue degrade — see :func:`_extension_surface`.
     extensions: ChatExtensionSurface | None = None
@@ -139,6 +157,7 @@ class ChatWiring:
     #: opted in with a workspace. ``None`` is the no-workspace default —
     #: chat without a jailed tree offers no mutating tool at all.
     work_tools: ChatWorkTools | None = None
+    task_tools: ChatTaskTools | None = None
     #: The context settings the service was built with (the runtime's turn
     #: token ceiling). Carried on the wiring itself so :meth:`with_model` —
     #: a ``/model`` switch — can rebuild the service without silently
@@ -200,6 +219,7 @@ class ChatWiring:
         )
         extensions = _extension_surface(runtime)
         work_tools = _work_tools_door(runtime, workspace, work_mode)
+        task_tools = _task_tools_door(runtime, resolved)
         service = ChatService(
             ledger=runtime.ledger,
             db=runtime.db,
@@ -211,6 +231,7 @@ class ChatWiring:
             signals=signals,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
         )
         return cls(
             service=service,
@@ -225,6 +246,7 @@ class ChatWiring:
             sandbox=runtime.sandbox,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
             context_settings=runtime.settings.context,
             model_source=model_source,
         )
@@ -244,8 +266,10 @@ class ChatWiring:
         attempts: int = DEFAULT_ATTEMPTS,
         backoff: tuple[float, ...] = DEFAULT_BACKOFF,
         sandbox: Sandbox | None = None,
+        allow_weak_isolation: bool = False,
         extensions: ChatExtensionSurface | None = None,
         work_tools: ChatWorkTools | None = None,
+        task_tools: ChatTaskTools | None = None,
         context_settings: ContextSettings | None = None,
         model_source: str | None = None,
     ) -> ChatWiring:
@@ -255,6 +279,8 @@ class ChatWiring:
         (the default) keeps the service's own fallback to the global
         settings, so existing callers see no change. ``work_tools`` is the
         M3 door: ``None`` (the default) keeps the no-workspace posture.
+        ``allow_weak_isolation`` is the Loop Console install door's opt-in
+        (#313); ``False`` keeps it fail-closed on a below-NAMESPACE sandbox.
         """
         inner = model if model is not None else build_chat_model(settings)
         resilient = ResilientChatModel(inner, attempts=attempts, backoff=backoff)
@@ -269,6 +295,7 @@ class ChatWiring:
             signals=signals,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
         )
         return cls(
             service=service,
@@ -281,8 +308,10 @@ class ChatWiring:
             permission_mode=permission_mode,
             resilient=resilient,
             sandbox=sandbox,
+            allow_weak_isolation=allow_weak_isolation,
             extensions=extensions,
             work_tools=work_tools,
+            task_tools=task_tools,
             context_settings=context_settings,
             model_source=model_source,
         )
@@ -306,6 +335,7 @@ class ChatWiring:
             signals=self.signals,
             extensions=self.extensions,
             work_tools=self.work_tools,
+            task_tools=self.task_tools,
         )
         return ChatWiring(
             service=service,
@@ -318,8 +348,10 @@ class ChatWiring:
             permission_mode=self.permission_mode,
             resilient=resilient,
             sandbox=self.sandbox,
+            allow_weak_isolation=self.allow_weak_isolation,
             extensions=self.extensions,
             work_tools=self.work_tools,
+            task_tools=self.task_tools,
             # The switch changes the model, nothing else — the wiring's own
             # ceiling must ride along, or the *second* ``/model`` would read
             # ``None`` here and hand the new service the process-wide
@@ -370,6 +402,7 @@ class ChatWiring:
             permission_mode=self.permission_mode,
             resilient=self.resilient,
             sandbox=self.sandbox,
+            allow_weak_isolation=self.allow_weak_isolation,
             extensions=self.extensions,
             work_tools=self.work_tools,
             context_settings=self.context_settings,
@@ -377,6 +410,27 @@ class ChatWiring:
         )
 
     # -- read-only substrate views --------------------------------------------
+
+    async def open_tasks(self) -> list[TaskSummaryView]:
+        """The substrate's open tasks — the read model ``GET /tasks`` serves.
+
+        A read-only view over the same ledger the service writes its turns
+        to (``memory_snapshot``'s shape): nothing is stored and no session is
+        touched, so a chat user can see what the runtime is holding open
+        without knowing a correlation id (#307).
+        """
+        return await list_open_tasks(self.ledger, limit=_CHAT_LISTING_LIMIT)
+
+    async def open_gates(self) -> list[OpenGateView]:
+        """The human gates waiting on an answer — ``GET /gates``'s read model.
+
+        Same contract as :meth:`open_tasks`: derived per call, nothing
+        stored, the question read from the attestation event itself so the
+        package-path gates (whose payloads carry ``question``, not
+        ``reason``) surface their text here exactly as they do on the HTTP
+        listing (#307).
+        """
+        return await list_open_gates(self.ledger, limit=_CHAT_LISTING_LIMIT)
 
     async def memory_snapshot(self) -> tuple[str, str, str, list[Fact]]:
         """KPI strip, funnel, curator line, and the fact list — real numbers only.
@@ -494,4 +548,63 @@ def _extension_surface(runtime: Runtime) -> ChatExtensionSurface | None:
         )
     except Exception as exc:
         log.warning("chat_tui.extension_surface_unavailable", error=str(exc))
+        return None
+
+
+def _task_tools_door(runtime: Runtime, settings: ChatSettings) -> ChatTaskTools | None:
+    """Build the optional HTTP task-tools door when ``chat.task_tools_enabled`` is on (#306).
+
+    Degrade-never-raise, the ``_extension_surface`` shape: a door that
+    cannot be built (no token to authenticate with, a settings field gone
+    missing) costs the chat its task tools, never its boot — the same rule
+    the extension surface states for its own substrate. The blob store is
+    one notch softer still (the ``_work_tools_door`` rule): a misconfigured
+    cold lake costs the journal its size-offload leg, not the door.
+    """
+    if not settings.task_tools_enabled:
+        return None
+    try:
+        from paa.api.app import resolve_api_token
+        from paa.chat.task_tools import ChatTaskTools
+
+        # The bind ``paa serve`` actually listens on: the flat Settings
+        # fields ``api_host`` / ``api_port`` (default 127.0.0.1:8787 —
+        # there is no ``settings.api`` sub-object), so the door's default
+        # base URL is the address the ingestion API is on. An explicit
+        # ``api_base_url`` wins for a non-default topology, and carries the
+        # API bind's own loopback rule (``Settings._enforce_loopback``): the
+        # bearer below travels to whatever host it names, so a non-loopback
+        # one needs ``PAA_ALLOW_NON_LOOPBACK=1``. The token is the one that
+        # same app resolves (``PAA_API_TOKEN``, else the ``PAA_HOME/api-token``
+        # file, generated mode 0600 if absent), so the door and the API it
+        # calls agree on the bearer credential without a second resolution
+        # path to drift.
+        api_host = runtime.settings.api_host
+        # An IPv6 literal is only a host inside a URL when bracketed, and
+        # ``::1`` is in the loopback set the settings validator allows.
+        host = f"[{api_host}]" if ":" in api_host else api_host
+        base_url = settings.api_base_url or (
+            f"http://{host}:{runtime.settings.api_port}"
+        )
+        token = resolve_api_token(runtime.settings.home, runtime.settings.api_token)
+        blob_store = None
+        try:
+            from paa.storage.coldlake import get_blob_store
+
+            blob_store = get_blob_store(runtime.settings.storage)
+        except Exception as exc:
+            # Fidelity only (``Runtime._try_blob_store``'s contract): the
+            # journal offloads oversized rows through this store, and every
+            # other path degrades without it.
+            log.warning(
+                "chat_tui.task_tools_blob_store_unavailable", error=redact(str(exc))
+            )
+        return ChatTaskTools(
+            runtime.ledger,
+            base_url=base_url,
+            api_token=token,
+            blob_store=blob_store,
+        )
+    except Exception as exc:
+        log.warning("chat_tui.task_tools_door_unavailable", error=redact(str(exc)))
         return None

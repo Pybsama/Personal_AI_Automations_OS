@@ -172,6 +172,7 @@ class UnifiedSkillAdapter:
         reliability_down: float = _RELIABILITY_DOWN,
         always_gate_risk_profile: float = _DEFAULT_ALWAYS_GATE_RISK_PROFILE,
         gate_callback: GateCallback | None = None,
+        allow_weak_isolation: bool = False,
     ) -> None:
         self._registry = registry
         self._adapters: dict[str, SkillAdapter] = {a.provider: a for a in adapters}
@@ -185,6 +186,7 @@ class UnifiedSkillAdapter:
         # UX (the coder loop's ``_confirm`` is the template) binds a callback
         # here and answers the gate itself.
         self._gate_callback = gate_callback
+        self._allow_weak_isolation = allow_weak_isolation
 
     @property
     def registry(self) -> SkillRegistry:
@@ -210,6 +212,7 @@ class UnifiedSkillAdapter:
         secret_broker: SecretBroker | None = None,
         timeout: float | None = None,  # noqa: ASYNC109 - deliberate per-dispatch budget
         correlation_id: str | None = None,
+        allow_weak_isolation: bool | None = None,
     ) -> SkillResult:
         """Run ``skill_name`` end to end. The runtime's single skill entry point.
 
@@ -305,6 +308,19 @@ class UnifiedSkillAdapter:
                 "no adapter is registered for this provider",
                 skill_name=skill_name,
                 findings=[{"field": "provider", "problem": contract.provider}],
+            )
+
+        if contract.provider != "native":
+            _require_real_containment(
+                sandbox=sandbox,
+                skill_name=skill_name,
+                provider=contract.provider,
+                mode=mode,
+                allow_weak=(
+                    self._allow_weak_isolation
+                    if allow_weak_isolation is None
+                    else allow_weak_isolation
+                ),
             )
 
         # -- step 5 (prepared): the bound secret proxy ----------------------
@@ -430,3 +446,41 @@ class UnifiedSkillAdapter:
             exit_code=result.exit_code,
             adapter=contract.provider,
         )
+
+
+def _require_real_containment(
+    *,
+    sandbox: Sandbox | None,
+    skill_name: str,
+    provider: str,
+    mode: PermissionMode,
+    allow_weak: bool,
+) -> None:
+    """Require NAMESPACE+ containment before invoking third-party skill adapters (#313)."""
+    from paa.sandbox.base import IsolationLevel
+
+    level = sandbox.isolation_level if sandbox is not None else IsolationLevel.NONE
+    if level.is_real_containment:
+        return
+    level_name = level.name.lower()
+    if not allow_weak:
+        log.warning(
+            "skills.usa.real_containment_required",
+            skill=skill_name,
+            provider=provider,
+            isolation_level=level_name,
+        )
+        raise PermissionDeniedError(
+            missing=[
+                f"REAL_CONTAINMENT_REQUIRED: third-party skill {skill_name!r} "
+                f"(provider={provider}) requires real containment "
+                f"(NAMESPACE or better), got {level_name}"
+            ],
+            mode=mode.value,
+        )
+    log.warning(
+        "skills.usa.weak_isolation_opt_in",
+        skill=skill_name,
+        provider=provider,
+        isolation_level=level_name,
+    )

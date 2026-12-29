@@ -114,6 +114,7 @@ def mcp(
         mandate_capabilities: frozenset[Capability] | None = None,
         policy_profile: PolicyProfile | None = None,
         signals: SignalRepository | None = None,
+        transport: str = "stdio",
     ) -> McpHarness:
         resolved_chat = chat_settings if chat_settings is not None else ChatSettings()
         resolved_context = context_settings if context_settings is not None else ContextSettings()
@@ -145,6 +146,7 @@ def mcp(
             expected_token=expected_token,
             mandate_capabilities=mandate_capabilities,
             policy_profile=policy_profile,
+            transport=transport,
         )
         return McpHarness(
             server=server,

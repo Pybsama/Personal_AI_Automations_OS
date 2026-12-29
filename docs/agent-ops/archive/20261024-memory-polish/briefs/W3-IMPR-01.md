@@ -13,10 +13,10 @@ Mission (2 sentences): Fix the BLOCKER security defect and a MAJOR scale defect 
 7. docs/agent-ops/archive/20261024-memory-polish/COMMS.md (read from last WAVE-IMPR-START)
 8. Source entry points:
    - src/paa/memory/creator.py:650-710 (LLMFactExtractor class, extract method ~661-666, quarantine path ~863, _quarantine_malformed ~1257-1269)
-   - src/paa/memory/creator.py:1167-1181 (_reject_suspicious), :1235-1254 (_scalar_to_text)
+   - src/paa/memory/creator.py:1168-1181 (_reject_suspicious), :1235-1254 (_scalar_to_text)
    - src/paa/runtime.py:427-454 (_build_memory_creator, error=str(exc) log at ~778)
    - src/paa/models/base.py (redact function — check existence/signature), :53-55 (PaaError.to_payload)
-   - src/paa/config.py:520-528 (ModelSettings.max_transport_retries — AGENTS.md model-layer convention)
+   - src/paa/config.py:522-530 (ModelSettings.max_transport_retries — AGENTS.md model-layer convention)
 
 ## 3. Task and acceptance criteria
 Fix these findings:

@@ -65,6 +65,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 CREDENTIAL_NAME_INVALID: Final[str] = "CREDENTIAL_NAME_INVALID"
+CREDENTIAL_ENV_KEY_COLLISION: Final[str] = "CREDENTIAL_ENV_KEY_COLLISION"
 CREDENTIAL_NOT_FOUND: Final[str] = "CREDENTIAL_NOT_FOUND"
 CREDENTIAL_FILE_MODE: Final[str] = "CREDENTIAL_FILE_MODE"
 CREDENTIAL_FILE_CORRUPT: Final[str] = "CREDENTIAL_FILE_CORRUPT"
@@ -80,6 +81,7 @@ SCOPE_EXCEEDED: Final[str] = "SCOPE_EXCEEDED"
 REFUSAL_VOCABULARY: Final[frozenset[str]] = frozenset(
     {
         CREDENTIAL_NAME_INVALID,
+        CREDENTIAL_ENV_KEY_COLLISION,
         CREDENTIAL_NOT_FOUND,
         CREDENTIAL_FILE_MODE,
         CREDENTIAL_FILE_CORRUPT,
@@ -138,6 +140,12 @@ def env_key(name: str) -> str:
     ``PAA_CREDENTIAL_`` + the sanitised upper-case credential name, so the
     key is always a legal POSIX environment variable name (never a digit
     lead, never punctuation) and never derived from the *value*.
+
+    Sanitisation is not injective (for example ``stripe.key`` and
+    ``stripe_key`` both map to ``PAA_CREDENTIAL_STRIPE_KEY``); releases are
+    keyed by ``env_key(name)``, not raw ``name``, so colliding names are
+    refused with ``CREDENTIAL_ENV_KEY_COLLISION`` by
+    :meth:`CredentialStore.put` and :meth:`Broker.release`.
     """
     return "PAA_CREDENTIAL_" + re.sub(r"[^A-Za-z0-9]", "_", name).upper()
 
@@ -183,6 +191,15 @@ def _check_name(name: str) -> None:
         )
 
 
+def _find_env_key_collision(name: str, existing_names: Iterable[str]) -> str | None:
+    """Return an existing distinct name whose ``env_key`` equals ``env_key(name)``."""
+    target_key = env_key(name)
+    for existing in existing_names:
+        if existing != name and env_key(existing) == target_key:
+            return existing
+    return None
+
+
 class CredentialStore:
     """File-backed credential store at ``<home>/credentials/<name>.json``.
 
@@ -218,6 +235,10 @@ class CredentialStore:
         world-readable even for the instant between create and chmod — and
         re-enforced on every overwrite, so a file an operator (or an
         accident) widened is tightened again by the next write.
+
+        Refuses with ``CREDENTIAL_ENV_KEY_COLLISION`` if a *different*
+        stored credential already maps to the same :func:`env_key`.
+        Overwriting the same ``name`` is permitted.
         """
         _check_name(name)
         if not isinstance(value, str) or not value.strip():
@@ -232,6 +253,15 @@ class CredentialStore:
                 "credential scopes must be non-empty strings",
                 reason=SCOPE_INVALID,
                 name=name,
+            )
+        collides_with = _find_env_key_collision(name, self.list_names())
+        if collides_with is not None:
+            raise CredentialError(
+                "credential name collides with an existing credential's env key",
+                reason=CREDENTIAL_ENV_KEY_COLLISION,
+                name=name,
+                collides_with=collides_with,
+                env_key=env_key(name),
             )
         payload = {
             "schema": _STORE_SCHEMA,
@@ -388,7 +418,8 @@ class Broker:
     ) -> dict[str, str]:
         """Release one credential to ``consumer`` under ``env_key(name)``.
 
-        The consumer names what wants the token (``"connector:calendar-read"``
+        Releases are keyed by :func:`env_key`, not raw ``name``. The
+        consumer names what wants the token (``"connector:calendar-read"``
         in a dispatch, say) so a refusal names the asker. The grant rule is
         subset containment only: every requested scope must already be in
         the credential's own scope set — the broker never widens, unions,
@@ -397,9 +428,9 @@ class Broker:
         ``{**os.environ, **release}`` at the child-process spawn site.
 
         Refusals: ``CONSUMER_REQUIRED``, ``CREDENTIAL_NOT_FOUND``,
-        ``CREDENTIAL_NAME_INVALID``, ``CREDENTIAL_FILE_MODE``,
-        ``SCOPE_EXCEEDED`` (with ``missing_scopes`` — the arithmetic, never
-        the value).
+        ``CREDENTIAL_NAME_INVALID``, ``CREDENTIAL_ENV_KEY_COLLISION``,
+        ``CREDENTIAL_FILE_MODE``, ``SCOPE_EXCEEDED`` (with
+        ``missing_scopes`` — the arithmetic, never the value).
         """
         if not consumer.strip():
             raise CredentialError(
@@ -409,6 +440,16 @@ class Broker:
                 name=name,
             )
         credential = self._store.get(name)
+        collides_with = _find_env_key_collision(name, self._store.list_names())
+        if collides_with is not None:
+            raise CredentialError(
+                "credential name collides with another stored credential's env key",
+                reason=CREDENTIAL_ENV_KEY_COLLISION,
+                consumer=consumer,
+                name=name,
+                collides_with=collides_with,
+                env_key=env_key(name),
+            )
         requested = frozenset(requested_scopes)
         missing = sorted(requested - credential.scopes)
         if missing:
