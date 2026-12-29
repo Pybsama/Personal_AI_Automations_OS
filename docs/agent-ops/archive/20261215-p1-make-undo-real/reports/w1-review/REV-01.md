@@ -113,7 +113,7 @@ Every load-bearing claim from W1-IMPL-01-T-101.md (incl. Recovery §10) and W1-I
 - Recommended fix: post the two NEED lines now (or a CORRECTION), so the W2 briefs inherit the facade wiring and the docs/ADR landing as explicit open dependencies.
 
 ### R-W1-007 [NIT] `effects_declare.py` imports the private `_MAX_PATH_CHARS` and hand-mirrors spec's path rules
-- Location: `src/paa/pipelines/effects_declare.py:104` (`from paa.effects.spec import _MAX_PATH_CHARS`) and `_validate_declared_path` (a by-hand mirror of `_validate_relative_path`).
+- Location: `src/paa/pipelines/effects_declare.py:105` (`from paa.effects.spec import _MAX_PATH_CHARS`) and `_validate_declared_path` (a by-hand mirror of `_validate_relative_path`).
 - Why/fix: the mirror is acknowledged as a drift tripwire (and a test pins the equivalence), but a single shared validator helper in spec.py (raising a typed error) would remove the private import and the drift surface.
 
 ### R-W1-008 [NIT] `close_interrupted_calls` hardcodes the writer version `"v": 2` instead of importing `TOOL_CALL_PAYLOAD_VERSION`

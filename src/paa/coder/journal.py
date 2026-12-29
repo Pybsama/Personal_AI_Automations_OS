@@ -660,3 +660,44 @@ class LedgerToolJournal:
                     payload=blobbed_failed,
                 )
             )
+
+
+def _render_display_value(value: Any) -> str:
+    """Render one arg value for local approval display, masking nested secret keys."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        parts = []
+        for k in sorted(value.keys(), key=str):
+            ks = str(k)
+            rendered = "***" if _is_secret_key(ks) else _render_display_value(value[k])
+            parts.append(f"{ks}={rendered}")
+        return "{" + ", ".join(parts) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_render_display_value(item) for item in value) + "]"
+    return repr(value)
+
+
+def args_for_display(tool: str, arguments: Mapping[str, Any]) -> str:
+    """Full argument rendering for local interactive approval prompts ONLY.
+
+    Unlike :func:`args_preview_redacted` (which hashes strings to shapes for
+    persisted ledger rows), this returns full non-secret strings with no
+    240-character cap so operators can inspect what they are allowing. Keys
+    matching ``_SECRET_KEY_HINTS`` are masked as ``***`` at every nesting level.
+    """
+    parts = []
+    for k in sorted(arguments.keys(), key=str):
+        ks = str(k)
+        rendered = "***" if _is_secret_key(ks) else _render_display_value(arguments[k])
+        parts.append(f"{ks}={rendered}")
+    return f"{tool}({', '.join(parts)})"
+
+
+__all__.append("args_for_display")

@@ -40,7 +40,25 @@ jobs:
           npm install -g @anthropic-ai/claude-code@2.1.333
           echo "PAA_EVAL_HARNESS_BIN=$(command -v claude)" >> "$GITHUB_ENV"
       - name: Install paa with the extras the evidence boundary needs
-        run: python -m pip install -e ".[dev]"
+        env:
+          PIP_DISABLE_PIP_VERSION_CHECK: "1"
+          PIP_RETRIES: "10"
+          PIP_TIMEOUT: "120"
+        run: |
+          set -eu
+          retry() {
+            attempt=0;
+            until "$@"; do
+              attempt=$((attempt + 1));
+              if [ "$attempt" -ge 5 ]; then
+                echo "giving up after $attempt attempts: $*" >&2;
+                return 1;
+              fi;
+              echo "attempt $attempt failed: $* — retrying in $((attempt * 10))s" >&2;
+              sleep $((attempt * 10));
+            done;
+          }
+          retry python -m pip install -e ".[dev]"
       - name: Run the opt-in integration suite (named skip if the binary/key are absent)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.PAA_TEST_ANTHROPIC_API_KEY }}

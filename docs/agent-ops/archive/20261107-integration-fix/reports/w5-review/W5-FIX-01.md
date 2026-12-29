@@ -222,7 +222,7 @@ component-interactions.md`, `architecture/overview.md`,
 (+ 8 further files in the grep — full list from
 `Select-String "(runtime|curator|runner|creator)\.py:\d+"` over
 `docs/**`; the sandbox.md:193 cite is the only blank one).
-Concrete semantic holders: `runtime.py:446` (above), `creator.py:1533`
+Concrete semantic holders: `runtime.py:447` (above), `creator.py:1533`
 (`drain_pending_embeddings`, was :1522) — DOCS2 verifies by reading.
 
 ## 7. DEFERRED-DEPENDENCY — REV R-W5-006 (allocator-settings threading)

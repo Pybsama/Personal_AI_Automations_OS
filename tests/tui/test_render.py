@@ -21,9 +21,11 @@ from __future__ import annotations
 from rich.cells import cell_len
 
 from paa.tui.chat.render import (
+    MAX_TEXT_CHARS,
     RAIL_STATEMENT_WIDTH,
     AnsiSanitizer,
     sanitize,
+    sanitize_tool_args,
     truncate_cells,
 )
 
@@ -107,3 +109,70 @@ def test_truncate_cells_leaves_newlines_to_the_callers() -> None:
 def test_rail_statement_width_is_the_bound_both_surfaces_share() -> None:
     """The rail's bound lives in render once — 34 cells, the TUI rail's own."""
     assert RAIL_STATEMENT_WIDTH == 34
+
+
+def test_tool_args_over_budget_end_with_an_explicit_truncation_marker() -> None:
+    """The approval display's 100k cut must be visible, not silent.
+
+    ``sanitize`` alone stops emitting at ``MAX_TEXT_CHARS`` with no
+    marker, so an operator approving a giant ``write_file`` ``content``
+    would see a silently-truncated prefix and take it for the whole
+    argument — the nominal-consent harm issue #314 exists to remove.
+    ``sanitize_tool_args`` is the seam both approval surfaces render
+    through, so the cut it makes is explicit: the operator sees how many
+    characters the full rendering had, and the marked line stays within
+    the sanitizer's own budget.
+    """
+    giant = "bash(command=echo " + "a" * 150_000 + ")"
+    shown = sanitize_tool_args(giant)
+    marker = f"… [truncated; {len(giant)} chars total]"
+    assert shown.startswith("bash(command=echo ")
+    assert shown.endswith(marker)
+    # The marker is sized into the cut, so the marked line never exceeds
+    # the sanitizer's own budget — and the marker itself survives it.
+    assert len(shown) <= MAX_TEXT_CHARS
+    assert shown.endswith("… [truncated; 150019 chars total]")
+
+
+def test_tool_args_cut_inside_a_control_sequence_keeps_the_marker() -> None:
+    """A cut landing mid-escape must not hand the marker to the sanitizer.
+
+    ``TerminalSanitizer`` is a state machine. A cut inside a CSI sequence
+    leaves it waiting for a final byte, and an unterminated OSC string
+    keeps consuming until BEL or ST. Fed the marker in that state, the
+    CSI tail eats the marker's ``… [`` and the OSC tail swallows the whole
+    marker — the silent truncation again, behind a line that looks
+    complete. An argument that places its escape sequence at the cut can
+    arrange that deliberately, so the marker is appended after the
+    prefix's own sanitization rather than sanitized with it; the prefix's
+    dangling sequence is dropped at the stream end, as every incomplete
+    sequence is.
+    """
+    marker_len = len(f"… [truncated; {MAX_TEXT_CHARS + 1} chars total]")
+    cut = MAX_TEXT_CHARS - marker_len
+    head = "bash(command=echo "
+    tail = "a" * (marker_len + 1) + ")"
+
+    # CSI: the cut lands after ``ESC [ 2`` — one byte short of the final.
+    csi = head + "a" * (cut - len(head) - 3) + "\x1b[2" + "J" + tail
+    shown = sanitize_tool_args(csi)
+    assert shown.endswith(f"… [truncated; {len(csi)} chars total]")
+    assert "\x1b" not in shown
+    assert len(shown) <= MAX_TEXT_CHARS
+
+    # OSC: the cut lands inside an unterminated title string.
+    osc = head + "a" * (cut - len(head) - 7) + "\x1b]0;tit" + "le" + tail
+    shown = sanitize_tool_args(osc)
+    assert shown.endswith(f"… [truncated; {len(osc)} chars total]")
+    assert "\x1b" not in shown
+    assert len(shown) <= MAX_TEXT_CHARS
+
+
+def test_tool_args_within_budget_pass_through_untouched() -> None:
+    """A rendering under the budget is sanitized whole — no marker, no cut."""
+    assert sanitize_tool_args("bash(command=ls)") == "bash(command=ls)"
+    assert sanitize_tool_args("write_file(path=/tmp/x, content=" + "b" * 99_000 + ")") == (
+        "write_file(path=/tmp/x, content=" + "b" * 99_000 + ")"
+    )
+    # Hostile control bytes are still stripped on the approval line.
+    assert sanitize_tool_args("bash(command=rm\x1b[2J-rf)") == "bash(command=rm-rf)"

@@ -241,8 +241,19 @@ class Database:
             await self.close()
             raise
 
-        log.info(
-            "database.connected",
+        # Reported through the never-raising reporter (issue #379): this is
+        # the one log write ``_connect()`` makes after both the write
+        # connection and every reader are open, and it sits outside both
+        # cleanup blocks above — so a write whose stream is already gone
+        # (the harness that stopped reading the doctor's output between
+        # ``database.schema_applied`` and here) used to raise EPIPE out of
+        # ``connect()`` with the whole pool still held, and
+        # ``Runtime.build`` calls ``connect()`` before the F12 try that
+        # would have closed the substrate. Five connections times their
+        # non-daemon aiosqlite worker threads then block
+        # ``threading._shutdown`` forever. The connect report is not the
+        # thing that may prevent the connect.
+        _report_connect_success(
             path=str(self._path),
             schema_version=SCHEMA_VERSION,
             read_pool=self._read_pool_size,
@@ -260,10 +271,20 @@ class Database:
         self._read_pool = None
 
         if self._write_conn is not None:
+            # The checkpoint is best-effort and the close is not (issue
+            # #379): the two were one ``with`` block, so a checkpoint that
+            # raised (``database is locked`` against another process's WAL)
+            # skipped the close sitting beside it — and a write connection
+            # whose ``close()`` never ran keeps its aiosqlite worker thread
+            # alive, which is non-daemon by aiosqlite's own design, so the
+            # interpreter blocked in ``threading._shutdown`` and the process
+            # never terminated. Split the suppressions: the checkpoint can
+            # fail without taking the close down with it.
             with _suppress_close_errors():
                 # Fold the WAL back into the main database so a copy of the
                 # single .db file is a complete backup.
                 await self._pragma(self._write_conn, "PRAGMA wal_checkpoint(TRUNCATE)")
+            with _suppress_close_errors():
                 await self._write_conn.close()
             self._write_conn = None
 
@@ -732,8 +753,44 @@ class _SqliteMigrationTransport:
         return None
 
 
+def _report_connect_success(**details: Any) -> None:
+    """Log that the substrate is connected — and never raise doing it.
+
+    The connect-side twin of the close-side guards (issue #379): the log
+    write goes to the same stream the process boots on, and that stream can
+    already be gone — a black-box verification harness that stopped reading
+    the CLI's output leaves the next log write raising
+    :class:`BrokenPipeError`. Raised from the *end* of ``_connect()``, that
+    exception escapes with the write connection and every reader still
+    open (``Runtime.build`` awaits ``connect()`` before the try that would
+    close the substrate on failure), and aiosqlite's worker threads are
+    non-daemon, so the interpreter blocks forever in
+    ``threading._shutdown`` and the process never terminates. The report is
+    made — a connected database is worth a line — but reporting it must
+    never become the thing that breaks a connect that succeeded.
+    """
+    try:
+        log.info("database.connected", **details)
+    except Exception:
+        # The stream itself is gone — there is nowhere left to report to,
+        # and the pool this connect just opened has to survive the raise
+        # it must not make.
+        return
+
+
 class _suppress_close_errors:
-    """Swallow teardown errors so one bad connection cannot block shutdown."""
+    """Swallow teardown errors so one bad connection cannot block shutdown.
+
+    The warning itself is guarded (issue #379): it writes to stderr, and
+    the stream can already be gone — a black-box verification harness that
+    stopped reading ``paa doctor``'s output mid-report leaves the next log
+    write raising :class:`BrokenPipeError`. Raised from ``__exit__``, that
+    exception replaces the teardown error being handled and escapes the
+    ``with`` block, aborting the rest of ``close()`` — and the aiosqlite
+    worker threads behind the unclosed connections are non-daemon, so the
+    process hangs at interpreter shutdown instead of exiting. A suppressor
+    whose own reporting can raise is not a suppressor.
+    """
 
     def __enter__(self) -> None:
         return None
@@ -745,7 +802,11 @@ class _suppress_close_errors:
         tb: TracebackType | None,
     ) -> bool:
         if exc is not None:
-            log.warning("database.close_error", error=str(exc))
+            # The stream the warning writes to can already be gone (issue
+            # #379); the connections queued behind this one still have to
+            # be closed, so the warning is suppressed, not raised.
+            with suppress(Exception):
+                log.warning("database.close_error", error=str(exc))
         return True
 
 

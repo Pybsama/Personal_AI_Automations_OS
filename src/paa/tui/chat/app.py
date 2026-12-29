@@ -13,9 +13,9 @@ The app owns four things and nothing else:
    incrementally by a per-turn :class:`~paa.tui.chat.render.TerminalSanitizer`
    in the sink and throttle through a ~30 ms flush that appends only the
    *new* clean suffix to the live block (issue #125 — per-flush work is
-   O(delta), never O(accumulated reply)); Esc cancels the task, which is
-   exactly how ``CHAT_TURN_CANCELLED`` gets written (the service records
-   it on cancellation, shielded — the UI only has to *cancel*).
+   O(delta), never O(accumulated reply)). A modal handles its own Esc.
+   Outside modals, Esc cancels the task and the service records
+   ``CHAT_TURN_CANCELLED`` under shield.
 3. **The command surface** — Ctrl+P palette over all actions and the slash
    set; every command is wired to something real, and the ones the service
    cannot support yet say so honestly instead of pretending.
@@ -30,10 +30,9 @@ completion notification on turn *completion* (never per token) and a
 text-first render (every state names itself in words and glyphs) — are what
 the app actually provides.
 
-The read-only screens (ledger, memory, policy) read the substrate the app
-itself built — ``wiring.ledger``, ``wiring.db`` — the same data
-:class:`~paa.chat.service.ChatService` writes. Writes go through the service
-only; no screen mutates memory or the ledger.
+The ledger, memory and policy screens read ``wiring.ledger`` and ``wiring.db``.
+Only :class:`~paa.chat.service.ChatService` writes to them. No screen mutates
+memory or the ledger.
 """
 
 from __future__ import annotations
@@ -78,7 +77,6 @@ from paa.models.registry import UnknownProviderError
 from paa.pipelines.base import PipelineStatus
 from paa.tui.chat.console import ConsoleService
 from paa.tui.chat.errors import (
-    ECHO_NOTICE,
     NEW_DURING_SETUP_NOTE,
     SESSION_STARTING_NOTE,
     ErrorKind,
@@ -112,6 +110,8 @@ from paa.tui.chat.widgets import (
     RailFact,
 )
 from paa.tui.chat.wiring import ChatWiring
+from paa.tui.commands import COMMANDS_BY_NAME, Surface, resolve_command, slash_help_map
+from paa.tui.dashboard import fmt_age
 from paa.tui.theme import (
     BUILTIN_THEME_NAMES,
     DEFAULT_THEME,
@@ -209,14 +209,19 @@ def _palette_theme(chat: ChatApp) -> Callable[[], Any]:
     return run
 
 
-#: The command table (issue #124) — one row per slash command; the palette
-#: and the slash set are both derived from it, so the two surfaces cannot
-#: drift apart again. The palette used to miss ``/model``, ``/help`` and
-#: ``/fork`` while its docstring claimed "the palette's whole surface".
+def _chat_help(canonical: str) -> str:
+    """Return the chat-surface help text from the shared command table."""
+    return COMMANDS_BY_NAME[canonical].help_for(Surface.CHAT)
+
+
+#: The command table (issue #124, #320) — one row per slash command; the
+#: palette and the slash set are both derived from it, while names/help text
+#: come from :data:`paa.tui.commands.COMMANDS` so dashboard, chat, and plain
+#: help screens never drift apart.
 _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     _CommandSpec(
         name="/new",
-        help_text="start a fresh session (optionally: /new <name>)",
+        help_text=_chat_help("new"),
         display="new session",
         slash=lambda chat, argument: chat.new_session(argument or None),
         palette=lambda chat: lambda: chat.run_worker(
@@ -225,7 +230,7 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     ),
     _CommandSpec(
         name="/rename",
-        help_text="show, set, or change this session's name",
+        help_text=_chat_help("rename"),
         display="rename — set the session's name",
         slash=lambda chat, argument: chat.rename_command(argument),
         palette=lambda chat: lambda: chat.run_worker(
@@ -234,42 +239,60 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     ),
     _CommandSpec(
         name="/sessions",
-        help_text="list sessions — switch, resume, archive",
+        help_text=_chat_help("sessions"),
         display="sessions — list, switch, archive",
         slash=lambda chat, argument: chat.action_show_sessions(),
         palette=lambda chat: chat.action_show_sessions,
     ),
     _CommandSpec(
         name="/memory",
-        help_text="memory dashboard (Ctrl+M)",
+        help_text=_chat_help("memory"),
         display="memory dashboard",
         slash=lambda chat, argument: chat.action_show_memory(),
         palette=lambda chat: chat.action_show_memory,
     ),
     _CommandSpec(
         name="/ledger",
-        help_text="this session's event chain (Ctrl+L)",
+        help_text=_chat_help("ledger"),
         display="ledger — this session's event chain",
         slash=lambda chat, argument: chat.action_show_ledger(),
         palette=lambda chat: chat.action_show_ledger,
     ),
     _CommandSpec(
+        name="/tasks",
+        help_text="open tasks on the ledger, newest first (#307)",
+        display="tasks — open tasks, newest first",
+        slash=lambda chat, argument: chat.show_open_tasks(),
+        palette=lambda chat: lambda: chat.run_worker(
+            chat.show_open_tasks(), exclusive=True
+        ),
+    ),
+    _CommandSpec(
+        name="/gates",
+        help_text="human gates waiting on an answer (#307)",
+        display="gates — questions waiting for a human",
+        slash=lambda chat, argument: chat.show_open_gates(),
+        palette=lambda chat: lambda: chat.run_worker(
+            chat.show_open_gates(), exclusive=True
+        ),
+    ),
+    _CommandSpec(
         name="/policy",
-        help_text="grants and the denial log (Ctrl+K)",
+        help_text=_chat_help("policy"),
         display="policy — grants and denials",
         slash=lambda chat, argument: chat.action_show_policy(),
         palette=lambda chat: chat.action_show_policy,
     ),
     _CommandSpec(
         name="/console",
-        help_text="the Loop Console — registry, install, fork, conformance (Ctrl+B)",
+        help_text=_chat_help("console"),
         display="loops console — registry, install, fork, conformance",
         slash=lambda chat, argument: chat.action_show_console(),
         palette=lambda chat: chat.action_show_console,
     ),
     _CommandSpec(
         name="/context",
-        help_text="the assembled context packet, verbatim",
+        help_text=_chat_help("context"),
         display="context packet — verbatim",
         slash=lambda chat, argument: chat.show_context(),
         palette=lambda chat: lambda: chat.run_worker(
@@ -278,21 +301,21 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     ),
     _CommandSpec(
         name="/compact",
-        help_text="toggle compact density",
+        help_text=_chat_help("compact"),
         display="toggle compact density",
         slash=lambda chat, argument: chat.toggle_compact(),
         palette=lambda chat: chat.toggle_compact,
     ),
     _CommandSpec(
         name="/fork",
-        help_text="branch a session from a turn (not yet in this build)",
+        help_text=_chat_help("fork"),
         display="fork — not yet in this build",
         slash=lambda chat, argument: chat.fork_notice(),
         palette=lambda chat: chat.fork_notice,
     ),
     _CommandSpec(
         name="/export",
-        help_text="write the transcript to a markdown file",
+        help_text=_chat_help("export"),
         display="export transcript",
         slash=lambda chat, argument: chat.export_transcript(argument or None),
         palette=lambda chat: lambda: chat.run_worker(
@@ -301,14 +324,14 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     ),
     _CommandSpec(
         name="/model",
-        help_text="show or set the model; save persists it (opt-in)",
+        help_text=_chat_help("model"),
         display="model — show, or set via /model <name>",
         slash=lambda chat, argument: chat.model_command(argument),
         palette=_palette_model,
     ),
     _CommandSpec(
         name="/naming",
-        help_text="show or set session naming: manual or auto (#62)",
+        help_text=_chat_help("naming"),
         display="naming — manual or auto session names",
         slash=lambda chat, argument: chat.naming_command(argument),
         palette=lambda chat: lambda: chat.run_worker(
@@ -317,14 +340,14 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     ),
     _CommandSpec(
         name="/theme",
-        help_text="show, set, or save the palette; save persists it (opt-in)",
+        help_text=_chat_help("theme"),
         display="theme — show, set, or save the palette",
         slash=lambda chat, argument: chat.theme_command(argument),
         palette=_palette_theme,
     ),
     _CommandSpec(
         name="/doctor",
-        help_text="chat-surface checks",
+        help_text=_chat_help("doctor"),
         display="doctor — surface checks",
         slash=lambda chat, argument: chat.show_doctor(),
         palette=lambda chat: lambda: chat.run_worker(
@@ -333,25 +356,23 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
     ),
     _CommandSpec(
         name="/help",
-        help_text="list the slash commands (start with // to send a literal /)",
+        help_text=_chat_help("help"),
         display="help — list the slash commands",
         slash=lambda chat, argument: chat.show_help(),
         palette=lambda chat: chat.show_help,
     ),
     _CommandSpec(
         name="/quit",
-        help_text="leave paa chat",
+        help_text=_chat_help("quit"),
         display="quit",
         slash=lambda chat, argument: chat.action_quit(),
         palette=lambda chat: chat.action_quit,
     ),
 )
 
-#: The slash set — the table's (name, help) pairs; each entry is wired
+#: The slash set — derived from the shared command table; each entry is wired
 #: through :meth:`ChatApp._dispatch_slash`.
-SLASH_COMMANDS: Final[dict[str, str]] = {
-    spec.name: spec.help_text for spec in _COMMANDS
-}
+SLASH_COMMANDS: Final[dict[str, str]] = slash_help_map(Surface.CHAT)
 
 _COMMANDS_BY_NAME: Final[dict[str, _CommandSpec]] = {
     spec.name: spec for spec in _COMMANDS
@@ -466,8 +487,13 @@ class ChatApp(App[None]):
        ansi_default text — invisible on the light and high-contrast
        palettes; focus indication rests on the (visible) block cursor. */
     #prompt {
-        height: auto; min-height: 1; max-height: 8; border: none; padding: 0 1;
+        height: auto; min-height: 3; max-height: 8;
+        border: round $memory; padding: 0 1;
         background: transparent; color: $foreground;
+    }
+    #prompt .text-area--cursor {
+        background: $input-cursor-background;
+        color: $input-cursor-foreground;
     }
     .utility-title { dock: top; padding: 0 1; color: $trust; text-style: bold; }
     #chain-badge { dock: top; padding: 0 1; height: 1; color: $trust; }
@@ -488,10 +514,11 @@ class ChatApp(App[None]):
     #console-forks { padding: 0 1; color: $foreground-muted; }
     #console-status { padding: 0 1; color: $foreground; }
     #tool-confirm-title { padding: 0 1; color: $trust; text-style: bold; }
-    #tool-confirm-tool, #tool-confirm-reason, #tool-confirm-args, #tool-confirm-keys {
+    #tool-confirm-tool, #tool-confirm-reason, #tool-confirm-note,
+    #tool-confirm-args, #tool-confirm-keys {
         padding: 0 1; color: $foreground;
     }
-    #tool-confirm-keys { color: $foreground-muted; }
+    #tool-confirm-note, #tool-confirm-keys { color: $foreground-muted; }
     """
 
     COMMANDS: ClassVar[set[type[Provider] | Callable[[], type[Provider]]]] = {
@@ -500,14 +527,13 @@ class ChatApp(App[None]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+t", "toggle_rail", "memory rail"),
-        Binding("ctrl+m", "show_memory", "memory"),
         Binding("ctrl+l", "show_ledger", "ledger"),
         Binding("ctrl+k", "show_policy", "policy"),
         Binding("ctrl+b", "show_console", "loops console"),
         Binding("ctrl+o", "show_sessions", "sessions"),
         Binding("f12", "log_drawer", "logs"),
         Binding("f2", "toggle_theme", "theme", show=False),
-        Binding("escape", "escape", "stop / back", show=False, priority=True),
+        Binding("escape", "escape", "stop / back", show=False),
     ]
 
     def __init__(
@@ -585,6 +611,7 @@ class ChatApp(App[None]):
         self._stream_flushed: int = 0
         self._draft_timer: Timer | None = None
         self._pending_draft: str = ""
+        self._pending_confirm_futures: set[asyncio.Future[bool]] = set()
 
     # -- wiring views ---------------------------------------------------------
 
@@ -631,18 +658,18 @@ class ChatApp(App[None]):
     def console_service(self) -> ConsoleService:
         """The Loop Console's service, built once from the wiring (C8.5).
 
-        A view over the same substrate the chat surface writes through:
-        the registry, the extension surface's ledger and database, the
-        runtime's sandbox for the install gates. Built lazily so a
-        session that never opens the console pays nothing for it.
+        A view over the same substrate the chat surface writes through: the
+        registry, the extension surface's ledger and database, and the runtime's
+        sandbox for the install gates plus its weak-isolation opt-in (#313). Built
+        lazily, so a session that never opens the console pays nothing for it.
         """
         if self._console is None:
             self._console = ConsoleService(
-                ledger=self._wiring.ledger,
-                db=self._wiring.db,
+                ledger=self._wiring.ledger, db=self._wiring.db,
                 home=self._wiring.home,
                 permission_mode=self._wiring.permission_mode,
                 sandbox=self._wiring.sandbox,
+                allow_weak_isolation=self._wiring.allow_weak_isolation,
             )
         return self._console
 
@@ -716,33 +743,46 @@ class ChatApp(App[None]):
         ``push_screen`` with a dismissal callback resolves an ordinary
         future the dispatch coroutine awaits — ``push_screen_wait``
         itself would refuse to run outside a worker. The args reach the
-        modal through the ledger's own redaction vocabulary (never the
-        raw values), the same rule the TOOL_CALL rows follow. A
-        shutdown-cancelled turn unwinds through this await into the
-        door's shielded FAILED row.
+        modal as the full non-secret rendering — shown locally only,
+        secret-named keys masked, nothing persisted (issue #314); the
+        ledger's TOOL_CALL rows stay redacted. A shutdown-cancelled turn
+        unwinds through this await into the door's shielded FAILED row.
         """
-        from paa.coder.journal import args_preview_redacted
+        from paa.coder.journal import args_for_display
         from paa.tui.chat.screens import ToolConfirmModal
 
         loop = asyncio.get_running_loop()
         answer: asyncio.Future[bool] = loop.create_future()
+        self._pending_confirm_futures.add(answer)
 
         def _answer(value: bool | None) -> None:
             if not answer.done():
                 answer.set_result(bool(value))
 
-        self.push_screen(
-            ToolConfirmModal(
-                tool=tool,
-                reason=reason,
-                args_preview=args_preview_redacted(tool, args),
-            ),
-            callback=_answer,
-        )
-        return await answer
+        try:
+            self.push_screen(
+                ToolConfirmModal(
+                    tool=tool,
+                    reason=reason,
+                    args_preview=args_for_display(tool, args),
+                    on_unmount=lambda: _answer(False),
+                ),
+                callback=_answer,
+            )
+            return await answer
+        finally:
+            self._pending_confirm_futures.discard(answer)
+
+    def _resolve_pending_confirms(self) -> None:
+        """Deny any tool-confirm futures still awaiting a dead screen (#429)."""
+        while self._pending_confirm_futures:
+            future = self._pending_confirm_futures.pop()
+            if not future.done():
+                future.set_result(False)
 
     async def on_unmount(self) -> None:
-        """Drain the detached turn before the app and its runtime are torn down."""
+        """Drain pending confirms and the detached turn before teardown."""
+        self._resolve_pending_confirms()
         await self._stop_turn()
         self._save_draft_now()
 
@@ -846,13 +886,6 @@ class ChatApp(App[None]):
             if transcript:
                 chat.stream.load_history(transcript)
             self._refresh_header()
-            # Issue #53: the declared default boots on the offline echo and used
-            # to say nothing about it. on_mount's own system_line would no-op
-            # (chat_screen is still None there), so the announcement lives here —
-            # the mount worker's reliable point, covering fresh and resumed boots
-            # alike. The guard reads the wiring's chat settings, not the seam.
-            if self._wiring.settings.model == "echo":
-                self.system_line(ECHO_NOTICE)
             self._restore_draft()
             chat.stream.scroll_to_end()
             chat.prompt.focus()
@@ -1080,8 +1113,8 @@ class ChatApp(App[None]):
             return
         if self._wiring.resilient.breaker_open:
             self.system_line(
-                "model circuit open — 3 consecutive failures reached. Next: "
-                "/doctor (resets it) or /model echo for the offline path."
+                "model calls are paused — 3 turns in a row failed. Next: "
+                "/doctor (resumes them) or /model echo for the offline path."
             )
             return
         stream = chat.stream
@@ -1111,10 +1144,7 @@ class ChatApp(App[None]):
             self._flush_stream()
             chat.stream.mark_cancelled()
             chat.status_line.clear()
-            self.system_line(
-                "⏹ stopped — CHAT_TURN_CANCELLED recorded in the ledger; the "
-                "partial reply is attested there, not lost"
-            )
+            self.system_line("⏹ turn stopped — the partial reply was saved")
             self.journal.log("chat.turn_cancelled", session_id=str(self._session_id))
             self._announce("turn stopped", "you cancelled this turn (Esc)")
             return
@@ -1138,16 +1168,6 @@ class ChatApp(App[None]):
                 self._session_name = result.session_name
                 self._session_name_source = NAME_SOURCE_MODEL
                 self._refresh_header()
-                self.system_line(
-                    f"session named '{result.session_name}' (auto) — a CHAT_"
-                    "SESSION_NAMED row; /rename to change it"
-                )
-            self.system_line(
-                f"recalled {len(result.recalled_fact_ids)} fact(s) · signals "
-                f"{len(result.signal_ids)} · budget {result.bundle_tokens}/"
-                f"{result.token_ceiling} tokens"
-                f"{tools_note(result.skill_calls, result.skill_outcomes, completed=True)}"
-            )
             # One ring row per dispatched tool call (issue #64: a turn that
             # used tools is visible in the journal, not only in the ledger
             # TOOL_CALL_* lineages) — the same shape the plain loop journals.
@@ -1283,8 +1303,8 @@ class ChatApp(App[None]):
             # The breaker counts failures inside the seam; mirror its state.
             self.system_line(
                 "model failures so far: "
-                f"{self._wiring.resilient.consecutive_failures} (circuit opens at "
-                "3) — /doctor resets it"
+                f"{self._wiring.resilient.consecutive_failures} (model calls pause "
+                "at 3) — /doctor resumes them"
             )
 
     def report_operation_error(
@@ -1456,7 +1476,8 @@ class ChatApp(App[None]):
         command = parts[0].lower()
         argument = parts[1].strip() if len(parts) > 1 else ""
         self.journal.log("ui.slash", command=command, argument=argument)
-        spec = _COMMANDS_BY_NAME.get(command)
+        canonical = resolve_command(command, Surface.CHAT)
+        spec = _COMMANDS_BY_NAME.get(f"/{canonical}") if canonical is not None else None
         if spec is None:
             self.system_line(
                 f"unknown command '{command}' — not in the slash set. Type /help "
@@ -1482,6 +1503,49 @@ class ChatApp(App[None]):
             "fork — not yet in this build: the chat service has no fork API "
             "(sessions are ledger lineages; forking needs a lineage-copy "
             "primitive). Next: /new starts a fresh session."
+        )
+
+    async def show_open_tasks(self) -> None:
+        """``/tasks`` — the open tasks on the substrate's ledger (#307).
+
+        The issue's user-visible problem was that an operator had to know a
+        correlation id before they could see anything; this lists the open
+        set in the stream — id, phase, goal — so the id to act on is right
+        there. Same read model ``GET /tasks`` serves, one command.
+        """
+        tasks = await self._wiring.open_tasks()
+        if not tasks:
+            self.system_line("no open tasks — the ledger's open set is empty.")
+            return
+        lines = [
+            f"▸ {task.correlation_id[:12]}…  {task.phase}  "
+            f"{truncate_cells(task.goal, 60)}"
+            + (f"  · requester {task.requester}" if task.requester else "")
+            for task in tasks
+        ]
+        self.system_line("open tasks — newest first:\n" + "\n".join(lines))
+
+    async def show_open_gates(self) -> None:
+        """``/gates`` — the questions waiting for a human, longest first (#307).
+
+        Same read model as ``GET /gates``: the gate's id, the role that
+        asked, the question itself and how long it has waited, so the
+        operator reads the question before deciding — not just an id with
+        an age.
+        """
+        gates = await self._wiring.open_gates()
+        if not gates:
+            self.system_line(
+                "no gates waiting — nothing is parked on a human question."
+            )
+            return
+        lines = [
+            f"▸ {gate.correlation_id[:12]}…  {gate.role}: "
+            f"{truncate_cells(gate.question, 60)}  · waiting {fmt_age(gate.age_seconds)}"
+            for gate in gates
+        ]
+        self.system_line(
+            "open gates — longest-waiting first:\n" + "\n".join(lines)
         )
 
     def toggle_compact(self) -> None:
@@ -2134,14 +2198,19 @@ class ChatApp(App[None]):
         self.theme = HC_THEME_NAME if self.theme == CHAT_THEME_NAME else CHAT_THEME_NAME
 
     def action_escape(self) -> None:
-        """Esc: stop the streaming turn, else climb back toward the chat."""
+        """Esc: close an open modal, else stop the streaming turn, else go back.
+
+        The app binding carries no ``priority``, so a modal with its own Esc
+        binding answers first and dismisses with its own result (#391's
+        rule); this branch is the fallback for a modal without one.
+        """
+        if isinstance(self.screen, ModalScreen):
+            self.screen.dismiss(None)
+            return
         if self._turn_task is not None and not self._turn_task.done():
             self._turn_task.cancel()
             return
-        if isinstance(self.screen, ModalScreen):
-            self.pop_screen()
-        else:
-            self.back_to_chat()
+        self.back_to_chat()
 
     async def action_quit(self) -> None:
         """Stop and await an active turn before closing the runtime."""
