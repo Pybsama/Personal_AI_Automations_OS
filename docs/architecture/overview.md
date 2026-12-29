@@ -198,8 +198,6 @@ These are deliberate, documented, and cited in source:
 | Idempotency key includes `attempt` + `discriminator` | ADR-0008, `src/paa/ledger/events.py:104` | Retries must be possible |
 | Head projection replaces partial recovery index | ADR-0010, `ledger/store.py:48` | Partial index never shrinks |
 | `EXECUTION_COMPLETED` is per-step, not terminal | ADR-0010, `core/types.py:273` | Treating it as terminal skips remaining steps |
-| Optional router; bypassed when a target agent is named | ADR-0011, `src/paa/agents/reasoning.py:323` | Explicit user direction |
-| Peak RSS, not ∫Memory·dt | ADR-0009, `config.py:516` | The RFC's rule is dimensionally wrong |
 | Optional router; bypassed when a target agent is named | ADR-0011, `src/paa/agents/reasoning.py:424` | Explicit user direction |
 | Peak RSS, not ∫Memory·dt | ADR-0009, `config.py:515` | The RFC's rule is dimensionally wrong |
 | 18 memory domains over 6 mechanisms | ADR-0014, `memory/domains.py:79` | Most RFC rows differ only by label |

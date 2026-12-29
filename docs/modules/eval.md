@@ -51,7 +51,7 @@ The registry ships one real row beside the fakes: `claude-code`, the Claude Code
 
 Registration validates all four (`__post_init__`, `src/paa/evals/harnesses.py:260`): a free-form tier, a tier contradicting the mediation, a malformed range, a non-name allowlist entry, and a reserved child-env key are each refused by name. The reserved set is the sandbox's own `RESERVED_CHILD_ENV` (`src/paa/sandbox/base.py:679`, promoted in T-006 so every allowlist door shares one canonical set) — the same set the `paa observe --env` door refuses through its alias (`src/paa/cli/observe.py:48`).
 
-**The launcher.** The command factory (`_claude_command`, `src/paa/evals/harnesses.py:504`) resolves the vendor binary — `PAA_EVAL_HARNESS_BIN` must be an existing file, else the operator PATH is asked (`_resolve_harness_bin`, `src/paa/evals/harnesses.py:472`) — and refuses by name when nothing resolves. The argv runs the repository data script beside the fakes (`_harness_script`, `src/paa/evals/harnesses.py:383`), which in order (`evals/harnesses/claude_code.py:265`):
+**The launcher.** The command factory (`_claude_command`, `src/paa/evals/harnesses.py:504`) resolves the vendor binary — `PAA_EVAL_HARNESS_BIN` must be an existing file, else the operator PATH is asked (`_resolve_harness_bin`, `src/paa/evals/harnesses.py:472`) — and refuses by name when nothing resolves. The argv runs the repository data script beside the fakes (`_harness_script`, `src/paa/evals/harnesses.py:383`), which in order (`evals/harnesses/claude_code.py:252`):
 
 1. resolves the binary; absent → exit 2;
 2. refuses (exit 1) outside a recorded run — `PAA_RECORD_RUN_DIR` is what the eval runner and `paa record` provide;

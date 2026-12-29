@@ -47,7 +47,7 @@ Supporting files — read substantially (the sections bearing on queue/cold-lake
 
 ## Execution paths traced
 
-1. **Enqueue → claim → ack/nack (SQLite)**: `enqueue` (src/paa/storage/queue/sqlite_backend.py:192-250) → `claim` selects `status='ready'` and marks claimed inside `Database.transaction()` (asyncio lock + `BEGIN IMMEDIATE`, database.py:456-464) → `ack` retires from `'ready'`/`'claimed'` (:334-352) → `nack` bumps attempts and dead-letters at ceiling in one transaction (:354-413).
+1. **Enqueue → claim → ack/nack (SQLite)**: `enqueue` (src/paa/storage/queue/sqlite_backend.py:193-193) → `claim` selects `status='ready'` and marks claimed inside `Database.transaction()` (asyncio lock + `BEGIN IMMEDIATE`, database.py:456-464) → `ack` retires from `'ready'`/`'claimed'` (:334-352) → `nack` bumps attempts and dead-letters at ceiling in one transaction (:354-413).
 2. **Crash-recovery path**: `reclaim_expired` (:341-381) moves lapsed claims to ready (attempts+1) or dead-letters them — then searched the whole tree for production callers: **none** (only tests). Daemon loops (daemon.py:96-99), orchestrator boot sweep (recovery.py:1043-1082) and `_requeue` (:1401+) never invoke it.
 3. **Daemon dispatch loop**: claim ORCHESTRATOR_CORE → `runtime.run(cid)` → ack, or `except Exception` → nack (daemon.py:164-197). Cancellation (`stop()` at daemon.py:106-115) skips both — stranded claim.
 4. **Allocator path**: claim WORKERS_ALLOC → ledger append → notify enqueue → ack; notify-failure path deliberately leaves the message unacked and relies on "one reclaim cycle" (allocator.py:351-363) — a cycle nothing runs.

@@ -13,8 +13,6 @@ that change `PAA_HOME` must call `reset_settings_cache()` (`config.py:1613`).
 ## Two-layer .env reading
 
 `.env` is read by **two** layers:
-1. **pydantic-settings** for `PAA_*` settings fields (`config.py:427`).
-2. **`dotenv_value(name)`** (`config.py:1767`) for variables that are *not*
 1. **pydantic-settings** for `PAA_*` settings fields (`config.py:267`).
 2. **`dotenv_value(name)`** (`config.py:1677`) for variables that are *not*
    settings fields — chiefly each provider's API key, named per registry row
@@ -306,7 +304,6 @@ Provider `api_key_env` tuples are defined per row in `registry.py:_SPECS`
 
 ## Validation
 
-- `SettingsConfigDict(validate_default=True)` (`config.py:1356`) — defaults are
   validated too.
 - `extra="ignore"` — unknown `PAA_*` fields are ignored, not errors
   (`config.py:1345-1354`).
