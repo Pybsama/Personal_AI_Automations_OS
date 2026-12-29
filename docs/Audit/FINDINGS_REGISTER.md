@@ -129,7 +129,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-17-05 | Medium | correctness / operations | cli/main.py serve + daemon.py | src/paa/cli/main.py:1320-1341 (serve: settings → bind → build → `daemon.start()` → | confirmed | not individually verified | OPEN |
 | F-18-03 | Medium | security / ux | paa.tui.chat.screens / paa.tui.chat.cons | src/paa/tui/chat/screens.py:1485 (`await self.service.install(skill, allow_unver | confirmed | not individually verified | OPEN |
 | F-18-04 | Medium | security | paa.tui.chat.plain | src/paa/tui/chat/plain.py:330-341 (`sink` -> `self._write_raw(sanitize(delta))`  | confirmed | not individually verified | OPEN |
-| F-18-05 | Medium | consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:777-832 (`switch_session` clears the stream without chec | confirmed | not individually verified | OPEN |
+| F-18-05 | Medium | consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:782-837 (`switch_session` clears the stream without chec | confirmed | not individually verified | OPEN |
 | F-18-06 | Medium | performance | paa.tui.chat.screens | src/paa/tui/chat/screens.py:449-452 (`on_input_changed` -> `run_worker(self.refr | confirmed | not individually verified | OPEN |
 | F-18-07 (merged alias — see canonical) | Medium | performance | paa.chat.service / paa.chat.session | src/paa/chat/service.py:279 (`await self.resume_session(session_id)` at the top  | confirmed | not individually verified | OPEN |
 | F-18-08 | Medium | correctness / policy | paa.chat.loop | src/paa/chat/loop.py:757 (`del role, budget` — `facade.think(prompt, budget=faca | confirmed | not individually verified | OPEN |
@@ -265,7 +265,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-15-12 | Low | consistency / wire parity | pipelines.rpc_host | src/paa/pipelines/rpc_host.py:1104-1111 (returns `{"status", "summary", "metrics | confirmed | not individually verified | OPEN |
 | F-15-13 | Low | testing | pipelines.conformance | src/paa/pipelines/conformance.py:148-164 (`_ScriptedModel`), :726-731 (`_FakeAge | confirmed | not individually verified | OPEN |
 | F-15-14 | Low | correctness / manifest contract | pipelines.registry | src/paa/pipelines/registry.py:294-304 (only `run.resume` is read/validated; `com | confirmed | not individually verified | OPEN |
-| F-16-05 | Low | ux / correctness | cli/coder.py | src/paa/cli/coder.py:246-259 (result printed; only `except PaaError` ⇒ `Exit(1)` | confirmed | not individually verified | OPEN |
+| F-16-05 | Low | ux / correctness | cli/coder.py | src/paa/cli/coder.py:280-293 (result printed; only `except PaaError` ⇒ `Exit(1)` | confirmed | not individually verified | OPEN |
 | F-16-06 | Low | consistency | coder/loop.py, coder/pipeline.py, coder/ | src/paa/coder/loop.py:170-176 and src/paa/coder/pipeline.py:283-289 (both discar | confirmed | not individually verified | OPEN |
 | F-16-07 | Low | consistency | coder/agent.py, core/types.py, ledger/re | src/paa/core/types.py:252-257 (event types); src/paa/coder/loop.py:854-855 ("Ses | confirmed | not individually verified | OPEN |
 | F-16-08 | Low | reliability / ux | coder/loop.py, coder/pipeline.py, cli/co | src/paa/coder/loop.py:262-263 (`await self._journal.before(journal_ctx)` sits be | likely | not individually verified | OPEN |
@@ -282,18 +282,18 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-17-17 | Low | correctness | cli/init_wizard.py | src/paa/cli/init_wizard.py:348-349 (`from_environment = os.environ.get(entry.key | suspected | not individually verified | OPEN |
 | F-18-09 | Low | consistency | paa.chat.context_bundle | src/paa/chat/context_bundle.py:411-413 (`floorless = gatherer_settings.model_cop | confirmed | not individually verified | OPEN |
 | F-18-11 | Low | correctness / docs | paa.tui.dispatcher / runner | src/paa/tui/dispatcher.py:107-113 (`--note=`/`--note ` tokens are parsed then `p | confirmed | not individually verified | OPEN |
-| F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:1002-1005 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
-| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2150-2153 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
+| F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:1007-1010 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
+| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2181-2184 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
 | F-18-15 | Low | ux / continuity | paa.chat.loop / paa.tui.chat.app | src/paa/chat/loop.py:1094-1098 (remember runs only after think completes — a can | confirmed | not individually verified | OPEN |
-| F-18-16 | Low | ux | paa.tui.chat.app | src/paa/tui/chat/app.py:517-532 (`iter_by_channel(CHAT_CHANNEL, newest_first=Tru | confirmed | not individually verified | OPEN |
+| F-18-16 | Low | ux | paa.tui.chat.app | src/paa/tui/chat/app.py:522-537 (`iter_by_channel(CHAT_CHANNEL, newest_first=Tru | confirmed | not individually verified | OPEN |
 | F-18-17 | Low | correctness | paa.chat.loop | `src/paa/chat/loop.py:1140-1148` (each skill result is appended and the accumulated tuple is rendered into the next prompt) | confirmed | superseded by current implementation | SUPERSEDED |
 | F-18-18 (merged alias — see canonical) | Low | performance | paa.tui.chat.app / widgets | src/paa/tui/chat/app.py:666-679 (`_stream_buf` is never cleared on flush; each f | confirmed | not individually verified | OPEN |
 | F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:759-763 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
-| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2150-2153 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
+| F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2181-2184 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
 | F-18-15 | Low | ux / continuity | paa.chat.loop / paa.tui.chat.app | src/paa/chat/loop.py:1142-1148 (remember runs only after think completes — a can | confirmed | not individually verified | OPEN |
-| F-18-16 | Low | ux | paa.tui.chat.app | src/paa/tui/chat/app.py:539-585 (`_scan_session_turns` walks `iter_by_channel(CHAT_CHA | confirmed | not individually verified | OPEN |
+| F-18-16 | Low | ux | paa.tui.chat.app | src/paa/tui/chat/app.py:544-590 (`_scan_session_turns` walks `iter_by_channel(CHAT_CHA | confirmed | not individually verified | OPEN |
 | F-18-17 | Low | correctness | paa.chat.loop | src/paa/chat/loop.py:1118-1132 (`skill_results=(result_text,)` each iteration —  | confirmed | not individually verified | OPEN |
-| F-18-18 (merged alias — see canonical) | Low | performance | paa.tui.chat.app / widgets | src/paa/tui/chat/app.py:791-817 (`_stream_buf` is never cleared on flush; each f | confirmed | not individually verified | OPEN |
+| F-18-18 (merged alias — see canonical) | Low | performance | paa.tui.chat.app / widgets | src/paa/tui/chat/app.py:796-822 (`_stream_buf` is never cleared on flush; each f | confirmed | not individually verified | OPEN |
 | F-18-19 | Low | ux | paa.tui.runner | src/paa/tui/runner.py:67-96 (`_gather_rows` catches Exception, logs `tui.rows_fa | confirmed | not individually verified | OPEN |
 | F-18-20 | Low | robustness | paa.chat.loop / service | src/paa/chat/service.py:276-277 (only an empty-check), src/paa/chat/loop.py:1276-1277 | confirmed | not individually verified | OPEN |
 | F-18-21 | Low | consistency | paa.tui.runner | src/paa/tui/runner.py:876 (`rt = await Runtime.build(run_recovery=False)`) | confirmed | not individually verified | OPEN |

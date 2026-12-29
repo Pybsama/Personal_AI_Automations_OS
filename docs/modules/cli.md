@@ -58,7 +58,7 @@ per-step session transcript), `--timeout <seconds>` (opt-in whole-call bound on
 every provider HTTP request; positive and finite, refused otherwise; overrides
 `PAA_MODELS__CALL_TIMEOUT_SECONDS` for this invocation). Confirm callback: `always_yes`
 under `--yes`, else `prompt_yes` (blocks on `input`; EOF → deny)
-(`cli/coder.py:306` — the callbacks at `:609`/`:615`).
+(`cli/coder.py:340` — the callbacks at `:609`/`:615`).
 
 ### `paa init` — the onboarding wizard (`init_wizard.py`)
 
@@ -93,8 +93,8 @@ and writes nothing (`cli/init_wizard.py:429`). Exit codes: 0 configured,
 
 - Invalid correlation id → `typer.Exit(1)` (`cli/main.py:1161`).
 - Task not awaiting gate → `PaaError` → printed red, exit 1 (`cli/main.py:583-585`).
-- `paa agent` `PaaError` → `[red]error:[/red]`, exit 1 (`cli/coder.py:437-445`).
-- Unknown mode → printed red, exit 1 (`cli/main.py:1226-1228`, `cli/coder.py:169-175`).
+- `paa agent` `PaaError` → `[red]error:[/red]`, exit 1 (`cli/coder.py:500-508`).
+- Unknown mode → printed red, exit 1 (`cli/main.py:1226-1228`, `cli/coder.py:176-182`).
 
 ## Modification impact
 

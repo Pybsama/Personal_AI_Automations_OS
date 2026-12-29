@@ -219,7 +219,7 @@ Registry cross-check (checklist item 2): 58 `EventType` members (`core/types.py:
 - Confidence: confirmed
 - Category: correctness
 - Component: ledger.recovery
-- Location: `src/paa/ledger/recovery.py:1926` (`"restored_step_index": min(projection.completed_steps, default=0)`); fold effect at `src/paa/ledger/replay.py:326-326` (keeps only steps `< restored_to`, resets `current_step_index`); the restored manifest is the **latest** checkpoint (`recovery.py:1025-1039`, `1326`), which may post-date some completed steps.
+- Location: `src/paa/ledger/recovery.py:1926` (`"restored_step_index": min(projection.completed_steps, default=0)`); fold effect at `src/paa/ledger/replay.py:326` (keeps only steps `< restored_to`, resets `current_step_index`); the restored manifest is the **latest** checkpoint (`recovery.py:1025-1039`, `1326`), which may post-date some completed steps.
 - Root cause: the rollback payload rewinds to the earliest completed step rather than the checkpoint's own step index, so completed steps whose effects are still present (checkpoint taken after them) are re-run; for non-file effects inside steps that means re-executing external actions — the thing replay must not do by default. D-6-style unknown-outcome reconciliation is applied to coder tool calls (`recovery.py:537-591`, `coder/agent.py:370-384`) but not to task-step redo.
 - Trigger: a drift rollback on a multi-step lineage with completed steps and a mid-plan checkpoint (dormant in production only because checkpointing is unwired, F-04-02).
 - Expected: resume from the checkpoint's step (the manifest's own position), redoing only work the restore actually erased.

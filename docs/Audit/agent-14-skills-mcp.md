@@ -246,7 +246,7 @@ Docs read: `docs/MCP_AND_PLUGINS.md` (structure + sections on policy/secrets/iso
 - Confidence: confirmed
 - Category: correctness
 - Component: skills/adapters/mcp + skills/registry
-- Location: src/paa/skills/adapters/mcp.py:1149-1155 (`_normalise_name` collapses case/space/punctuation); registry UNIQUE on `skill_name` (src/paa/skills/registry.py:11-17 docstring, enforced by schema) with upgrade-on-register (src/paa/skills/registry.py:264-264); multi-server activation chat/extensions.py:940-1038
+- Location: src/paa/skills/adapters/mcp.py:1149-1155 (`_normalise_name` collapses case/space/punctuation); registry UNIQUE on `skill_name` (src/paa/skills/registry.py:11-17 docstring, enforced by schema) with upgrade-on-register (src/paa/skills/registry.py:264); multi-server activation chat/extensions.py:940-1038
 - Location: src/paa/skills/adapters/mcp.py:959-963 (`_normalise_name` collapses case/space/punctuation); registry UNIQUE on `skill_name` (src/paa/skills/registry.py:11-19 docstring, enforced by schema) with rewrite-on-register (src/paa/skills/registry.py:229-245); multi-server activation chat/extensions.py:820-918
 - Root cause: every discovered MCP tool becomes a contract keyed on the normalised tool name; the registry allows exactly one live row per name. Two servers exposing `get-File` and `get_file` (or the same tool name at all) produce the same key; the second activation rewrites the first row in place (invocation carries the second server's command), and the first server's tool silently disappears from the catalogue.
 - Trigger: `install_mcp_server` for two servers whose tool names normalise to the same `SKILL_NAME_PATTERN` string.
