@@ -34,6 +34,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Fixed
 
+- `paa mcp serve`: an unauthenticated request no longer appends a `POLICY_BLOCKED` ledger row
+  per attempt. The first refusal of each `(method, reason)` pair on a connection is journaled,
+  repeats are counted in-process and logged (on the first repeat, then every 100th), and at most
+  16 distinct pairs are journaled per connection, so a token-probing loop cannot flood the ledger
+  (#346).
+
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
