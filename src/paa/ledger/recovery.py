@@ -544,7 +544,7 @@ _THREAD_EVENT_TYPES = frozenset(
         EventType.THREAD_CREATED,
         EventType.THREAD_SEGMENT_STARTED,
         EventType.THREAD_SEGMENT_ENDED,
-        EventType.THREAD_HARNESS_SWAPPED,
+        EventType.THREAD_HARNESS_SWAPPED, EventType.THREAD_LINKED_TO_TASK,
         EventType.MANDATE_GRANTED,
         EventType.MANDATE_REFUSED,
     }

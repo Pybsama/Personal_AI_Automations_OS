@@ -375,7 +375,7 @@ def apply_event(state: TaskProjection, event: LedgerEvent) -> TaskProjection:
             EventType.THREAD_CREATED
             | EventType.THREAD_SEGMENT_STARTED
             | EventType.THREAD_SEGMENT_ENDED
-            | EventType.THREAD_HARNESS_SWAPPED
+            | EventType.THREAD_HARNESS_SWAPPED | EventType.THREAD_LINKED_TO_TASK
         ):
             # W7 (C7.5, ADR-0046 pattern): thread control-plane events are
             # the audit record of the local-first control plane, not
@@ -548,7 +548,7 @@ _NO_PHASE_CHANGE = frozenset(
         EventType.THREAD_CREATED,
         EventType.THREAD_SEGMENT_STARTED,
         EventType.THREAD_SEGMENT_ENDED,
-        EventType.THREAD_HARNESS_SWAPPED,
+        EventType.THREAD_HARNESS_SWAPPED, EventType.THREAD_LINKED_TO_TASK,
         EventType.EXTENSION_INSTALLED,
         EventType.EXTENSION_REFUSED,
         EventType.EXTENSION_ACTIVATED,

@@ -22,6 +22,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa tui`: command errors are shown in the error colour without literal `[red]` tags, and a failed
   `drive` now shows its error (#118).
 
+### Added
+
+- Thread records carry an optional `parent_task_correlation_id`, and a delegated external subagent
+  opens (or reuses, one per task lineage and harness) a thread linked under its parent task: the
+  link is journaled as `THREAD_LINKED_TO_TASK` on both the thread's and the task's lineage, and the
+  child's `SUBAGENT_CHILD_STARTED` and terminal rows carry its `thread_id` when one was linked
+  (#300).
+
 ### Changed
 
 - The composition manager runs its independent delegations concurrently instead of one after

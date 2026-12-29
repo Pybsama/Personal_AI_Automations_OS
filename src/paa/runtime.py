@@ -1578,6 +1578,26 @@ class Runtime:
                 db, settings
             )
 
+            # The thread engine the orchestrator's delegation link runs over
+            # (#300) — the same construction the CLI's thread door builds
+            # (``paa.cli.thread._build_engine``: the ledger, the home, the
+            # sandbox), built here because this is the composition root: the
+            # one place the engine is handed in, so a run through the
+            # runtime's own door is a run whose delegated external children
+            # open or reuse a thread under the task lineage. The memory half
+            # is deliberately absent: it serves ``run_segment``'s context
+            # assembly, which the orchestrator never drives — it links
+            # threads, the CLI's door runs them — and the engine is
+            # stateless per call, so the engine a later ``paa thread run``
+            # builds over this same runtime loses nothing by the difference.
+            from paa.thread.engine import ThreadEngine
+
+            thread_engine = ThreadEngine(
+                ledger=ledger,
+                home=settings.home,
+                sandbox=sandbox,
+            )
+
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1596,6 +1616,7 @@ class Runtime:
                 tracer=tracer,
                 subagent_registry=specialist_rows,
                 package_trust_boundary=specialist_boundary,
+                thread_engine=thread_engine,
             )
 
             runtime = cls(

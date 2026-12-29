@@ -480,9 +480,10 @@ class EventType(str, enum.Enum):
     #     parent_task_id, child_task_id, manifest_id, manifest_version,
     #     binding_id, adapter_kind, granted_capabilities,
     #     delegated_write_domain_digest, manifest_digest, evidence_tier_cap,
-    #     bypass_paths, budget_reservation_key, timeout_s, started_at}
+    #     bypass_paths, budget_reservation_key, timeout_s, started_at,
+    #     thread_id?}
     #   SUBAGENT_CHILD_FINISHED         {…the STARTED identity keys…,
-    #     evidence_tier_achieved, result_digest?, transcript_digest?,
+    #     thread_id?, evidence_tier_achieved, result_digest?, transcript_digest?,
     #     record_run_dir?, record_bundle_digest?, worktree_before_digest?,
     #     worktree_after_digest?, bypass_paths, budget_authority, usage_note?,
     #     usage?, started_at, ended_at, timed_out, cancelled, exit_state, detail}
@@ -503,9 +504,18 @@ class EventType(str, enum.Enum):
     # recomputable from the registry's row). The terminal rows repeat the
     # STARTED identity keys and add budget_authority — the obligations'
     # spend_enforced_by (ADR-0060 §4) — usage_note when reported;
-    # usage? (T-307, INV-06 §(c)) — the typed attestation's verbatim
-    # rendering (prompt/completion/total tokens, None preserved per side,
-    # plus the reported/estimated/unavailable provenance label);
+    # thread_id? (#300) rides the STARTED row when the orchestrator opened
+    # or reused a ThreadEngine thread under the task lineage for that
+    # child, and every terminal row for that child repeats it: the link is
+    # one of the child's journaled facts, and the last row a reader
+    # replays must not silently drop it. Honest-absent when no thread was
+    # linked (no engine wired, or the link degraded — a refusal the engine
+    # raised is logged and the child runs unlinked, the pre-#300 shape),
+    # so a row written without the key replays unchanged (payload-only,
+    # no phase change); usage? (T-307, INV-06 §(c)) — the typed
+    # attestation's verbatim rendering (prompt/completion/total tokens,
+    # None preserved per side, plus the reported/estimated/unavailable
+    # provenance label);
     # transcript_digest? (C5, INV-07 Option A) and record_run_dir?/
     # record_bundle_digest? (T3) ride any result-bearing row — all
     # additive, honest-absent.
@@ -567,13 +577,13 @@ class EventType(str, enum.Enum):
     # THREAD_SEGMENT_ENDED carries the harness's own fate (exit_code,
     # timed_out, duration_ms), the reason vocabulary {completed,
     # interrupted}, and `record_run_dir` — the recorder's run directory
-    # when the stint ran under `paa thread run --record`, None for a
-    # plainly contained stint; the two containment stories are named,
-    # never collapsed.
+    # when the stint ran under `paa thread run --record`, None for a plainly
+    # contained stint; the two containment stories are named, never collapsed.
     THREAD_CREATED = "THREAD_CREATED"
     THREAD_SEGMENT_STARTED = "THREAD_SEGMENT_STARTED"
     THREAD_SEGMENT_ENDED = "THREAD_SEGMENT_ENDED"
     THREAD_HARNESS_SWAPPED = "THREAD_HARNESS_SWAPPED"
+    THREAD_LINKED_TO_TASK = "THREAD_LINKED_TO_TASK"
 
     # -- ambient intake (ADR-0061) -----------------------------------------
     # The ambient layer — schedules, channel messages, file/git watchers — is
