@@ -491,6 +491,30 @@ _OPENCODE = SubagentManifest(
     spend_cap="provider-enforced: PAA sees no token counts from the CLI (ADR-0060 §4)",
 )
 
+_OPENCODE_ACP = SubagentManifest(
+    id="opencode-acp",
+    version="1",
+    capabilities=frozenset({"refactor", "test-fix"}),
+    harness_kind="acp",
+    mediation_mode="mediated",
+    evidence_tier="T1",
+    resume="vendor-session",
+    write_scope=frozenset({"workspace"}),
+    env_allowlist=frozenset(),
+    known_bypass_paths=frozenset(
+        {
+            "native shell tool executes host commands the recorder does not see",
+            "network egress: the configured provider API and any URL a tool "
+            "fetches leave unmediated",
+            "package managers reachable through the native shell (npm, pip)",
+        }
+    ),
+    expertise="labelled",
+    binding_id="opencode-acp",
+    wall_clock_limit_s=1800,
+    spend_cap="provider-enforced: PAA sees no token counts from the CLI (ADR-0060 §4)",
+)
+
 _SHIPPED_ROWS: tuple[SubagentManifest, ...] = (
     _WORKER,
     _CODING_SPECIALIST,
@@ -499,4 +523,5 @@ _SHIPPED_ROWS: tuple[SubagentManifest, ...] = (
     _CLAUDE_CODE,
     _CODEX,
     _OPENCODE,
+    _OPENCODE_ACP,
 )
