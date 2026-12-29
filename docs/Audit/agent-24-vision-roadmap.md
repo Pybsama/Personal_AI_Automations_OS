@@ -172,11 +172,11 @@ beyond existence.
 - Confidence: confirmed
 - Category: docs
 - Component: README.md
-- Location: `README.md:263` ("No ACP server or client exists … ACP v1 is planned for W7"), `README.md:274` ("the ACP server once listed here was never built and remains planned (W7, SPEC 2 §6)"), `README.md:276` ("build ACP v1 (none exists today to harden…)"), `README.md:265` ("Evaluation … is planned"), `README.md:335` (CLI list missing shipped commands)
+- Location: `README.md:263` ("No ACP server or client exists … ACP v1 is planned for W7"), `README.md:274` ("the ACP server once listed here was never built and remains planned (W7, SPEC 2 §6)"), `README.md:276` ("build ACP v1 (none exists today to harden…)"), `README.md:265` ("Evaluation … is planned"), `README.md:338` (CLI list missing shipped commands)
 - Root cause: The README truth pass was written during W4 (before W7 landed) and the W7 wave-close did not flip the README rows it satisfied (SPEC 2 §9 rule 1 violation — same class as F-24-01/02).
 - Trigger: Comparing README claims to the tree.
 - Expected: README status sections reflect `src/paa/acp/` (server 490 + client 666 LOC, ADR-0053, ~85 test functions) and the shipped eval harness (`src/paa/evals/`, `paa eval`).
-- Actual: README still says ACP does not exist and evaluation "is planned", while `paa eval run`, `paa acp serve/client`, `paa record`, `paa attest build`, `paa verify`, `paa observe`, `paa thread`, `paa pipeline`, `paa init` and `paa rollback` are all registered (`src/paa/cli/main.py:478-2408`). The CLI enumeration at README.md:335 lists 11 commands while the quick start (README.md:49-67) names several of the missing ones — the README contradicts itself.
+- Actual: README still says ACP does not exist and evaluation "is planned", while `paa eval run`, `paa acp serve/client`, `paa record`, `paa attest build`, `paa verify`, `paa observe`, `paa thread`, `paa pipeline`, `paa init` and `paa rollback` are all registered (`src/paa/cli/main.py:478-2408`). The CLI enumeration at README.md:338 lists 11 commands while the quick start (README.md:49-67) names several of the missing ones — the README contradicts itself.
 - Impact: Under-claiming is safer than over-claiming, but the build-status table has no rows for the W7/W9 subsystems at all, so a reader cannot see the project's newest (and most differentiating) surfaces are built and tested.
 - Recommended fix: Add Build-status rows for ACP v1, recorder, attest, observe, thread, evals, effects/rollback; refresh the CLI list.
 - Missing test: Extend the conventions suite to assert every registered typer app appears in the README CLI list.
@@ -480,7 +480,7 @@ beyond existence.
    for a real person.
 5. **Cross-references verified with independent evidence:** effect registry v1
    implemented (ADR-0054 + tests) — confirmed; pipelines composition door stub
-   workers (agent-15 F-15-01) — confirmed at `compose.py:924-951`; workspace
+   workers (agent-15 F-15-01) — confirmed at `compose.py:948-975`; workspace
    snapshotter never wired (agent-04/21) — confirmed at `runtime.py:719-724` +
    `recovery.py:988-997`; allocator producer absent (agent-08) — confirmed
    (`allocator.py:270` sole claim site, no enqueue site); usage accounting dead-end

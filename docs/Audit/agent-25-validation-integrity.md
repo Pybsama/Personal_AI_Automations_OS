@@ -70,7 +70,6 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
    (`src/paa/validation/engine.py:228-259`); empty-artifact → FAIL verified (`src/paa/validation/engine.py:263-264`).
 2. **Critic consumption** (`reasoning.py:310-321 _deterministic`): catches any engine exception
    and fails closed (`FAIL_REJECT_RETRY`); model verdict can only downgrade (order verified at
-3. **Execute → critique → commit ordering** (`pipelines/builtin.py:806-914`): the worker applies
    `reasoning.py:225-237`).
 3. **Execute → critique → commit ordering** (`pipelines/builtin.py:1071-1179`): the worker applies
    patches to the real workspace *during* execution via the coder write tools

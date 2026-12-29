@@ -43,11 +43,9 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 ### `orchestrator.py` — Chief Orchestrator
 `run(cid)` projects the lineage; if terminal, returns immediately
 (`src/paa/agents/orchestrator.py:428`). Phases:
-- `_hydrate` (`src/paa/pipelines/builtin.py:883`) — context builder; parks on
-  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:842`).
-- `_plan` (`src/paa/pipelines/builtin.py:959`) — planner; SIMPLE bypasses model
-  (`src/paa/pipelines/builtin.py:965`); validates `max_plan_nodes()`
-(`src/paa/agents/orchestrator.py:447`). Phases:
+  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:1107`).
+  (`src/paa/pipelines/builtin.py:1230`); validates `max_plan_nodes()`
+(`src/paa/agents/orchestrator.py:476`). Phases:
 - `_hydrate` (`src/paa/pipelines/builtin.py:1177`) — context builder; parks on
   `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:1107`).
 - `_plan` (`src/paa/pipelines/builtin.py:1253`) — planner; SIMPLE bypasses model
@@ -58,11 +56,11 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
   `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:959`).
 - `_execute_steps` (`src/paa/pipelines/builtin.py:1287`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
-  (default 2, `src/paa/agents/orchestrator.py:198`). The worker runs an unnamed
+  (default 2, `src/paa/agents/orchestrator.py:200`). The worker runs an unnamed
   step; a step naming an agent dispatches through the host's delegation
   mediation (`call_step_agent`, `src/paa/pipelines/builtin.py:622`).
-  (default 2, `src/paa/agents/orchestrator.py:198`).
-- `_commit` (`src/paa/pipelines/builtin.py:702`) — `MUTATION_COMMITTED` (terminal).
+  (default 2, `src/paa/agents/orchestrator.py:200`).
+- `commit` (`src/paa/pipelines/builtin.py:977`) — `MUTATION_COMMITTED` (terminal).
 
 `mediate_delegation()` (`src/paa/agents/orchestrator.py:582`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:798`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:887`) runs
 recovery.
@@ -129,7 +127,6 @@ before each execution step (`builtin.py:1338`). Both use
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:956`, `:1013`, `:1055`, `:1144`, `:1202` |
 | `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:892`, `:1221`, `:1278`, `:1358`, `:1447`, `:1505` |
 | `WorkerCell` → mediator | `delegate()` for declared subtasks | The producer that makes the machinery reachable from a wired run (#402) | `reasoning.py:699` |
 | `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |

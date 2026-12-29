@@ -83,9 +83,8 @@ flowchart TD
 
 | Component | Responsibility | Entry point | Key dependencies | Consumers | State / side effects |
 |---|---|---|---|---|---|
-| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:220`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:1010`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:803`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
 | `Runtime` (`runtime.py:550`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1427`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
-| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:220`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
+| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:222`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
 | `LedgerStore` (`ledger/store.py:108`) | Append-only event log; idempotency, state_version, hash chain, head projection | `LedgerStore.append()` (`ledger/store.py:145`) | `Database` | Orchestrator, recovery, replay, API (`/ledger/{id}`), CLI (`paa ledger`) | Appends rows to `system_state_ledger`; updates `system_state_correlation_head` |
 | `Database` (`storage/relational/database.py:111`) | Async SQLite access layer; single writer + read pool; WAL | `Database.connect()` (`storage/relational/database.py:168`) | `aiosqlite`, `sqlite3` | Nearly every storage-writing/reading module | Creates/mutates `paa.db`; applies schema on connect |
 | `StrategicPlanner` (`agents/reasoning.py:109`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:125`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
@@ -115,13 +114,13 @@ flowchart TD
 ```
 CLI `paa submit` (cli/main.py:244)
   → Runtime.submit() (runtime.py:737)
-    → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:429)
+    → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:454)
       → LedgerStore.append(TASK_REQUESTED) (ledger/store.py:145)
       → LedgerStore.append(TASK_QUEUED)
       → queue.enqueue(StreamName.ORCHESTRATOR_CORE) (src/paa/agents/orchestrator.py:399)
 CLI `paa run <id>` / daemon dispatch / API `?run=true`
   → Runtime.run() (runtime.py:883)
-    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:625)
+    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:808)
       → project(ledger, cid) (ledger/replay.py:607)
   → Runtime.run() (runtime.py:858)
     → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:582)

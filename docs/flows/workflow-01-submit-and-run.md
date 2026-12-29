@@ -23,7 +23,7 @@ to `MUTATION_COMMITTED`. All paths verified against `src/paa/agents/orchestrator
 3. Emit `TASK_REQUESTED` (`emit()`, `src/paa/agents/orchestrator.py:277`) → `LedgerStore.append()`
    (`ledger/store.py:143`) → row in `system_state_ledger`, head projection upserted.
 4. Apply backpressure (`_apply_backpressure()` — may degrade modality if queue
-   deep, `src/paa/agents/orchestrator.py:421`; `backpressure.py:77`).
+   deep, `src/paa/agents/orchestrator.py:436`; `backpressure.py:77`).
 5. Emit `TASK_QUEUED`.
 6. If queue configured: `queue.enqueue(StreamName.ORCHESTRATOR_CORE,
    {correlation_id, goal})` (`src/paa/agents/orchestrator.py:349`) → `queue_messages`.

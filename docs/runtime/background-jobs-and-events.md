@@ -109,7 +109,7 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 - Task status = replayed `TaskProjection.phase` (`TaskPhase`, `ledger/replay.py:35`).
 - `attempts` incremented on each `EXECUTION_STARTED` (`ledger/replay.py:284`).
 - Per-step retry budget `max_step_retries` (default 2) in
-  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:1033`): the loop
+  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:1337`): the loop
   resumes from the replayed `TaskProjection.step_attempts` (folded from the
   step-scoped rows), so a crash mid-step never reuses an attempt's idempotency
   key; a step whose budget was already spent fails on resume (#323).
@@ -136,10 +136,6 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 
 | Failure | Handling |
 |---|---|
-| Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:176`) |
-| Task run exception | Logged, message nacked (redelivery) (`daemon.py:250`) |
-| Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:468`) |
-| Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:813`) |
 | Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:164`) |
 | Task run exception | Logged, message nacked (redelivery) (`daemon.py:232`) |
 | Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:1078`) |

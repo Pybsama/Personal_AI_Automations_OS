@@ -184,10 +184,10 @@ Effort: 1 day.
 | `src/paa/acp/server.py:286` | session/cancel racing the prompt task's first step leaves the session/prompt request unanswered forever | - |
 | `src/paa/docssite/links.py:601` | markdown link to an absolute or root-escaping destination crashes the render with unhandled ValueError (and diverges from the markdown-li... | - |
 | `src/paa/improvement/meta.py:66` | incremental prototype update is not a running mean; diverges from `fit()` on identical data | - |
-| `src/paa/pipelines/registry.py:497` | `_scan_installed` silently collapses multiple installed versions; lexicographic sort can register the OLDER one | - |
+| `src/paa/pipelines/registry.py:479` | `_scan_installed` silently collapses multiple installed versions; lexicographic sort can register the OLDER one | - |
 | `src/paa/runtime.py:277` | `Runtime.close()` never releases the model layer's HTTP sessions: `EscalatingModelRouter` has no `aclose`, so the teardown entry is a per... | - |
 
-1. `src/paa/pipelines/registry.py:497` - register all installed versions or select by explicit rule
+1. `src/paa/pipelines/registry.py:479` - register all installed versions or select by explicit rule
    (highest semver). Test: two installed versions.
 2. `acp/server.py:286` - answer the session/prompt request when cancel races the first
    step. Test: cancel before first step.

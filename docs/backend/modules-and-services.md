@@ -128,7 +128,7 @@ boots recovery (`boot`).
 - The pipeline's `_execute_steps` retries each step up to `max_step_retries`
   (default 2) (`src/paa/pipelines/builtin.py:1071`).
 - Delegation graph enforces depth/cycle/node bounds per correlation
-  (`src/paa/agents/orchestrator.py:578`, `delegation.py:87`).
+  (`src/paa/agents/orchestrator.py:593`, `delegation.py:87`).
 
 **Failure behavior:** `PaaError` during execution → `EXECUTION_FAILED` event,
 then re-project (`src/paa/agents/orchestrator.py:468`).
