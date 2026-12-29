@@ -38,6 +38,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from tests.ci.test_workflow_shape import TRUSTED_WF
 
 STEP_PROBE = "probe the delivery (artifact present? run honest?)"
@@ -99,6 +101,12 @@ def _write_stub_curl(bin_dir: Path, calls: Path) -> None:
         '  n=$(( $(grep -c . "$out" 2>/dev/null) + 1 ))\n'
         '  cp "$pay" "$(dirname "$out")/payload-$n.json"\n'
         "fi\n"
+        'if [ -n "${CURL_STUB_STDERR:-}" ]; then\n'
+        '  printf "%s\n" "$CURL_STUB_STDERR" >&2\n'
+        'fi\n'
+        'if [ "${CURL_STUB_EXIT:-0}" -ne 0 ]; then\n'
+        '  exit "$CURL_STUB_EXIT"\n'
+        'fi\n'
         'resp="$(dirname "$out")/response.json"\n'
         'if [ -f "$resp" ]; then\n'
         '  cat "$resp"\n'
@@ -163,7 +171,13 @@ def _run_step(
 class TestTheDeliveryProbe:
     """The probe names the delivery's state from the artifact index."""
 
-    def _probe(self, tmp_path: Path, conclusion: str, artifacts_json: str):
+    def _probe(
+        self,
+        tmp_path: Path,
+        conclusion: str,
+        artifacts_json: str,
+        **extra_env: str,
+    ):
         return _run_step(
             STEP_PROBE,
             tmp_path,
@@ -171,6 +185,7 @@ class TestTheDeliveryProbe:
             GITHUB_TOKEN="t",
             RUN_ID="12345",
             RUN_CONCLUSION=conclusion,
+            **extra_env,
         )[0]
 
     def test_a_completed_run_with_the_artifact_probes_artifact(self, tmp_path):
@@ -206,6 +221,67 @@ class TestTheDeliveryProbe:
         )
         assert proc.returncode == 0
         assert "verdict=absent-honest" in proc.output_text
+
+    @pytest.mark.parametrize("http_status", [403, 404, 429, 500])
+    def test_http_api_error_fails_closed_as_absent_broken(
+        self, tmp_path: Path, http_status: int
+    ):
+        proc = self._probe(
+            tmp_path,
+            "success",
+            json.dumps({"message": f"HTTP {http_status}"}),
+            CURL_STUB_EXIT="22",
+            CURL_STUB_STDERR=f"curl: (22) The requested URL returned error: {http_status}",
+        )
+        assert proc.returncode == 0
+        assert "verdict=absent-broken" in proc.output_text
+        assert "verdict=absent-honest" not in proc.output_text
+        calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+        assert "-sS" in calls
+        assert "-f" in calls
+        assert "curl exit 22" in proc.stdout
+        assert "artifact-index API request failed" in proc.stdout
+        summary = (tmp_path / "step-summary.md").read_text(encoding="utf-8")
+        assert "refused: artifact-index API request failed (curl exit 22)" in summary
+        assert "probe_error=artifact-index API request failed (curl exit 22)" in proc.output_text
+
+    def test_transport_error_fails_closed_as_absent_broken(self, tmp_path: Path):
+        proc = self._probe(
+            tmp_path,
+            "success",
+            "",
+            CURL_STUB_EXIT="6",
+            CURL_STUB_STDERR="curl: (6) Could not resolve host: api.github.com",
+        )
+        assert proc.returncode == 0
+        assert "verdict=absent-broken" in proc.output_text
+        assert "artifact-index API request failed" in proc.stdout
+
+    @pytest.mark.parametrize(
+        "bad_body",
+        [
+            "",
+            "{not valid json",
+            "<html>502 Bad Gateway</html>",
+            "[]",
+            "null",
+            "{}",
+            json.dumps({"total_count": 0}),
+            json.dumps({"artifacts": None}),
+            json.dumps({"artifacts": {}}),
+            json.dumps({"artifacts": [None]}),
+            json.dumps({"artifacts": ["attested-bundle"]}),
+            json.dumps({"total_count": 101, "artifacts": []}),
+        ],
+    )
+    def test_invalid_or_unexpected_response_shape_fails_closed(
+        self, tmp_path: Path, bad_body: str
+    ):
+        proc = self._probe(tmp_path, "success", bad_body)
+        assert proc.returncode == 0
+        assert "verdict=absent-broken" in proc.output_text
+        assert "verdict=absent-honest" not in proc.output_text
+        assert "invalid or truncated" in proc.stdout
 
 
 class TestTheCheckRunPosting:
@@ -256,6 +332,31 @@ class TestTheCheckRunPosting:
         assert proc.returncode == 1
         assert [p["conclusion"] for p in payloads] == ["failure"]
         assert "did not complete" in payloads[0]["output"]["title"]
+
+    def test_absent_broken_with_probe_error_names_the_probe_failure(self, tmp_path):
+        """The probe-error refusal title is pinned, not just dead code (#268).
+
+        ``PROBE_ERROR`` non-empty is the one branch that distinguishes "the
+        artifact-index API failed" from "the delivery run never completed" in
+        the user-visible title — the half of the fix a PR reader sees. Without
+        this case the branch could be inverted or the env line dropped and the
+        suite would stay green.
+        """
+        proc, payloads = _run_step(
+            STEP_POST,
+            tmp_path,
+            stub_response='{"id": 1}',
+            GITHUB_TOKEN="t",
+            HEAD_SHA="a" * 40,
+            HEAD_REPO="owner/repo",
+            PROBE_VERDICT="absent-broken",
+            VERIFY_OUTCOME="skipped",
+            PROBE_ERROR="artifact-index API request failed (curl exit 22)",
+        )
+        assert proc.returncode == 1
+        assert [p["conclusion"] for p in payloads] == ["failure"]
+        title = payloads[0]["output"]["title"]
+        assert title == "refused: artifact-index API request failed (curl exit 22)"
 
     def test_a_fork_delivery_posts_nothing_and_carries_the_verdict(self, tmp_path):
         proc, payloads = self._post(
