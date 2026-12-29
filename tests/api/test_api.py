@@ -162,6 +162,45 @@ class TestHumanGate:
         resp = client.post("/tasks/00000000-0000-0000-0000-000000000000/gate", json=body)
         assert resp.status_code == 422
 
+    @pytest.mark.parametrize("approved", [True, False])
+    def test_gate_records_bearer_principal_and_marks_approver_self_asserted(
+        self, client: TestClient, runtime: Any, approved: bool
+    ) -> None:
+        import asyncio
+        import uuid
+
+        from paa.api.app import API_BEARER_PRINCIPAL
+        from paa.core.types import AgentRole, ComplexityModality, EventType
+
+        cid_str = client.post("/tasks", json={"goal": "gated task"}).json()["correlation_id"]
+        cid = uuid.UUID(cid_str)
+
+        async def _park_on_gate() -> None:
+            await runtime.orchestrator.emit(
+                cid,
+                EventType.AWAITING_HUMAN_ATTESTATION,
+                payload={"reason": "confirm", "gate_role": AgentRole.POLICY_RISK.value},
+                modality=ComplexityModality.SIMPLE,
+                role=AgentRole.POLICY_RISK,
+                discriminator="gate:policy_risk:1",
+            )
+
+        asyncio.run(_park_on_gate())
+
+        resp = client.post(
+            f"/tasks/{cid_str}/gate",
+            json={"approved": approved, "approver": {"kind": "user", "id": "alice"}},
+        )
+        assert resp.status_code == 200
+
+        events = client.get(f"/ledger/{cid_str}").json()
+        expected_type = "HUMAN_GATE_CLEARED" if approved else "HUMAN_GATE_REJECTED"
+        decision = [e for e in events if e["event_type"] == expected_type][-1]
+        payload = decision["payload"]
+        assert payload["authenticated_principal"] == API_BEARER_PRINCIPAL
+        assert payload["approver_asserted"] == {"kind": "user", "id": "alice"}
+        assert payload["approver_self_asserted"] is True
+
 
 class TestSignalIngestion:
     def test_ingest_signal(self, client: TestClient) -> None:

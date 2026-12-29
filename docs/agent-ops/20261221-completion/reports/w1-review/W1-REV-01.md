@@ -39,7 +39,7 @@ All commands below were run by me at HEAD unless marked `[from report, corrobora
 
 **W1-RECOVERY-01 (T-102, VISION+ROADMAP sweep) — claims verified:**
 - pyproject.toml:7 = `version = "4.2.0"` ✓ (VISION:5 "PAA 4.2.0" truthful).
-- discovery.py:339 `class ProviderDiscovery:` ✓; config.py:809 `enabled_providers: tuple[str, ...] = ()` / :816 `provider_descriptors_file: str = ""` — default-off claim true ✓.
+- discovery.py:339 `class ProviderDiscovery:` ✓; config.py:811 `enabled_providers: tuple[str, ...] = ()` / :816 `provider_descriptors_file: str = ""` — default-off claim true ✓.
 - orchestrator.py:248 = the `package_trust_boundary` param ✓; runtime.py:936–951 = `ChiefOrchestrator(` call with NO `package_trust_boundary` argument (read the full arg list) — the "not yet wired" claim is true ✓.
 - export.py:9 `paa-export/1` ✓; `[RAN rg -i 'otlp|otel|opentelemetry' src/paa/ledger/export.py → no matches]` ✓; tracing.py:11 "**Bridged** (``otlp_endpoint`` …)" ✓.
 - types.py:577-578 TRIGGER_RECEIVED/ELIGIBILITY_DECIDED ✓; watchdog.py:100 `class StallWatchdog:` ✓; types.py:1033 `class AcceptMode(str, enum.Enum):` + :1060 scoping note ✓.

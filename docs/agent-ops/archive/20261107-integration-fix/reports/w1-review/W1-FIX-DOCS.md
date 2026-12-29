@@ -36,15 +36,15 @@ Evidence = current target line content [VERIFIED by grep/read at final line numb
 - component-interactions:226, overview:96 (`:496`), sandbox.md:114, sandbox.md:151, storage.md:86 — `runtime.py:496` → `:497` [async def _acquire_sandbox at 497]
 
 ### config.py — symbol defs where sentence names the symbol; same-content where collective
-- overview:195 — `config.py:59` → `:66` [SPEC DEVIATION (docs/adr/0001-0005) embedded-substrate text at 66]
-- security:140 — `config.py:97` → `:115` [sentence: config stores secret names never values; :115 comment "credentials are read from these named environment variables… never stored in config or the ledger" holds it; base :97 was an S3-endpoint comment]
-- context.md:86 — `config.py:133` → `:188`, `:137` → `:192` [token_ceiling at 188, worker_token_ceiling at 192; base :133/:137 were all_paths return lines]
-- overview:187 — `config.py:381` → `:402`, `:460` → `:481` [collective citation list with no per-citation symbol claim; same comment text preserved: wall-clock budget at 402, "environment — and an operator who writes the obvious" at 481]
-- modules-and-services:22, data-lifecycle:238, ops config-env:17, security:187 — `config.py:460` → `:896` [sentence names dotenv_value; def dotenv_value at 896, docstring "does not write to os.environ… chiefly each provider's API key" is verbatim the claim]
-- modules-and-services:27, data-lifecycle:240, ops config-env:44, ops deploy:31 — `config.py:450` → `:886` [def ensure_directories at 886; base :450 was host_path_map docker comment]
-- testing-and-quality:48, ops config-env:11 — `config.py:495` → `:931` [def reset_settings_cache at 931; base :495 was raise ValueError in host_path_pairs]
-- models.md:138 — `config.py:491` → `:611` [escalate_at_or_above field at 611; base :491 was chunk.strip()]
-- interfaces:126, background-jobs:102 — `config.py:630` → `:651` [max_delivery_attempts field at 651]
+- overview:195 — `config.py:60` → `:66` [SPEC DEVIATION (docs/adr/0001-0005) embedded-substrate text at 66]
+- security:140 — `config.py:98` → `:115` [sentence: config stores secret names never values; :115 comment "credentials are read from these named environment variables… never stored in config or the ledger" holds it; base :97 was an S3-endpoint comment]
+- context.md:86 — `config.py:134` → `:188`, `:137` → `:192` [token_ceiling at 188, worker_token_ceiling at 192; base :133/:137 were all_paths return lines]
+- overview:187 — `config.py:382` → `:402`, `:460` → `:481` [collective citation list with no per-citation symbol claim; same comment text preserved: wall-clock budget at 402, "environment — and an operator who writes the obvious" at 481]
+- modules-and-services:22, data-lifecycle:238, ops config-env:17, security:187 — `config.py:461` → `:896` [sentence names dotenv_value; def dotenv_value at 896, docstring "does not write to os.environ… chiefly each provider's API key" is verbatim the claim]
+- modules-and-services:27, data-lifecycle:240, ops config-env:44, ops deploy:31 — `config.py:451` → `:886` [def ensure_directories at 886; base :450 was host_path_map docker comment]
+- testing-and-quality:48, ops config-env:11 — `config.py:497` → `:931` [def reset_settings_cache at 931; base :495 was raise ValueError in host_path_pairs]
+- models.md:138 — `config.py:493` → `:611` [escalate_at_or_above field at 611; base :491 was chunk.strip()]
+- interfaces:126, background-jobs:102 — `config.py:631` → `:651` [max_delivery_attempts field at 651]
 
 ### context_agents.py (finalised after W1-FIX-CODE 10989e1 landed)
 - agents.md:114, storage.md:75 — `context_agents.py:141` → `:143` [async def _hot_facts at 143]
@@ -56,7 +56,7 @@ Evidence = current target line content [VERIFIED by grep/read at final line numb
 
 ### Pre-existing w6-w7-w9 (files not touched this wave; re-pointed by claim)
 - docs/plans/archive/w6-w7-w9-legacy-copy.md:73 — `cas.py:62` → `:63` [if TYPE_CHECKING: at 63; comment at 64 names base importing cas for BlobRef — the cycle-load-bearing block]
-- docs/plans/archive/w6-w7-w9-legacy-copy.md:76 — `api/app.py:42` → `:43` [if TYPE_CHECKING: at 43, from fastapi import FastAPI at 44 — the optional-extra block]
+- docs/plans/archive/w6-w7-w9-legacy-copy.md:76 — `api/app.py:44` → `:43` [if TYPE_CHECKING: at 43, from fastapi import FastAPI at 44 — the optional-extra block]
 - docs/plans/archive/w6-w7-w9-legacy-copy.md:136 — `tests/storage/conftest.py:55` → `:58` [name = f"paa_storage_test_{os.getpid()}_{uuid.uuid4().hex[:8]}" at 58; sentence says S3 bucket pattern mirrors this Postgres naming pattern]
 
 ## ADR-0036 (R-W1-003, R-W1-004) and ADR-0037–0043 semantic scan
@@ -77,7 +77,7 @@ Evidence = current target line content [VERIFIED by grep/read at final line numb
 - FINDING (pre-existing, wrong-without-broken, NOT wave-caused in the broken-list sense): backend/overview.md table rows run (:89), ledger (:134), gate (:164), serve (:248) and request-lifecycle run (:89) point inside previous commands' bodies, not at def run/ledger/gate/serve. They were already wrong at base 294fb31 and remain lock-green. Fixing them is a separate docs-correctness sweep, outside this brief's broken-list scope.
 - FINDING (wave +1 shift, lock-blind): cli/main.py's +1 import shifts every cli citation by one; non-broken cli/config/context citations (~200 total to shifted files) are now off-by-one where the preceding line is non-blank. Only the 63 landing on blank lines were in scope. A future wave that touches these files should schedule a full semantic re-check, per REV §8.
 - FINDING: docs/modules/cli.md bare line numbers (recover 206, doctor 224, serve 289, mode 336, tui 352) are not path:line citations, so the lock does not see them; they are stale by the same +1/+3 shifts. Left untouched per citation-lines-only scope.
-- FINDING: docs/modules/context.md density citations (:150/:154/:160) were already wrong at base (actual fields at config.py:205/209). Left untouched (not broken).
+- FINDING: docs/modules/context.md density citations (:150/:154/:160) were already wrong at base (actual fields at config.py:206/209). Left untouched (not broken).
 
 ## Long-run test answers
 - Source: every new citation was verified against its target line's actual content (grep/read evidence above), not arithmetic.
