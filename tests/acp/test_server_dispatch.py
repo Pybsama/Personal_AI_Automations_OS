@@ -882,8 +882,12 @@ class TestSessionBounds:
         real_create = h.service.create_session
         born: list[uuid.UUID] = []
 
-        async def _create_while_the_slot_turns_busy(*, scope: str) -> uuid.UUID:
-            chat_id = await real_create(scope=scope)
+        # The server passes the ACP mandate ref through to the real service (#430);
+        # the double forwards it so the newborn's lineage is the real one.
+        async def _create_while_the_slot_turns_busy(
+            *, scope: str, mandate_ref: str | None = None
+        ) -> uuid.UUID:
+            chat_id = await real_create(scope=scope, mandate_ref=mandate_ref)
             born.append(chat_id)
             # A concurrent driver of ``handle_message`` occupies the only idle
             # slot while ``session/new`` is suspended in ``create_session``.
@@ -905,6 +909,8 @@ class TestSessionBounds:
         assert set(h.server._sessions) == {s1}
         assert len(born) == 1
         newborn_events = await h.events(born[0])
+        started = [e for e in newborn_events if e.event_type is EventType.CHAT_SESSION_STARTED]
+        assert [e.payload["mandate_ref"] for e in started] == ["acp"]
         ended = [e for e in newborn_events if e.event_type is EventType.CHAT_SESSION_ENDED]
         assert [e.payload["stopped_reason"] for e in ended] == ["acp-evicted"]
         assert not any(
@@ -939,7 +945,7 @@ class TestSessionBounds:
         await h.initialize()
         s1 = await h.new_session()
 
-        async def _boom(*, scope: str) -> uuid.UUID:
+        async def _boom(*, scope: str, mandate_ref: str | None = None) -> uuid.UUID:
             raise RuntimeError("ledger unavailable")
 
         monkeypatch.setattr(h.service, "create_session", _boom)
