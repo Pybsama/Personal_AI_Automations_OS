@@ -26,7 +26,7 @@ modality profile (`_context_for`, `src/paa/agents/orchestrator.py:944`).
 
 ## Phase 2 — Hydrate context
 
-`_hydrate()` (`src/paa/pipelines/builtin.py:1069`):
+`_hydrate()` (`src/paa/pipelines/builtin.py:1098`):
 - If a context packet already exists, skip.
 - Emits `CONTEXT_HYDRATION_REQUESTED` (`src/paa/pipelines/builtin.py:1098`).
 - Sends `CONTEXT_REQUEST` to the planner context builder
@@ -39,7 +39,7 @@ Every emit re-projects (`project()`) so the next phase reads current state.
 
 ## Phase 3 — Plan
 
-`_plan()` (`src/paa/pipelines/builtin.py:1145`):
+`_plan()` (`src/paa/pipelines/builtin.py:1174`):
 - If steps already exist or no planner, skip.
 - SIMPLE modality bypasses the model: emits `PLAN_COMPILED` with a single
   step (`execution_steps: [{action: goal, agent: worker}]`) and
@@ -71,7 +71,7 @@ pipeline's `ctx.check_policy` reaches):
 
 ## Phase 5 — Execute steps
 
-`_execute_steps()` (`src/paa/pipelines/builtin.py:1179`). For each step not already in
+`_execute_steps()` (`src/paa/pipelines/builtin.py:1208`). For each step not already in
 `completed_steps` (resume support) — an unnamed step runs on the worker below, while
 a step naming an agent dispatches through the host's delegation mediation
 (`call_step_agent`, `src/paa/pipelines/builtin.py:559`):

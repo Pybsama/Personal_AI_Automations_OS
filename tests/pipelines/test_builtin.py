@@ -1226,14 +1226,15 @@ class _RecordingWorker(Agent):
 
 
 def _step_facade(
-    host: _MediatingHost, worker: Agent
+    host: _MediatingHost, worker: Agent, *, builder: Agent | None = None
 ) -> tuple[BuiltinPipelineFacade, AgentContext]:
+    """The facade mirrors the pipeline's stage slots, hydration included."""
     ctx = AgentContext(
         correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
     )
     facade = BuiltinPipelineFacade(
         host,
-        StageAgents(worker=worker),
+        StageAgents(worker=worker, worker_context_builder=builder),
         ctx,
         capabilities=frozenset({Capability.CALL_AGENT}),
     )
@@ -1361,6 +1362,118 @@ class TestStepAgentRouting:
         with pytest.raises(PaaError) as raised:
             await pipeline._execute_steps(state, facade)
         assert "must name an agent" in str(raised.value)
+
+    async def test_a_malformed_agent_field_is_refused_before_the_step_dispatches_anything(
+        self,
+    ) -> None:
+        """The merged order — #413's hydration under #403's routing.
+
+        The step's ``agent`` is read and validated before anything is
+        dispatched for the step, so a malformed plan is refused as that:
+        the worker context builder is never consulted, nothing is emitted
+        for the step and nobody is mediated to — rather than surfacing as
+        a hydration or execution failure of a step that never was.
+        """
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        builder = _RecordingWorker()  # any Agent double that records dispatches
+        pipeline = BuiltinPlanExecuteCritique(
+            host,
+            stages=StageAgents(worker=worker, worker_context_builder=builder),
+            max_step_retries=0,
+        )
+        facade, ctx = _step_facade(host, worker)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "a", "agent": 7}],
+        )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(state, facade)
+
+        assert "must name an agent" in str(raised.value)
+        assert builder.steps == []
+        assert worker.steps == []
+        assert host.mediations == []
+        assert host.emits == []
+
+    async def test_a_named_agent_step_still_passes_the_context_gate(
+        self,
+    ) -> None:
+        """The worker packet's two hard rules (#413) gate every step (#403).
+
+        Hydration wired for the plan: a step naming an agent pays the context
+        builder before it is mediated, and the packet rides the delegation
+        payload beside the step and its action as the goal — the worker stage
+        being the packet's only reader today.
+        """
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        packet = {"vacant_slots": [], "elements": []}
+
+        class _PacketBuilder(_RecordingWorker):
+            async def handle(
+                self, message: AgentMessage, ctx: AgentContext
+            ) -> AgentResult[Any]:
+                self.steps.append(dict(message.payload.get("step", {})))
+                return AgentResult.success(dict(packet))
+
+        builder = _PacketBuilder()
+        pipeline = BuiltinPlanExecuteCritique(
+            host,
+            stages=StageAgents(worker=worker, worker_context_builder=builder),
+            max_step_retries=0,
+        )
+        facade, ctx = _step_facade(host, worker, builder=builder)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "refactor", "agent": "coding"}],
+        )
+
+        await pipeline._execute_steps(state, facade)
+
+        assert [m["target"] for m in host.mediations] == ["coding"]
+        assert host.mediations[0]["payload"]["context_packet"] == packet
+        assert host.mediations[0]["payload"]["goal"] == "refactor"
+        assert len(builder.steps) == 1
+        assert worker.steps == []
+
+    async def test_a_named_agent_step_is_refused_by_a_failed_context_gate(
+        self,
+    ) -> None:
+        """A hydration failure is the step's refusal on a named-agent step
+        exactly as on the worker path: nothing is mediated for the step."""
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+
+        class _RefusingBuilder(_RecordingWorker):
+            async def handle(
+                self, message: AgentMessage, ctx: AgentContext
+            ) -> AgentResult[Any]:
+                return AgentResult.failure(
+                    PaaError("vacant"),
+                    telemetry={"hydration_required": True, "vacant_slots": ["ws"]},
+                )
+
+        refusing = _RefusingBuilder()
+        pipeline = BuiltinPlanExecuteCritique(
+            host,
+            stages=StageAgents(worker=worker, worker_context_builder=refusing),
+            max_step_retries=0,
+        )
+        facade, ctx = _step_facade(host, worker, builder=refusing)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "refactor", "agent": "coding"}],
+        )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(state, facade)
+
+        assert raised.value.message == "worker context hydration required"
+        assert raised.value.details["vacant_slots"] == ["ws"]
+        assert host.mediations == []
+        assert host.emits == []
 
     async def test_execute_steps_names_a_foreign_facade(self) -> None:
         host = _MediatingHost()

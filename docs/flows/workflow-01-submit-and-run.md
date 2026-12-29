@@ -41,7 +41,7 @@ is durable before any work (`orchestrator.py` docstring).
 
 ### 3. Hydrate — build context packet
 
-`_hydrate()` (`src/paa/pipelines/builtin.py:842`):
+`_hydrate()` (`src/paa/pipelines/builtin.py:1098`):
 1. Skip if `context_packet` already present (resume).
 2. Emit `CONTEXT_HYDRATION_REQUESTED`.
 3. `PlannerContextBuilder.run(message, ctx)` (`context_agents.py:377`):
@@ -57,7 +57,7 @@ is durable before any work (`orchestrator.py` docstring).
 
 ### 4. Plan — compile execution steps
 
-`_plan()` (`src/paa/pipelines/builtin.py:1010`):
+`_plan()` (`src/paa/pipelines/builtin.py:1174`):
 1. Skip if `plan_steps` already present (resume).
 2. SIMPLE: emit `PLAN_COMPILED` with one step (`{action: goal, agent: worker}`,
    `bypassed_planner: true`) (`src/paa/pipelines/builtin.py:487`).
@@ -87,7 +87,7 @@ is durable before any work (`orchestrator.py` docstring).
 
 ### 6. Execute steps — per step in sandbox
 
-`_execute_steps()` (`src/paa/pipelines/builtin.py:992`). For each step not in
+`_execute_steps()` (`src/paa/pipelines/builtin.py:1208`). For each step not in
 `completed_steps` — an unnamed step runs on the worker below, while a step naming
 an agent dispatches through the host's delegation mediation (`call_step_agent`,
 `src/paa/pipelines/builtin.py:559`):

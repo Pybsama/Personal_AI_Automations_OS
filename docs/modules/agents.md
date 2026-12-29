@@ -43,15 +43,15 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 ### `orchestrator.py` — Chief Orchestrator
 `run(cid)` projects the lineage; if terminal, returns immediately
 (`src/paa/agents/orchestrator.py:447`). Phases:
-- `_hydrate` (`src/paa/pipelines/builtin.py:1069`) — context builder; parks on
+- `_hydrate` (`src/paa/pipelines/builtin.py:1098`) — context builder; parks on
   `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:1028`).
-- `_plan` (`src/paa/pipelines/builtin.py:1145`) — planner; SIMPLE bypasses model
+- `_plan` (`src/paa/pipelines/builtin.py:1174`) — planner; SIMPLE bypasses model
   (`src/paa/pipelines/builtin.py:1151`); validates `max_plan_nodes()`
   (`src/paa/pipelines/builtin.py:699`).
 - `_check_policy` (`src/paa/pipelines/builtin.py:713`) — policy agent; blocked → `POLICY_BLOCKED`/
   `SECURITY_VIOLATION`; human gate → `AWAITING_HUMAN_ATTESTATION`; else
   `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:880`).
-- `_execute_steps` (`src/paa/pipelines/builtin.py:1179`) — per step: `EXECUTION_STARTED` → worker → critic
+- `_execute_steps` (`src/paa/pipelines/builtin.py:1208`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
   (default 2, `src/paa/agents/orchestrator.py:198`). The worker runs an unnamed
   (default 2, `src/paa/agents/orchestrator.py:198`).
