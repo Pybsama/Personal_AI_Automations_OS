@@ -28,7 +28,7 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 
 ### 2. Loopback-only ingestion
 
-- `Settings.api_host` validator (`_enforce_loopback`, `config.py:1607`) refuses
+- `Settings.api_host` validator (`_enforce_loopback`, `config.py:1651`) refuses
   non-loopback binds unless `PAA_ALLOW_NON_LOOPBACK=1`. This is a **startup
   check**, not a deployment note (`api/app.py:11`).
 - Docker publishes no host ports for Postgres/Redis/Qdrant/the object store; only the
@@ -54,7 +54,7 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 
 ### 5. Sandbox containment (honestly declared)
 
-`IsolationLevel` (`sandbox/base.py:60`) ranks backends honestly:
+`IsolationLevel` (`sandbox/base.py:61`) ranks backends honestly:
 
 | Level | Backend | Real containment? | Stops |
 |---|---|---|---|
@@ -63,14 +63,14 @@ never decide whether an action is safe** — that decision is deterministic Pyth
 | NAMESPACE (2) | WSL, Docker | Yes (process-level) | Plus filesystem visibility, (with `--network=none`) network |
 | VM (3) | Docker + runsc/gVisor | Yes (syscall boundary) | Syscall interception — **not available on target hardware** |
 
-`is_real_containment` is true only at `NAMESPACE` and above (`sandbox/base.py:99`).
+`is_real_containment` is true only at `NAMESPACE` and above (`sandbox/base.py:100`).
 The subprocess backend runs as the **same OS user** with the same network stack;
-it is "a guard against a confused agent, not a hostile one" (`sandbox/base.py:26`).
+it is "a guard against a confused agent, not a hostile one" (`sandbox/base.py:27`).
 
 ### 6. Workspace jail
 
 `resolve_workspace` / `assert_inside_workspace` resolve paths (collapse `..`,
-follow symlinks) and confine writes to one directory (`sandbox/base.py:611`,
+follow symlinks) and confine writes to one directory (`sandbox/base.py:621`,
 `:628`). Comparison on resolved paths defeats `..`/symlink escapes.
 
 ### 7. Environment allowlist (no ambient secret leakage)
@@ -78,8 +78,8 @@ follow symlinks) and confine writes to one directory (`sandbox/base.py:611`,
 `build_child_env` builds the child environment from empty; it never inherits
 `os.environ` by copy-and-delete. Only minimal OS bootstrap keys (`PATH`,
 `SystemRoot`, ...) plus the caller's explicit `spec.env` allowlist
-(`sandbox/base.py:730`). `SandboxSpec._reject_ambient_env_smell` trips on
-`env=dict(os.environ)` (`sandbox/base.py:346`).
+(`sandbox/base.py:799`). `SandboxSpec._reject_ambient_env_smell` trips on
+`env=dict(os.environ)` (`sandbox/base.py:356`).
 
 ### 8. AST pre-scan (deny-by-default)
 
@@ -117,7 +117,7 @@ short-circuits on CRITICAL or structural failure; never acts on "mostly valid"
 - Anti-goals: cosine similarity ≥ 0.82 (vector) or phrase match (fallback)
   blocks the task (`policy.py:262`).
 - Risk score [0,1] decides human-gate need; `always_gate_risk_profile=0.90`
-  (`config.py:494`). The threshold is enforced at skill dispatch too
+  (`config.py:495`). The threshold is enforced at skill dispatch too
   (`skills/usa.py` step 3.5): a skill's effective risk is its declared value
   raised by the derived permission/provider floors (`skills/risk_gate.py`),
   so metadata cannot lower it below the gate.
@@ -140,13 +140,13 @@ correlations (`delegation.py:167`).
   call; `SecretValue.__str__`/`__repr__` return `"***"` (`secrets.py:106`).
 - `SecretBroker.lease()` invalidates the handle on exit
   (`secrets.py:541`).
-- Config stores secret *names*, never values (`config.py:136-142`).
+- Config stores secret *names*, never values (`config.py:137-143`).
 
 ### 13. Sandbox output capture cap
 
 `max_capture_bytes` (default 8 MiB) bounds stdout/stderr captured from a
 sandbox to prevent RAM exhaustion through the pipe; output beyond the cap is
-dropped but the pipe is still drained (`config.py:623`, `subprocess_
+dropped but the pipe is still drained (`config.py:624`, `subprocess_
 backend.py` `_read_capped`).
 
 ### 14. Human gates cannot be auto-cleared
@@ -162,7 +162,8 @@ backend.py` `_read_capped`).
 | Host ↔ sandbox | Workspace jail, env allowlist, AST scan, memory/timeout caps | Yes (sandbox/) |
 | Agent ↔ model | `ModelLike` protocol; router mediates escalation | Yes (models/) |
 | Runtime ↔ external network | Default-deny network (`allow_network=False`); LOCKDOWN severance | Partially (subprocess cannot enforce network; policy + AST scan cover it) |
-| User ↔ API | Loopback bind enforced at startup | Yes (config.py:1607) |
+| User ↔ API | Loopback bind enforced at startup | Yes (config.py:1553) |
+| MCP client ↔ server | Stdio spawn pipe is the trust boundary when token env is unset; non-stdio transports fail closed without a token | Yes (src/paa/mcp/server.py) |
 | Ledger ↔ tampering | Hash chain, verify_chain | Yes (ledger/) |
 | Skill ↔ secrets | Bound SecretProxy; PERM_SECRET_READ check | Yes (skills/secrets.py) |
 | Operator ↔ policy rules | Regex rules in DB; malformed rules skipped | Yes (policy.py:471-508) |
@@ -172,7 +173,7 @@ backend.py` `_read_capped`).
 - **Subprocess sandbox is not real containment.** On the target (Windows) host,
   the default backend is `PROCESS`: same kernel, same user, same network stack.
   A determined adversary with arbitrary code execution defeats it. Use WSL2 or
-  Docker (NAMESPACE) for untrusted code (`README.md:214`, `sandbox/base.py:25`).
+  Docker (NAMESPACE) for untrusted code (`README.md:214`, `sandbox/base.py:26`).
 - **Network egress on subprocess is not severed.** `allow_network=False` is
   logged as a gap; enforcement is via the `PERM_NET_EGRESS` permission and the
   AST scanner's socket/urllib/requests patterns (`subprocess_backend.py`,
@@ -190,7 +191,7 @@ backend.py` `_read_capped`).
   via structlog and not verified to be emitted in all paths.
 - **Provider API keys in `.env`** are read by `dotenv_value` without
   `os.environ`, but the process environment may still contain them if exported
-  by the user (`config.py:1677`).
+  by the user (`config.py:1654`).
 - **`EvalProvider`/`EchoProvider` cannot drive a plan** — its minimal-schema
   output isn't a plan; this is a correctness property, not a security control
   (`AGENTS.md:215`).
@@ -203,6 +204,25 @@ backend.py` `_read_capped`).
 - `marketplace_packages.signature_state` and signing exist (`marketplace/
   signing.py`), but end-to-end signed-package installation through the runtime
   was not traced beyond the installer module.
+
+## Credentials in child environments
+
+The rule depends on the kind of child.
+
+- **MCP servers and skills** never receive credentials through their environment. The
+  environment is readable by all code in the process and inherited by its children.
+- **Agent CLI children** (the ACP and command adapters) do receive the environment named by
+  their manifest's allowlist, forwarded from `ctx.env_release`. Vendor CLIs commonly need an
+  API key this way. Treat every allowlisted variable as fully disclosed to that agent and
+  anything it spawns, and allowlist only what it needs.
+- **Pipeline package children** do receive credentials through their environment — the
+  one kind where the environment *is* the delivery channel: `RpcPipelineHost._launch`
+  builds the sandboxed child env with the capability nonces in `PAA_PIPELINE_TOKENS`
+  and the run-scoped bearer in `PAA_RUN_BEARER`
+  (`src/paa/pipelines/rpc_host.py:1385-1388`). Both are host-minted, run-scoped
+  tokens rather than ambient secrets, and those two reserved variables are the whole
+  credential surface — the rest of the child env is the empty-built sandbox allowlist
+  (§7).
 
 ## Related documents
 

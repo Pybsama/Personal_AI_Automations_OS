@@ -18,11 +18,14 @@
 #     without a countermeasure the verdict machinery (this action, its
 #     binding script) would be PR-authored code judging PR-authored
 #     evidence. The countermeasure here: the composite action is run
-#     out of a SECOND checkout of a trusted ref -- the event-time tip of
-#     the pull request's base branch (commit history of the base repo,
-#     authored and pushed only by its writers; a pull request author
-#     cannot rewrite it) -- falling back to `github.sha`, the commit an
-#     operator dispatched, on workflow_dispatch. The PR's own copy of
+#     out of a SECOND checkout of a trusted ref -- the live head of
+#     the base repository's default branch, resolved at run time via
+#     `github.event.repository.default_branch` (commit history of the
+#     base repo, authored and pushed only by its writers; a pull request
+#     author cannot rewrite it or retarget it, and aged PRs never grade
+#     against a stale event-time base.sha) -- falling back to
+#     `github.sha`, the commit an operator dispatched, on
+#     workflow_dispatch. The PR's own copy of
 #     the action files is never executed; a hostile PR rewriting
 #     binding_check.py to green its own bundle gains nothing.
 #
@@ -67,9 +70,9 @@
 #
 #   * the named-skip vocabulary (A-010, live CI evidence: run 49365261397,
 #     job 151923072878): the shipped pull_request path failed raw in two
-#     real cases. (1) bootstrap -- the trusted checkout (base.sha) does
-#     not contain this action until the pull request that introduces it
-#     merges, so `uses:` dies with GitHub's "Can't find 'action.yml'
+#     real cases. (1) bootstrap -- the trusted checkout (default branch
+#     head) does not contain this action until the pull request that
+#     introduces it merges, so `uses:` dies with GitHub's "Can't find 'action.yml'
 #     ...under 'paa-verify-trusted/.github/actions/paa-verify'" error;
 #     (2) every ordinary PR of this bundle-less repo carries no
 #     `attested-bundle/` in its tree, and a check that is ALWAYS red is
@@ -155,15 +158,18 @@ jobs:
         # verify step below runs `uses: ./paa-verify-trusted/...` -- GitHub
         # resolves a local action path against the job workspace, so the
         # action.yml and binding_check.py that execute are the TRUSTED ref's
-        # files, never the merge ref's. ref is the event-time tip of the
-        # pull request's base branch (base-repo writer-authored history),
-        # or the dispatched commit on workflow_dispatch. fetch-depth 0 so
-        # that sha is reachable; persist-credentials false, least privilege.
+        # files, never the merge ref's. On pull_request, ref resolves the
+        # base repository's default branch at run time (live head, matching
+        # bundle-verify-required.yml and avoiding stale event-time base.sha
+        # on aged PRs, while staying outside PR-author control -- never a
+        # PR head/base ref). On workflow_dispatch it uses github.sha, the
+        # dispatched commit. fetch-depth 0 and persist-credentials false,
+        # least privilege.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.sha }}
           path: paa-verify-trusted
 
       - name: detect the trusted gate and the bundle (named-skip vocabulary, A-010)

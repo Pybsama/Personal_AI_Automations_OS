@@ -11,6 +11,7 @@ jobs:
   check:
     name: issue has label
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require at least one label
         env:

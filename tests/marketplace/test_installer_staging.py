@@ -130,7 +130,11 @@ def _installer(db: Database, sandbox: Any) -> PackageInstaller:
     """The production shape: a real scanner, the given sandbox, and the
     explicit unsigned-install opt-in, so a test reaches the smoke gate."""
     return PackageInstaller(
-        db, scanner=AstSecurityScanner(), sandbox=sandbox, allow_unverified=True
+        db,
+        scanner=AstSecurityScanner(),
+        sandbox=sandbox,
+        allow_unverified=True,
+        allow_weak_isolation=True,
     )
 
 

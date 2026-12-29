@@ -19,12 +19,12 @@ section cited. Pydantic-settings `Settings` with prefix `PAA_`, nested delimiter
 **Key behaviors:**
 - `dotenv_value` parses `.env` **without** writing to `os.environ` — provider
   API keys are named per registry row, not stored as settings fields
-  (`config.py:1677`).
+  (`config.py:1570`).
 - `_enforce_loopback` refuses non-loopback `api_host` unless
-  `PAA_ALLOW_NON_LOOPBACK=1` (`config.py:1607`).
+  `PAA_ALLOW_NON_LOOPBACK=1` (`config.py:1507`).
 - `_propagate_home` re-roots storage paths when `home` is overridden directly
-  (`config.py:1643`).
-- `ensure_directories()` creates every directory the runtime needs (`config.py:1667`).
+  (`config.py:1535`).
+- `ensure_directories()` creates every directory the runtime needs (`config.py:1650`).
 
 **Configuration precedence:** explicit kwargs > environment (`PAA_*`) >
 `.env` file > defaults (`config.py:7`).
@@ -167,16 +167,18 @@ don't cause false cycles (`delegation.py:123`).
 ### `context_agents.py` — context builders
 **Responsibility:** `PlannerContextBuilder` (strategic context, all domains)
 and `WorkerContextBuilder` (execution context, narrative domains blocked,
-no-holes hydration) — the worker builder is registered but never dispatched
-by the built-in pipeline: the worker receives its step and no retrieved
-context packet at all. Both use `BoundedContextGatherer` + `QueryExpander`.
+no-holes hydration). The built-in pipeline dispatches `WorkerContextBuilder`
+before each execution step and attaches the compiled `context_packet` to
+`EXECUTION_REQUEST`; `WorkerCell.handle` consumes it and carries it into the
+sandbox step as the `PAA_WORKER_CONTEXT` env var (JSON). Both use
+`BoundedContextGatherer` + `QueryExpander`.
 
 **Public interface:** `PlannerContextBuilder`, `WorkerContextBuilder`,
 `QueryExpander`.
 
 **Failure behavior:** Expander failure degrades to deterministic `_KeywordExpander`
 (`context_agents.py:172`). Missing required primitives → `hydration_required`
-failure when the builder runs, rather than dispatching an unprepared worker
+failure, refusing the step cleanly rather than dispatching an unprepared worker
 (`context_agents.py:557`).
 
 ## 4. Storage — `storage/`
@@ -385,8 +387,8 @@ ABC, `resolve_workspace`/`assert_inside_workspace` (workspace jail).
 **Public interface:** `SandboxSpec`, `SandboxResult`, `IsolationLevel`, `Sandbox`.
 
 **Failure behavior:** `resolve_workspace` raises `SandboxError` if the directory
-doesn't exist (`sandbox/base.py:626`). `SandboxSpec._reject_ambient_env_smell` trips on
-`env=dict(os.environ)` (`sandbox/base.py:339`).
+doesn't exist (`sandbox/base.py:636`). `SandboxSpec._reject_ambient_env_smell` trips on
+`env=dict(os.environ)` (`sandbox/base.py:349`).
 
 ### `sandbox/subprocess_backend.py` — SubprocessSandbox
 **Responsibility:** PROCESS isolation. Windows Job Object memory caps +

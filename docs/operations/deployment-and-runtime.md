@@ -26,21 +26,21 @@ live-server run still needs a pass (parity + backend verification pending).
 
 ## Runtime startup
 
-Programmatic: `Runtime.build()` (`src/paa/runtime.py:1395`):
+Programmatic: `Runtime.build()` (`src/paa/runtime.py:1439`):
 1. `Settings()` → `ensure_directories()` creates all state dirs
-   (`config.py:1600`).
+   (`config.py:1650`).
 2. `Database` connects + applies `schema_sqlite.sql`.
 3. `LedgerStore(db)`.
 4. Model router built (or a `model_adapter` injected); `RouterModelAdapter`
    wraps it.
 5. Optional backends: `_try_vector`, `_try_graph`, `_try_queue` — degrade, never
-   raise (`runtime.py:1645-1668`).
+   raise (`runtime.py:1666-1689`).
 6. `_build_agents()` constructs planner, policy, worker, critic, context
-   builders, router (`runtime.py:1975`).
-7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1913`).
-8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1581`).
+   builders, router (`runtime.py:1996`).
+7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:1934`).
+8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1601`).
 9. `boot_recovery()` runs `RecoveryEngine.boot_sweep()` before accepting work
-   (`runtime.py:1354`).
+   (`runtime.py:1419`).
 
 CLI one-shot commands build a `Runtime`, do one thing, print, and close
 (`cli/main.py:133`). `paa serve` builds one `Runtime`, starts the `Daemon` and
@@ -101,7 +101,7 @@ deleted fact, re-run the creator over its persisted signal: facts carry
 and `MemoryCreator.run_batch` claims `unprocessed` signals
 (`src/paa/memory/creator.py:1442`). The operator steps are: set the affected
 signal(s) back to `unprocessed`, then `paa memory drain` (or
-`POST /memory/drain`, `src/paa/api/app.py:274`). The creator is
+`POST /memory/drain`, `src/paa/api/app.py:280`). The creator is
 deterministic and replay-stable (`src/paa/memory/creator.py:196`), so the
 fact is recreated from the same payload; contradiction and quarantine rules
 still apply on replay. Code revert restores neither the facts nor the
@@ -143,7 +143,7 @@ All state under `PAA_HOME` (default `~/.paa`, outside the repo):
 - `paa doctor` reports live backends and sandbox isolation level
   (`cli/main.py:354`).
 - `GET /health` returns backend type names and open task count
-  (`api/app.py:71`).
+  (`api/app.py:77`).
 - `src/paa/observability/` (logging, metrics, tracing, runs) is wired into
   the runtime's run door (`runtime.py:1568` builds the tracer), queryable with
   `paa runs list/show`, and tested —

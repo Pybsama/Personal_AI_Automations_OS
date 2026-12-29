@@ -244,7 +244,7 @@ The defect is real. Three things sharpen it:
 * the module's docstring gives a rationale that does not hold (`:21-24`): *"PostgresDatabase
   is imported lazily inside the factory so a laptop install without the postgres extra
   (psycopg) stays importable"*. `postgres.py` imports psycopg **lazily**
-  (`src/paa/storage/relational/postgres.py:119-124`, `_require_psycopg()`), so the module
+  (`src/paa/storage/relational/postgres.py:120-124`, `_require_psycopg()`), so the module
   imports perfectly well without psycopg — `[RAN] import paa.storage.relational.postgres
   with psycopg/psycopg_pool blocked -> imports cleanly`. The extra was never the reason;
   the docstring's reason is a fiction;
@@ -568,7 +568,7 @@ T-004: reverting one of the seven modules fails exactly two tests —
   so the docstring's *"PostgresDatabase is imported lazily inside the factory so a laptop
   install without the postgres extra (psycopg) stays importable"* is **not the reason**:
   the module is importable without psycopg anyway
-  (`[VERIFIED src/paa/storage/relational/postgres.py:119-124]`, `_require_psycopg()`).
+  (`[VERIFIED src/paa/storage/relational/postgres.py:120-124]`, `_require_psycopg()`).
   `[VERIFIED src/paa/storage/relational/__init__.py:33]` — `paa.config` is already
   imported at runtime, so `Settings` costs nothing to bind.
 * **Why it matters, and how I judge it:** the defect is **real** and it is **the same
@@ -663,7 +663,7 @@ T-004: reverting one of the seven modules fails exactly two tests —
 * **Location:** `tests/conventions/test_import_conventions.py:95-102`.
 * **Evidence:** `[RAN]` with `psycopg`/`psycopg_pool` blocked, `paa.storage.relational.postgres`
   imports cleanly — the module imports psycopg lazily
-  (`[VERIFIED src/paa/storage/relational/postgres.py:119-124]`). The list entry's comment,
+  (`[VERIFIED src/paa/storage/relational/postgres.py:120-124]`). The list entry's comment,
   *"psycopg — paa[postgres]"*, describes a constraint the module does not have.
 * **Why it matters:** it is harmless (a tolerated failure that does not happen), but it
   is the same false rationale as R-W1-110 in the same wave, and a list whose comments are

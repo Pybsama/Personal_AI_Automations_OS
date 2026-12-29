@@ -8,13 +8,15 @@ reliability signal after every run.
 
 Two design decisions are worth stating up front.
 
-**Idempotent registration keyed on (skill_name, version).** The schema puts a
-UNIQUE constraint on ``skill_name`` alone — there is one live row per capability,
-not one per version — so re-registering the *same* ``(name, version)`` must be a
-no-op rather than a conflict, and registering a *new* version of an existing name
-is an upgrade that rewrites the row. Marketplace refresh loops and start-up
-seeding both call ``register`` repeatedly with unchanged contracts; making that
-free is what lets them run on every boot without special-casing "already there".
+**Idempotent registration keyed on (skill_name, version) + content.** The schema
+puts a UNIQUE constraint on ``skill_name`` alone — there is one live row per
+capability, not one per version — so re-registering the *same* ``(name, version)``
+with *unchanged* content is a no-op (preserving learned ``reliability_weight``),
+while re-registering the same version with changed content or registering a *new*
+version rewrites the row in place. Marketplace refresh loops and start-up seeding
+both call ``register`` repeatedly with unchanged contracts; making that free is
+what lets them run on every boot without special-casing "already there", while
+same-version re-stages never leave stale permissions, risk profiles, or checksums.
 
 **Search degrades honestly.** Semantic recall needs an embedding index the base
 runtime does not ship (see ``pyproject.toml`` — the ``vector`` extra is opt-in).
@@ -68,6 +70,31 @@ _SELECT_CONTRACT = (
     "SELECT " + ", ".join(_CONTRACT_COLUMNS) + " FROM hot_serving_skill_registry"  # noqa: S608
 )
 
+#: Content-bearing contract fields compared when re-registering an existing
+#: ``(skill_name, version)``. ``reliability_weight`` is intentionally excluded
+#: because it is learned runtime state updated by :meth:`update_reliability`.
+_CONTENT_FIELDS = (
+    "provider",
+    "description",
+    "input_schema",
+    "output_schema",
+    "risk_profile",
+    "required_permissions",
+    "invocation",
+    "source_uri",
+    "source_checksum",
+    "signature",
+)
+
+
+def _changed_content_fields(existing: SkillContract, incoming: SkillContract) -> tuple[str, ...]:
+    """Return content-bearing fields that differ between two contracts."""
+    return tuple(
+        field
+        for field in _CONTENT_FIELDS
+        if getattr(existing, field) != getattr(incoming, field)
+    )
+
 
 @runtime_checkable
 class SkillVectorStore(Protocol):
@@ -98,13 +125,18 @@ class SkillRegistry:
     # -- registration ------------------------------------------------------
 
     async def register(self, contract: SkillContract) -> SkillContract:
-        """Insert or upgrade ``contract``. Idempotent on ``(skill_name, version)``.
+        """Insert or upgrade ``contract``. Idempotent on ``(skill_name, version)`` + content.
 
-        The three outcomes:
+        The four outcomes:
 
         * **no existing row** — insert.
-        * **existing row, same version** — no write at all; the stored row is
-          authoritative and re-registration is a boot-time no-op.
+        * **existing row, same version, unchanged content** — flip
+          ``is_active = 1`` and bump ``updated_at`` without churning schema or
+          learned ``reliability_weight``.
+        * **existing row, same version, changed content** (or corrupt stored
+          row) — rewrite the row in place (matching ``marketplace_packages``
+          same-version upsert semantics) so dispatch and risk gates never read
+          stale permissions, risk profile, invocation, or provenance.
         * **existing row, different version** — rewrite the row in place
           (the UNIQUE constraint on ``skill_name`` forbids two rows), preserving
           the row ``id`` and ``installed_at`` so provenance survives the upgrade.
@@ -123,26 +155,39 @@ class SkillRegistry:
 
         async with self._db.transaction() as conn:
             async with conn.execute(
-                "SELECT id, version, installed_at FROM hot_serving_skill_registry "
-                "WHERE skill_name = ?",
+                _SELECT_CONTRACT + " WHERE skill_name = ?",
                 (contract.skill_name,),
             ) as cur:
                 existing = await cur.fetchone()
 
             if existing is not None and str(existing["version"]) == contract.version:
-                # Same name and version: nothing to do. Re-activate in case it
-                # was deactivated, but do not churn the schema/reliability data.
-                await conn.execute(
-                    "UPDATE hot_serving_skill_registry SET is_active = 1, updated_at = ? "
-                    "WHERE skill_name = ?",
-                    (stamp, contract.skill_name),
+                existing_contract = _row_to_contract(existing)
+                changed = (
+                    ("corrupt_row",)
+                    if existing_contract is None
+                    else _changed_content_fields(existing_contract, contract)
                 )
-                log.debug(
-                    "skills.registry.register_idempotent",
+                if not changed:
+                    # Same name, version, and content: nothing to rewrite.
+                    # Re-activate in case it was deactivated, preserving learned
+                    # reliability_weight.
+                    await conn.execute(
+                        "UPDATE hot_serving_skill_registry SET is_active = 1, updated_at = ? "
+                        "WHERE skill_name = ?",
+                        (stamp, contract.skill_name),
+                    )
+                    log.debug(
+                        "skills.registry.register_idempotent",
+                        skill=contract.skill_name,
+                        version=contract.version,
+                    )
+                    return contract
+                log.info(
+                    "skills.registry.content_replaced",
                     skill=contract.skill_name,
                     version=contract.version,
+                    changed_fields=list(changed),
                 )
-                return contract
 
             params = (
                 dumps(row["input_schema"]),
@@ -198,12 +243,13 @@ class SkillRegistry:
                         contract.skill_name,
                     ),
                 )
-                log.info(
-                    "skills.registry.upgraded",
-                    skill=contract.skill_name,
-                    from_version=str(existing["version"]),
-                    to_version=contract.version,
-                )
+                if str(existing["version"]) != contract.version:
+                    log.info(
+                        "skills.registry.upgraded",
+                        skill=contract.skill_name,
+                        from_version=str(existing["version"]),
+                        to_version=contract.version,
+                    )
         return contract
 
     # -- reads -------------------------------------------------------------
