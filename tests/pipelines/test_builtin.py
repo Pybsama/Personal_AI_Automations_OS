@@ -1632,28 +1632,15 @@ class TestStepAgentRouting:
         assert host.mediations == []
         assert host.emits == []
 
-    async def test_a_named_agent_step_still_passes_the_context_gate(
+    async def test_a_named_agent_step_skips_the_worker_packet(
         self,
     ) -> None:
-        """The worker packet's two hard rules (#413) gate every step (#403).
-
-        Hydration wired for the plan: a step naming an agent pays the context
-        builder before it is mediated, and the packet rides the delegation
-        payload beside the step and its action as the goal — the worker stage
-        being the packet's only reader today.
-        """
+        """The packet's only reader is the worker stage, so only worker
+        steps hydrate: a step routed to a named agent is mediated with no
+        packet, and the builder is never consulted for it."""
         host = _MediatingHost()
         worker = _RecordingWorker()
-        packet = {"vacant_slots": [], "elements": []}
-
-        class _PacketBuilder(_RecordingWorker):
-            async def handle(
-                self, message: AgentMessage, ctx: AgentContext
-            ) -> AgentResult[Any]:
-                self.steps.append(dict(message.payload.get("step", {})))
-                return AgentResult.success(dict(packet))
-
-        builder = _PacketBuilder()
+        builder = _RecordingWorker()
         pipeline = BuiltinPlanExecuteCritique(
             host,
             stages=StageAgents(worker=worker, worker_context_builder=builder),
@@ -1662,22 +1649,24 @@ class TestStepAgentRouting:
         facade, ctx = _step_facade(host, worker, builder=builder)
         state = TaskProjection(
             correlation_id=str(ctx.correlation_id),
-            plan_steps=[{"index": 0, "action": "refactor", "agent": "coding"}],
+            plan_steps=[
+                {"index": 0, "action": "refactor", "agent": "coding"},
+                {"index": 1, "action": "build", "agent": "worker"},
+            ],
         )
 
         await pipeline._execute_steps(state, facade)
 
-        assert [m["target"] for m in host.mediations] == ["coding"]
-        assert host.mediations[0]["payload"]["context_packet"] == packet
-        assert host.mediations[0]["payload"]["goal"] == "refactor"
-        assert len(builder.steps) == 1
-        assert worker.steps == []
+        assert builder.steps == [{"index": 1, "action": "build", "agent": "worker"}], (
+            "only the worker step hydrates"
+        )
+        assert "context_packet" not in host.mediations[0]["payload"]
 
-    async def test_a_named_agent_step_is_refused_by_a_failed_context_gate(
+    async def test_a_failed_context_gate_does_not_refuse_a_named_agent_step(
         self,
     ) -> None:
-        """A hydration failure is the step's refusal on a named-agent step
-        exactly as on the worker path: nothing is mediated for the step."""
+        """Hydration's refusals are the sandbox worker's; a named-agent step
+        that never reads the packet is mediated regardless."""
         host = _MediatingHost()
         worker = _RecordingWorker()
 
@@ -1702,13 +1691,9 @@ class TestStepAgentRouting:
             plan_steps=[{"index": 0, "action": "refactor", "agent": "coding"}],
         )
 
-        with pytest.raises(PaaError) as raised:
-            await pipeline._execute_steps(state, facade)
+        await pipeline._execute_steps(state, facade)
 
-        assert raised.value.message == "worker context hydration required"
-        assert raised.value.details["vacant_slots"] == ["ws"]
-        assert host.mediations == []
-        assert host.emits == []
+        assert [m["target"] for m in host.mediations] == ["coding"]
 
     async def test_execute_steps_names_a_foreign_facade(self) -> None:
         host = _MediatingHost()

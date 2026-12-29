@@ -287,7 +287,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-18-17 | Low | correctness | paa.chat.loop | `src/paa/chat/loop.py:1140-1148` (each skill result is appended and the accumulated tuple is rendered into the next prompt) | confirmed | superseded by current implementation | SUPERSEDED |
 | F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:1134-1138:1129-1133 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
 | F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:1914-1917:1890-1893 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
-| F-18-18 (merged alias — see canonical) | Low | performance | paa.tui.chat.app / widgets | src/paa/tui/chat/app.py:666-679 (`_stream_buf` is never cleared on flush; each f | confirmed | not individually verified | OPEN |
+| F-18-18 (merged alias — see canonical) | Low | performance | paa.tui.chat.app / widgets | src/paa/tui/chat/app.py:1268-1281 (`_stream_buf` is never cleared on flush; each f | confirmed | not individually verified | OPEN |
 | F-18-13 | Low | ux / consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:759-763 (`except Exception` -> `chat.stream.mark_cancell | confirmed | not individually verified | OPEN |
 | F-18-14 | Low | consistency | paa.tui.chat.app / paa.chat.loop | src/paa/tui/chat/app.py:2150-2153 (`action_quit` -> `self.exit()` without checki | likely | not individually verified | OPEN |
 | F-18-15 | Low | ux / continuity | paa.chat.loop / paa.tui.chat.app | src/paa/chat/loop.py:1142-1148 (remember runs only after think completes — a can | confirmed | not individually verified | OPEN |

@@ -1328,14 +1328,19 @@ class BuiltinPlanExecuteCritique:
                 step_agent = AgentRole.WORKER.value
 
             # The worker packet (#413) hydrates before the retry loop for
-            # every step, whoever the step names (#403): the builder's two
-            # hard rules — no narrative domains, no vacant required
-            # primitives — gate the step's declared context before anything
-            # is dispatched for it. The packet is read by the worker stage
-            # alone; a step routed to a named agent still pays the gate and
-            # carries the packet in its delegation payload unread.
+            # the steps that run on the worker stage — the packet's only
+            # reader (#403). A step routed to a named agent is mediated with
+            # its action as the goal and no packet: the builder's two hard
+            # rules are the sandbox worker's (no narrative enters a sandbox,
+            # no vacant primitive reaches a mutation), a named agent builds
+            # its own context, and a failed hydration there refused the step
+            # over primitives its executor never read — while touching
+            # decay clocks for facts nobody reads.
             worker_packet: dict[str, Any] | None = None
-            if self.stages.worker_context_builder is not None:
+            if (
+                self.stages.worker_context_builder is not None
+                and step_agent == AgentRole.WORKER.value
+            ):
                 worker_packet = await self._hydrate_worker(state, ctx, index, step)
 
             start_attempt = state.step_attempts.get(index, 0)
