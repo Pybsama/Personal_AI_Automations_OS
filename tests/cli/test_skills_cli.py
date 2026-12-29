@@ -248,7 +248,14 @@ class TestSkillsActivate:
         hub = _make_hub(tmp_path)
         install = runner.invoke(
             app,
-            ["skills", "install", "--allow-unverified", "--no-activate", str(hub)],
+            [
+                "skills",
+                "install",
+                "--allow-unverified",
+                "--allow-weak-isolation",
+                "--no-activate",
+                str(hub),
+            ],
         )
         assert install.exit_code == 0, install.stdout
 
