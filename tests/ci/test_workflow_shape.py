@@ -785,3 +785,57 @@ class TestWorkflowJobTimeouts:
                     missing.append(f"{wf.name}:{job_id}")
         assert seen_jobs > 0
         assert not missing, f"workflow jobs missing explicit timeout-minutes: {missing}"
+DEPLOY_WF = REPO_ROOT / ".github" / "workflows" / "deploy.yml"
+
+
+class TestDeployDockerBuildRetry:
+    """Issue #359: deploy.yml image builds must carry the retry() loop.
+
+    ci.yml's embed-image job wraps both ``docker build`` invocations in a
+    5-attempt ``retry()`` loop with growing backoff to cover transient
+    base-image pull failures. deploy.yml builds the same two Dockerfiles and
+    must follow the exact same convention.
+    """
+
+    BUILD_STEPS = (
+        "build the base runtime image",
+        "build the embed image",
+    )
+
+    def test_every_deploy_docker_build_step_is_wrapped_in_retry(self):
+        from tests.ci.test_action_steps import _step_run_block
+
+        text = DEPLOY_WF.read_text(encoding="utf-8")
+        for step_name in self.BUILD_STEPS:
+            block = _step_run_block(text, step_name)
+            assert "retry()" in block, (
+                f"deploy.yml step {step_name!r} must define retry()"
+            )
+            assert 'if [ "$attempt" -ge 5 ]; then' in block, (
+                f"deploy.yml step {step_name!r} must retry up to 5 attempts"
+            )
+            assert "sleep $((attempt * 10))" in block, (
+                f"deploy.yml step {step_name!r} must use growing backoff"
+            )
+            assert re.search(r"^\s*retry docker build\b", block, re.M), (
+                f"deploy.yml step {step_name!r} must invoke 'retry docker build'"
+            )
+            assert not re.search(r"^\s*docker build\b", block, re.M), (
+                f"deploy.yml step {step_name!r} must not call bare 'docker build'"
+            )
+
+    def test_no_bare_docker_build_anywhere_in_deploy_workflow(self):
+        code = _code_text(DEPLOY_WF)
+        build_lines = [
+            line.strip()
+            for line in code.splitlines()
+            if re.search(r"\bdocker\s+build\b", line)
+        ]
+        assert build_lines, "expected docker build invocations in deploy.yml"
+        bare = [
+            line for line in build_lines
+            if not re.search(r"\bretry\s+docker\s+build\b", line)
+        ]
+        assert not bare, (
+            f"deploy.yml contains bare 'docker build' invocation(s) without retry: {bare}"
+        )
