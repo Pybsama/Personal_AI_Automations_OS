@@ -34,6 +34,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 ### Fixed
 
+- `paa acp serve`: a long-lived connection no longer grows its session table without bound. At
+  most 64 sessions live on one connection; when the connection is full, `session/new` ends the
+  least recently used idle session (`stopped_reason="acp-evicted"`) to make room, and answers
+  `-32002` (`session limit reached`) while every session has a turn in flight rather than
+  disrupting a turn (#347).
+
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
