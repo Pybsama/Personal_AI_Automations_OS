@@ -1039,13 +1039,16 @@ def _report_lifecycle(event: str, **details: Any) -> None:
     gone — a black-box verification harness that stopped reading the CLI's
     output leaves the next log write raising :class:`BrokenPipeError`.
     Raised from the tail of ``_connect()`` that exception escaped with the
-    pool still open — before the F12 ``try`` in ``Runtime.build`` that would
-    have closed the substrate — and the pool's worker thread outlived the
-    process's own exit. Raised from the tail of ``close()`` it replaces the
-    error a failed ``_connect()`` is handling through ``close()``, and
-    ``Runtime.close()`` reports a close that succeeded as one that failed.
-    The report is made — but reporting must never become the thing that
-    breaks a connect or a close that worked.
+    pool still open, before the F12 ``try`` in ``Runtime.build`` that exists
+    so that nothing escapes ``build()`` with the substrate open; the pool and
+    its connection tasks were then left for the loop's teardown to cancel.
+    (Unlike SQLite's aiosqlite workers, psycopg_pool's async pool runs no
+    thread, so this door orphans a pool rather than blocking interpreter
+    exit — the ownership violation is the same one.) Raised from the tail of
+    ``close()`` it replaces the error a failed ``_connect()`` is handling
+    through ``close()``, and ``Runtime.close()`` reports a close that
+    succeeded as one that failed. The report is made — but reporting must
+    never become the thing that breaks a connect or a close that worked.
     """
     try:
         log.info(event, **details)
@@ -1057,9 +1060,12 @@ def _report_lifecycle(event: str, **details: Any) -> None:
 async def _release_failed_pool(db: PostgresDatabase) -> None:
     """Close a pool whose ``open()`` failed, and clear the attribute with it.
 
-    By the time ``open(wait=True)`` raises, it has already started the
-    pool's worker thread; a pool dropped without ``close()`` keeps that
-    thread retrying the connection for the life of the process. The close is
+    A pool whose ``open()`` failed is still a pool this object opened, so
+    it is this object's to close before the error is raised — the same rule
+    the schema-failure path below it follows. On the locked psycopg_pool a
+    ``PoolTimeout`` has closed the pool itself and this close is a no-op;
+    any other failure out of ``open()`` leaves it open with its connection
+    tasks running, and nothing else would ever close it. The close is
     best-effort and bounded by the pool's own timeout — the failure being
     reported is the open's, never the close's — and the attribute is
     cleared here, in the same step, so the raise that follows cannot find

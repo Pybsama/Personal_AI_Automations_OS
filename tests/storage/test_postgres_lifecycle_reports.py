@@ -4,12 +4,14 @@ Issue #379's hang was fixed on the SQLite substrate: the connect report at
 the tail of ``_connect()`` and the close reports were log writes that could
 raise on a stream whose reader had gone away, escaping with the connection
 pool still open — before the F12 ``try`` in ``Runtime.build`` that would
-have closed the substrate on failure. The PostgreSQL substrate has the same
-shape, and one more door: ``postgres.connected`` sits at the tail of
-``_connect()`` too, and a pool whose ``open(wait=True)`` failed was dropped
-without ``close()`` — by the time psycopg_pool raises ``PoolTimeout`` its
-``open()`` has already started the pool's worker thread, and a pool that is
-never closed keeps it, retrying the connection in the background.
+have closed the substrate on failure. The PostgreSQL substrate kept the same
+doors open, and one more: ``postgres.connected`` sits at the tail of
+``_connect()`` too, and a pool whose ``open()`` failed was dropped without a
+``close()``. Here the consequence is an orphaned pool rather than the
+SQLite hang — psycopg_pool's async pool runs its connection workers as tasks
+on the loop, not as threads, so nothing blocks ``threading._shutdown`` — but
+the ownership violation is the same one F12 exists to prevent: nothing may
+escape ``build()`` with the substrate open.
 
 These tests are driver-free on purpose, the same way
 ``tests/storage/test_errors.py::TestTheServerConnectLock`` is: psycopg and
@@ -17,8 +19,7 @@ psycopg_pool are the ``postgres`` extra, and the contract under test — no
 report write may escape with the pool open, and a failed open closes what
 it started — needs a pool that can be made to fail, not a server. The real
 pool's lifecycle against a live server is the ``requires_postgres`` suite's;
-what is pinned here is the control flow around it, which is the part that
-left the process with a thread it never released.
+what is pinned here is the control flow around it.
 """
 
 from __future__ import annotations
@@ -59,11 +60,10 @@ def _fake_pool(*, fail_open: bool = False) -> tuple[type, list[Any]]:
     """A stand-in for ``psycopg_pool.AsyncConnectionPool``, and its instances.
 
     The substrate constructs the pool with ``open=False`` and then calls
-    ``open(wait=True)`` itself — the real pool starts its worker thread
-    inside that ``open()``, and that is the thread a dropped pool leaks. The
-    fake records ``open`` and ``close`` so a test can assert both happened;
-    with ``fail_open`` the ``open()`` raises the way a server that never
-    answers makes the real one raise ``PoolTimeout``.
+    ``open(wait=True)`` itself — the real pool starts its connection tasks
+    inside that ``open()``. The fake records ``open`` and ``close`` so a test
+    can assert both happened; with ``fail_open`` the ``open()`` raises the
+    way a server that never answers makes the real one raise ``PoolTimeout``.
     """
     instances: list[Any] = []
 
@@ -120,12 +120,16 @@ async def test_connect_completes_when_the_report_stream_is_dead(
 
 
 async def test_a_pool_whose_open_fails_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A connect that fails at ``open()`` does not drop the pool it started.
+    """A connect that fails at ``open()`` closes the pool it tried to open.
 
-    The real ``open(wait=True)`` raises only after it has started the pool's
-    worker thread; dropping the pool without ``close()`` leaves that thread
-    retrying the connection for the life of the process. Pre-fix
+    A pool whose ``open()`` failed is still this object's to close before
+    the error is raised — the rule the schema-failure path follows. On the
+    locked psycopg_pool a ``PoolTimeout`` has closed the pool itself and
+    the close is a no-op; any other failure out of ``open()`` leaves it open
+    with its connection tasks running and nothing else to close it. Pre-fix
     ``_connect()`` set ``self._pool = None`` and raised with no ``close()``.
+    Pinned at the pool seam, so the contract holds whatever the driver's
+    failure shape.
     """
     pool_class, pools = _fake_pool(fail_open=True)
     monkeypatch.setattr(postgres_module, "_require_psycopg", lambda: (None, None, pool_class))
