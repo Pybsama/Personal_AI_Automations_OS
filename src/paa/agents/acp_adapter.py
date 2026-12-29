@@ -447,15 +447,19 @@ class AcpSubagentAdapter:
     def _binding_context_for(ctx: InvocationContext, workspace: Path) -> BindingContext:
         """Build the binding context carrying the invocation's identities.
 
-        The correlation rides the thread slot and the invocation id rides the
-        segment slot so a binding's argv and env markers attribute the run
-        without minting a thread record.
+        The thread slot carries the ThreadEngine thread the orchestrator linked
+        under the parent task when one exists — the id the harness markers
+        attribute the run to — and else the correlation id, an attribution
+        marker with no thread record; the invocation id rides the segment
+        slot. The runner fills its own context's thread slot from the same
+        identities for the argv (#300), so the markers and the argv never
+        name different threads for one launch.
         """
         from paa.thread.harness import BindingContext
 
         return BindingContext(
             workspace=workspace,
-            thread_id=ctx.correlation_id,
+            thread_id=ctx.thread_id or ctx.correlation_id,
             segment_id=ctx.invocation_id,
         )
 

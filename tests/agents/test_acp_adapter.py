@@ -463,6 +463,26 @@ class TestHappyPath:
 
         assert factory_argv == [("thread-marker", expected_slot, "inv-1")]
 
+    @pytest.mark.parametrize(
+        ("thread_id", "expected_marker"),
+        [(None, "corr-1"), ("thr-1", "thr-1")],
+        ids=["unlinked-falls-back-to-the-correlation", "linked-thread-wins"],
+    )
+    async def test_the_child_thread_marker_takes_the_linked_thread_id(
+        self, tmp_path, ledger, thread_id: str | None, expected_marker: str
+    ) -> None:
+        # #300 + #422: the env markers are built from the same binding-context
+        # identities as the argv, so a linked run's PAA_THREAD_ID attributes it
+        # to the thread and an unlinked one to the correlation id — the two
+        # contexts never name different threads for one launch.
+        client = _FakeAcpClient()
+        adapter, _ = _adapter(client, ledger)
+        await adapter.invoke(_ctx(tmp_path, thread_id=thread_id))
+
+        assert client.started_env is not None
+        assert client.started_env["PAA_THREAD_ID"] == expected_marker
+        assert client.started_env["PAA_THREAD_SEGMENT"] == "inv-1"
+
     async def test_tier_is_capped_by_the_manifest_declared_tier(
         self, tmp_path, ledger
     ) -> None:
