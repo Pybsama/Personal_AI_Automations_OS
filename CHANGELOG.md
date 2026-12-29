@@ -69,6 +69,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   favour of the live `docs/Audit/remediation/findings-ledger.csv` (#99).
 - The redirect note left at `docs/plans-and-audits/MCP_AND_PLUGINS.md` by the #99 dedup is trimmed
   to a short pointer to the canonical `docs/MCP_AND_PLUGINS.md` (#289).
+- `paa acp client` prints the agent's ACP session id after every turn (`session id: ...`), and
+  `--session-id <id>` resumes that agent session (`session/load`) instead of creating a new one; an
+  id the agent does not know fails the run instead of silently starting fresh. The `builtin.acp-client`
+  pipeline gets the same handle as a `session_id` param, and every exchange's id rides its
+  `acp.exchange` journal row and result (#416).
 
 ### Fixed
 
