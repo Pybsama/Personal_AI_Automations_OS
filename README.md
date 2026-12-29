@@ -326,19 +326,7 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 | Credential broker v0 + connector manifests + the harness engineer's config gate (ADR-0062) | Tested | 80 (credentials 23 + connectors 26 + harness_engineer 31) |
 
 <!-- STATUS:BEGIN -->
-**Generated status** (`scripts/status.py`): 333 `src/**/*.py` files, 184,721 physical lines; 11,190 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,285 physical lines; 10,905 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,302 physical lines; 10,911 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,323 physical lines; 10,941 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,338 physical lines; 10,916 tests collected.
-**Generated status** (`scripts/status.py`): 329 `src/**/*.py` files, 180,554 physical lines; 10,933 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,304 physical lines; 10,905 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,292 physical lines; 10,904 tests collected.
-**Generated status** (`scripts/status.py`): 329 `src/**/*.py` files, 180,498 physical lines; 10,929 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,292 physical lines; 10,904 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,106 physical lines; 10,878 tests collected.
-**Generated status** (`scripts/status.py`): 330 `src/**/*.py` files, 181,154 physical lines; 10,937 tests collected.
-**Generated status** (`scripts/status.py`): 326 `src/**/*.py` files, 179,198 physical lines; 10,887 tests collected.
+**Generated status** (`scripts/status.py`): 333 `src/**/*.py` files, 185,348 physical lines; 11,376 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 
