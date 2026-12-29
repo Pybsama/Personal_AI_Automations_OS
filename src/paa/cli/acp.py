@@ -330,7 +330,7 @@ def client(
 
                 await acp.initialize(timeout_seconds=handshake_timeout)
                 if session_id:
-                    loaded = await acp.load_session(session_id)
+                    loaded = await acp.load_session(session_id, timeout_seconds=handshake_timeout)
                 else:
                     loaded = await acp.new_session(timeout_seconds=handshake_timeout)
                 stop = await acp.prompt(

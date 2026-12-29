@@ -344,7 +344,9 @@ class AcpExchangeFacade:
             handshake_timeout = handshake_timeout_for(timeout_s)
             await client.initialize(timeout_seconds=handshake_timeout)
             if resume_session_id:
-                session_id = await client.load_session(resume_session_id)
+                session_id = await client.load_session(
+                    resume_session_id, timeout_seconds=handshake_timeout
+                )
             else:
                 session_id = await client.new_session(timeout_seconds=handshake_timeout)
             stop = await client.prompt(
