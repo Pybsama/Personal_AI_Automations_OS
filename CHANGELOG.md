@@ -71,6 +71,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   swapped for a symlink, FIFO, socket or directory between the `lstat` and the read is refused
   instead of read unbounded, followed, or blocked on (#348).
 
+- The MCP proxy configs the recorder generates (`mcp-servers.json` / `opencode-mcp.json`, behind
+  `paa thread run --record` and the evals launchers) name the running process's own `paa` import
+  root on the proxy's command line, ahead of the current directory. The vendor spawns the proxy
+  with the workspace as its cwd, and under `python -c` the cwd is first on `sys.path`, so a `paa/`
+  package planted in an untrusted workspace could previously become the policy proxy (#415).
+
 ### Changed
 
 - The composition manager runs its independent delegations concurrently instead of one after
@@ -99,6 +105,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   id the agent does not know fails the run instead of silently starting fresh. The `builtin.acp-client`
   pipeline gets the same handle as a `session_id` param, and every exchange's id rides its
   `acp.exchange` journal row and result (#416).
+- `paa thread run --record` hands the segment's run dir to the harness as an MCP config pointing
+  at `paa record proxy`: claude-code receives it through `--mcp-config` and opencode through
+  `OPENCODE_CONFIG`. Codex has no verified MCP config flag, so its recorded segments stay
+  observed. The config builders live in `paa.recorder.core`, shared with the evals launchers (#415).
 
 ### Fixed
 
