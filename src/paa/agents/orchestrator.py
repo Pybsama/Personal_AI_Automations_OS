@@ -247,6 +247,7 @@ class ChiefOrchestrator:
         subagent_registry: SubagentRegistry | None = None,
         package_trust_boundary: PackageTrustBoundary | None = None,
         thread_engine: Any = None,
+        fact_repository: FactRepository | None = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue
@@ -280,6 +281,15 @@ class ChiefOrchestrator:
         # dispatches as it always has.
         self._package_trust_boundary = package_trust_boundary
         self._thread_engine = thread_engine
+        # The memory hub's recall door, injected rather than constructed: the
+        # same FactRepository the coder's ``recall_facts`` tool reads, so an
+        # external child's prompt and a coder recall run through one door
+        # instead of two recall ladders that can drift. The orchestrator holds
+        # the door, not the relational substrate behind it. ``None`` — the
+        # honest default for a hand-wired host — is "this orchestrator was not
+        # wired to the memory hub", and the child prompt composes from the
+        # lineage packet and the goal alone, never a raise.
+        self._fact_repository = fact_repository
         self._agent_manifest_ids: dict[str, str] = {}
 
         self._agents: dict[str, Agent] = {}
@@ -2048,21 +2058,132 @@ class ChiefOrchestrator:
             return declared
         return ""
 
-    @staticmethod
-    def _child_task_prompt(payload: dict[str, Any]) -> str:
+    async def _child_task_prompt(
+        self, payload: dict[str, Any], ctx: AgentContext
+    ) -> str:
         """The bounded instruction one external child is driven with.
 
-        The delegated payload's own ``goal`` when it carries one; otherwise
-        the canonical JSON of the payload, bounded. The prompt is the
-        child's work order, not an authority grant — the context the
-        adapters receive is host-minted around it.
+        The child's work order, not an authority grant — the context the
+        adapters receive is host-minted around it. Composed from three
+        ingredients, so an external child starts with the context an
+        internal stage would instead of a bare goal string:
+
+        1. the delegation payload's ``goal`` (the canonical JSON of the
+           payload, bounded, when it carries none — the legacy fallback,
+           unchanged);
+        2. the lineage's hydrated context packet
+           (:meth:`_child_context_packet`) — the *same* ``CONTEXT_HYDRATED``
+           material the in-process planner's message carries
+           (``pipelines/builtin.py`` sends ``state.context_packet`` as the
+           planner's ``context``), rendered through
+           :func:`_child_packet_lines`;
+        3. a bounded recall over the memory hub for the goal
+           (:meth:`_child_recalled_facts`), rendered through
+           :func:`_child_fact_lines`.
+
+        No parent session turns are attached — the packet carries what the
+        gatherer selected, and transcript reach is deliberately not invented
+        here. Everything is bounded and deterministic: the packet renders at
+        most :data:`_CHILD_PACKET_ELEMENTS` elements of at most
+        :data:`_CHILD_ELEMENT_CHARS` chars, the recall at most
+        :data:`_CHILD_RECALL_FACTS` facts, and the composed prompt at most
+        :data:`_CHILD_PROMPT_CHARS` chars. A lineage with no packet and no
+        recalled facts degrades to the bare goal — the pre-context shape,
+        honestly, not a padded imitation of it.
         """
         goal = payload.get("goal")
-        if isinstance(goal, str) and goal.strip():
-            return goal
-        from paa.ledger.events import canonical_json
+        goal_text = goal.strip() if isinstance(goal, str) else ""
+        if not goal_text:
+            from paa.ledger.events import canonical_json
 
-        return canonical_json(payload)[:_CHILD_PROMPT_CHARS]
+            return canonical_json(payload)[:_CHILD_PROMPT_CHARS]
+        packet = await self._child_context_packet(ctx)
+        packet_lines = _child_packet_lines(packet)
+        fact_lines = _child_fact_lines(await self._child_recalled_facts(goal_text), packet_lines)
+        if not packet_lines and not fact_lines:
+            return goal_text
+        sections = [goal_text]
+        if packet_lines:
+            sections.append(
+                "PARENT CONTEXT (the lineage's hydrated context packet, top "
+                f"{_CHILD_PACKET_ELEMENTS} elements):\n"
+                + "\n".join(f"- {line}" for line in packet_lines)
+            )
+        if fact_lines:
+            sections.append(
+                "RECALLED MEMORY (the memory hub's bounded recall for the "
+                f"goal, top {_CHILD_RECALL_FACTS} facts):\n"
+                + "\n".join(f"- {line}" for line in fact_lines)
+            )
+        return "\n\n".join(sections)[:_CHILD_PROMPT_CHARS]
+
+    async def _child_context_packet(self, ctx: AgentContext) -> dict[str, Any] | None:
+        """The lineage's hydrated context packet, as the planner's stage reads it.
+
+        ``state.context_packet`` is the ``CONTEXT_HYDRATED`` payload the
+        pipeline journaled — one source for the internal planner's message
+        and the external child's prompt, so the two cannot drift apart in
+        what they know. A lineage that never hydrated (SIMPLE modality, a
+        hand-driven delegation) carries ``None``, and the caller degrades
+        honestly.
+
+        Degrade, never raise — the rule the recall rung below states, for
+        the read it guards: this projection is a ledger read awaited after
+        the ``SUBAGENT_CHILD_STARTED`` row is journaled and outside the
+        adapter try that writes the terminal fate, so an outage here would
+        refuse the delegation with a started row and no terminal fate — the
+        exact outcome the guarded rungs exist to prevent. A read that
+        fails costs the prompt its packet section, never the delegation
+        its child.
+        """
+        from paa.models.base import redact
+
+        try:
+            state = await self.project(ctx.correlation_id)
+        except Exception as exc:
+            log.warning("orchestrator.child_packet_degraded", error=redact(str(exc)))
+            return None
+        packet = state.context_packet
+        if isinstance(packet, dict):
+            return packet
+        return None
+
+    async def _child_recalled_facts(self, goal: str) -> list[Fact]:
+        """A bounded recall over the memory hub for one goal.
+
+        The coder's door, not a second ladder: resolve the goal as an
+        entity first, then fall back to the keyword text search — the same
+        :class:`~paa.memory.facts.FactRepository` rungs ``recall_facts``
+        walks, with confidence decayed at read time. No vector fallback and
+        no retention touch: the vector tier is the coder tool's model-facing
+        luxury, while this recall composes a prompt the adapter may still
+        refuse to deliver, and touching ``last_queried_at`` for facts a
+        child may never read would reset decay clocks for unread facts
+        (the REV R-W2-001 rule the context builders follow).
+
+        Degrade, never raise: a repository outage costs the prompt its fact
+        section, never the delegation its child. ``None`` — no injected
+        repository — is an unwired hub, and costs the same section.
+        """
+        repository = self._fact_repository
+        if repository is None:
+            return []
+        from paa.models.base import redact
+
+        try:
+            entity = await repository.resolve_entity(goal)
+            if entity is not None:
+                facts = await repository.query_facts(
+                    entity_id=entity.id, limit=_CHILD_RECALL_FACTS
+                )
+            else:
+                facts = await repository.search_facts_by_text(
+                    goal, limit=_CHILD_RECALL_FACTS
+                )
+        except Exception as exc:
+            log.warning("orchestrator.child_recall_degraded", error=redact(str(exc)))
+            return []
+        return facts[:_CHILD_RECALL_FACTS]
 
     async def _link_child_thread(
         self,
@@ -2286,7 +2407,7 @@ class ChiefOrchestrator:
             mandate=mandate,
             obligations=decision.enforcement,
             adapter_kind=adapter_kind,
-            task_prompt=self._child_task_prompt(payload),
+            task_prompt=await self._child_task_prompt(payload, ctx),
             timeout_s=decision.enforcement.wall_clock_limit_s,
             env_release=self._release_env_for(manifest),
             task_context=workspace_str,
@@ -2640,7 +2761,7 @@ class ChiefOrchestrator:
 # docs-references lock pins every cited line non-blank — adding an import
 # to the block at the top would shift every citation below it.
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from datetime import datetime
 
     from paa.agents.budget import BudgetLedger
@@ -2654,6 +2775,7 @@ if TYPE_CHECKING:
     )
     from paa.config import AllocatorSettings
     from paa.ledger.store import LedgerStore
+    from paa.memory.facts import Fact, FactRepository
     from paa.pipelines.rpc_contracts import GateRequest
     from paa.sandbox.base import Sandbox
 
@@ -2935,9 +3057,10 @@ def _grant_bounded_mode(live: PermissionMode, recorded: str | None) -> Permissio
 # ---------------------------------------------------------------------------
 # External-child helpers (W2, interop spec §5.2/§5.4)
 #
-# These five helpers and the placeholder below sit at the file's very tail
+# These helpers and the placeholder below sit at the file's very tail
 # for the docs-lock reason the class-tail blocks state: content above this
-# point is line-cited by docs/, and only the tail is free to grow.
+# point is line-cited by docs/, and only the tail is free to grow. (W2's
+# five; the prompt-composition half #408 added below — same rule.)
 # ---------------------------------------------------------------------------
 
 #: The named refusal the unregistered-adapter placeholder raises. It rides
@@ -2952,6 +3075,17 @@ ADAPTER_NOT_REGISTERED = "ADAPTER_NOT_REGISTERED"
 _CHILD_PROMPT_CHARS = 4000
 _CHILD_DETAIL_CHARS = 300
 
+#: The composition bounds of the child prompt's context halves (#408): the
+#: lineage's hydrated packet renders at most ``_CHILD_PACKET_ELEMENTS``
+#: elements of at most ``_CHILD_ELEMENT_CHARS`` chars each, and the memory
+#: hub's recall contributes at most ``_CHILD_RECALL_FACTS`` facts. Together
+#: with the 4000-char prompt bound above, an over-large packet or hub cannot
+#: inflate the work order past what the child's own argv/prompt channel
+#: carries — the ledger-payload rule applied to the work order itself.
+_CHILD_PACKET_ELEMENTS = 8
+_CHILD_ELEMENT_CHARS = 240
+_CHILD_RECALL_FACTS = 5
+
 
 def _child_now_iso() -> str:
     """The wall-clock instant a child journal row carries (UTC, milliseconds)."""
@@ -2964,6 +3098,61 @@ def _child_detail(message: str, reason: Any = None) -> str:
     """One bounded line for a child journal row's ``detail`` field."""
     text = message if reason is None else f"{message} ({reason})"
     return text[:_CHILD_DETAIL_CHARS]
+
+
+def _child_packet_lines(packet: Mapping[str, Any] | None) -> list[str]:
+    """Render the lineage packet's delivered elements as bounded prompt lines.
+
+    The packet is the ``CONTEXT_HYDRATED`` payload (the gatherer's own
+    ``model_dump``), so its ``elements`` are already in the gatherer's
+    priority order — the order the internal planner's message carries them
+    in, preserved here so the two halves of one lineage agree on what
+    mattered. Only the ``content`` a reader reads is rendered; the packet's
+    routing metrics describe the *parent's* pipeline decision, not the
+    child's work, and a mis-fed metric would be noise the child cannot act
+    on. Tolerant of every malformed shape a hand-written payload can hold —
+    a non-list, a non-mapping element, a blank content — each skipped, never
+    a raise: the packet is enrichment, and enrichment must not refuse the
+    delegation.
+    """
+    if not isinstance(packet, dict):
+        return []
+    elements = packet.get("elements")
+    if not isinstance(elements, list):
+        return []
+    lines: list[str] = []
+    for element in elements[:_CHILD_PACKET_ELEMENTS]:
+        if not isinstance(element, dict):
+            continue
+        content = element.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        lines.append(content.strip()[:_CHILD_ELEMENT_CHARS])
+    return lines
+
+
+def _child_fact_lines(facts: Sequence[Fact], packet_lines: Sequence[str]) -> list[str]:
+    """Render the bounded memory recall as prompt lines, deduplicated.
+
+    Each fact renders as its natural-language statement with the decayed
+    read-time confidence (``Fact.statement``'s subject-predicate-object form —
+    the same rendering the embedding text uses). A fact whose statement
+    already appears verbatim among the packet lines is dropped: the hot tier
+    of the packet and the recall door read the same table, and handing the
+    child the same line twice under two headings is padding, not context.
+    The dedup is exact-match and honest about its limit — a packet line
+    truncated at ``_CHILD_ELEMENT_CHARS`` no longer equals the full
+    statement, so a long duplicate survives as a truncated twin.
+    """
+    seen = set(packet_lines)
+    lines: list[str] = []
+    for fact in facts[:_CHILD_RECALL_FACTS]:
+        statement = " ".join(fact.statement.split())[:_CHILD_ELEMENT_CHARS]
+        if not statement or statement in seen:
+            continue
+        seen.add(statement)
+        lines.append(f"{statement} (confidence {fact.confidence:.2f})")
+    return lines
 
 
 def _delegated_domain_digest(domains: list[str]) -> str:

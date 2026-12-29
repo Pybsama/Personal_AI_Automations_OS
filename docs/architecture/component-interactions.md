@@ -83,8 +83,8 @@ flowchart TD
 
 | Component | Responsibility | Entry point | Key dependencies | Consumers | State / side effects |
 |---|---|---|---|---|---|
-| `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1420`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
-| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:738`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
+| `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1395`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
+| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:592`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
 | `LedgerStore` (`ledger/store.py:108`) | Append-only event log; idempotency, state_version, hash chain, head projection | `LedgerStore.append()` (`ledger/store.py:145`) | `Database` | Orchestrator, recovery, replay, API (`/ledger/{id}`), CLI (`paa ledger`) | Appends rows to `system_state_ledger`; updates `system_state_correlation_head` |
 | `Database` (`storage/relational/database.py:111`) | Async SQLite access layer; single writer + read pool; WAL | `Database.connect()` (`storage/relational/database.py:168`) | `aiosqlite`, `sqlite3` | Nearly every storage-writing/reading module | Creates/mutates `paa.db`; applies schema on connect |
 | `StrategicPlanner` (`agents/reasoning.py:109`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:125`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
@@ -114,15 +114,15 @@ flowchart TD
 
 ```
 CLI `paa submit` (cli/main.py:244)
-  → Runtime.submit() (runtime.py:735)
-    → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:429)
+  → Runtime.submit() (runtime.py:703)
+    → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:439)
       → LedgerStore.append(TASK_REQUESTED) (ledger/store.py:145)
       → LedgerStore.append(TASK_QUEUED)
       → queue.enqueue(StreamName.ORCHESTRATOR_CORE) (src/paa/agents/orchestrator.py:384)
 CLI `paa run <id>` / daemon dispatch / API `?run=true`
       → project(ledger, cid) (ledger/replay.py:607)
-  → Runtime.run() (runtime.py:838)
-    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:738)
+  → Runtime.run() (runtime.py:813)
+    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:592)
       → project(ledger, cid) (ledger/replay.py:600)
       → _hydrate → context builder (context_agents.py:457)
       → _plan → planner (reasoning.py:109)
@@ -226,10 +226,10 @@ paa agent "prompt" (cli/coder.py:44)
   step's declared `subtasks` each ride that door before the step's own sandbox
   command (`agents/reasoning.py:699`, issue #402).
 - **Storage substrates degrade, never raise:** `_try_vector/_try_graph/_try_queue`
-  catch all exceptions and return `None` with a warning (`runtime.py:1666-1689`).
+  catch all exceptions and return `None` with a warning (`runtime.py:1652-1675`).
 - **Sandbox probe is bounded at 40s:** `_acquire_sandbox` uses
   `asyncio.wait_for(..., timeout=_SANDBOX_PROBE_BOUND_SECONDS)` then falls
-  back to subprocess (`runtime.py:1934`).
+  back to subprocess (`runtime.py:1920`).
 - **API is an edge layer only:** `create_app` parses/validates and delegates to
   `Runtime`; it holds no application state and makes no model calls
   (`api/app.py:60`).

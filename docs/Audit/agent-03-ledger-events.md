@@ -120,7 +120,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
    terminal classification, (c) replay mapping, (d) ledger-before-side-effect:
    - ledger-before-effect holds at: `submit` (TASK_QUEUED before queue
      enqueue, orchestrator.py:365-381), delegation block
-     (STATE_ROLLBACK_TRIGGERED before failure return, orchestrator.py:614-637),
+     (STATE_ROLLBACK_TRIGGERED before failure return, orchestrator.py:624-647),
      tier sweeper (event before row UPDATE, tier.py:216-246), allocator
      (ATTENTION_ALLOCATED before notify, allocator.py:313-350), thread engine
      (grant + THREAD_CREATED before file write, src/paa/thread/engine.py:798-825), coder
@@ -203,7 +203,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Trigger: a task that deterministically crashes during step execution (OOM, sandbox kill). Each boot: sweep resumes → `EXECUTION_STARTED(attempt=0, step-N)` deduped → worker crashes again → requeue → repeat, indefinitely, with the ceiling never reached. The resumed run's `VALIDATION_FAILED(attempt=0, step-N)` is likewise suppressed, so a repeated critique failure also vanishes from the record.
 - Expected: each genuine re-execution is a distinct ledger event and the retry ceiling eventually abandons a poison task (recovery.py:1431).
 - Actual: `attempts` counts distinct `(attempt, discriminator)` `EXECUTION_STARTED` rows, not executions; a crashing step is retried forever.
-- Impact: unbounded boot-sweep/requeue loops for poison tasks; under-counted `attempts` also feeds `EXECUTION_FAILED`'s attempt value (orchestrator.py:500-503) and operator dashboards. The ledger stays internally consistent, so this is reliability, not corruption.
+- Impact: unbounded boot-sweep/requeue loops for poison tasks; under-counted `attempts` also feeds `EXECUTION_FAILED`'s attempt value (orchestrator.py:512-515) and operator dashboards. The ledger stays internally consistent, so this is reliability, not corruption.
 - Recommended fix: make the step attempt lineage-global — e.g. `attempt=projection.attempts + loop_attempt` (the projection is read at loop entry), or add a per-process/epoch component to the discriminator on resume; state the convention next to the ADR-0008 note in the vocabulary.
 - Missing test: an integration test driving `builtin._execute_steps` through a simulated crash-resume where the pre-crash `EXECUTION_STARTED(attempt=0, step-0)` exists — asserting the resumed append is NOT suppressed (today it is). `test_recovery.py:118-133` writes attempts 0–3 directly and cannot see this.
 
