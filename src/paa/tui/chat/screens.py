@@ -1640,11 +1640,19 @@ class ToolConfirmModal(ModalScreen[bool]):
         Binding("escape", "refuse", "deny", priority=True),
     ]
 
-    def __init__(self, *, tool: str, reason: str, args_preview: str) -> None:
+    def __init__(
+        self,
+        *,
+        tool: str,
+        reason: str,
+        args_preview: str,
+        on_unmount: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__()
         self._tool = tool
         self._reason = reason
         self._args_preview = args_preview
+        self._on_unmount_cb = on_unmount
 
     def compose(self) -> ComposeResult:
         from paa.tui.chat.render import sanitize_tool_args
@@ -1669,6 +1677,10 @@ class ToolConfirmModal(ModalScreen[bool]):
             ),
             id="tool-confirm-body",
         )
+
+    def on_unmount(self) -> None:
+        if self._on_unmount_cb is not None:
+            self._on_unmount_cb()
 
     def action_approve(self) -> None:
         self.dismiss(True)
