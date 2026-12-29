@@ -753,8 +753,8 @@ class WorkerCell(Agent):
 
         The scratch jail is per-*lineage*, and it no longer outlives the
         lineage (issue #412): the orchestrator's discard of the lineage's
-        state releases it (:meth:`release_scratch`) when the run that owns
-        it ends, and a bounded LRU — ``scratch_cap`` — is the safety net for
+        state releases it (:meth:`release_scratch`) when a run ends the
+        lineage, and a bounded LRU — ``scratch_cap`` — is the safety net for
         a lineage whose discard never fires. Both cleanup paths refuse to
         delete a directory while a step is still running in it, so neither
         the release nor the eviction can break an in-flight run — and the
@@ -851,23 +851,23 @@ class WorkerCell(Agent):
             self._scratch_run_retains.get(correlation_id, 0) + 1
         )
 
-    def release_scratch(self, correlation_id: str) -> None:
-        """Drop one finished lineage's scratch jail (issue #412).
+    def release_scratch(self, correlation_id: str, *, lineage_over: bool = True) -> None:
+        """Drop a finished lineage's scratch jail, or only its run retain (#412).
 
-        The orchestrator's run door calls this from the same ``finally``
-        that discards the lineage's dispatch state: the lineage is over, the
-        jail has no future reader, and the directory and its dict entry go
-        now instead of living for the process lifetime. The run retain the
-        door's opening took (:meth:`retain_scratch`) goes back here too, in
-        the same call, so the mid-run protection never outlives the run
-        that needed it. In-flight-safe by construction — a jail with a step
-        still running is *deferred* (the last step's exit disposes it)
-        rather than deleted under the step's feet — and idempotent: a
-        lineage that never allocated one is a no-op, and the LRU cap, not
-        this method's caller, is the safety net for the lineages whose
-        discard never fires. The id is the same string form the scratch
-        map keys on (``str(correlation_id)``), so the orchestrator passes
-        exactly what it discarded.
+        The orchestrator's run door calls this from the same ``finally`` that
+        discards the lineage's dispatch state. The run retain the door's
+        opening took (:meth:`retain_scratch`) goes back on every call, so the
+        mid-run protection never outlives the run that needed it. The jail
+        itself goes only when ``lineage_over`` — the run ended the lineage in
+        a terminal phase — because a cancelled or parked run is not the
+        lineage's end: recovery re-queues it, the resumed run skips the steps
+        already completed, and those steps' files must still be in the jail,
+        and a kept jail is idle and un-retained — the LRU cap bounds it.
+        In-flight-safe by construction — a jail with a step still running is
+        *deferred* (the last step's exit disposes it) rather than deleted under
+        the step's feet — and idempotent: a lineage that never allocated one is
+        a no-op. The id is the string form the scratch map keys on
+        (``str(correlation_id)``): the orchestrator passes what it discarded.
         """
         key = correlation_id
         # The run-door retain goes back first: the run is over, so the jail
@@ -880,7 +880,7 @@ class WorkerCell(Agent):
         else:
             self._scratch_run_retains.pop(key, None)
         jail = self._scratch.get(key)
-        if jail is None:
+        if jail is None or not lineage_over:
             return
         if jail.in_flight > 0:
             jail.discard_pending = True

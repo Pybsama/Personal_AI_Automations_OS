@@ -130,6 +130,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
   `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
   ignored there (#353).
+- A task that declares no workspace runs its steps in a per-lineage scratch directory under the
+  system temp dir. Those directories (and the correlation ids keyed them by) are no longer
+  retained for the process lifetime: the directory is removed when a run ends its lineage in a
+  terminal phase, and the worker caps what it retains at 128 with an LRU that never evicts a jail
+  a step is still running in or a run still holds — so a long-lived daemon no longer accumulates
+  one directory per task. A cancelled or parked run keeps its jail, because recovery re-queues
+  the lineage and the resumed steps need the earlier steps' files; such a jail is bounded by the
+  cap. `daemon.started` now carries a `cleanup` field stating who owns the lifecycle and that
+  platform temp-dir cleanup is only the fallback for a directory leaked by a crash (#412).
 
 ### Removed
 

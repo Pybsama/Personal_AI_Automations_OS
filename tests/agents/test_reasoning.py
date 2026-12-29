@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from paa.agents.base import AgentContext, AgentMessage, MessageType
 from paa.agents.reasoning import CriticReviewer, StrategicPlanner, TaskRouter, WorkerCell
@@ -816,6 +819,21 @@ class TestWorkerSandboxWorkspace:
         jails = [Path(invocation["workspace_path"]) for invocation in dry.invocations]
         assert jails[0] == jails[1], "steps of one task must share that task's jail"
         assert jails[0] != jails[2], "two tasks must not share a scratch jail"
+
+
+@pytest.fixture(autouse=True)
+def _scratch_jails_under_tmp_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker's ``tempfile.mkdtemp`` jails land under ``tmp_path``.
+
+    The lifecycle suite leaves jails alive on purpose — the lineage that was
+    *not* released, the cap's survivors — and against the real temp dir that
+    was one leaked directory per such test, thirteen per run: the leak #412
+    is about, reproduced by its own suite. ``mkdtemp`` reads
+    ``tempfile.tempdir`` (set, not the env: ``gettempdir`` caches its
+    first answer), so the scratch stays inside the per-test directory.
+    """
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 class _GatedSandbox(DryRunSandbox):
