@@ -147,7 +147,7 @@ Existing (pre-existing) documents retained in `docs/`:
 - [EXTENSIBILITY_PIPELINES.md](EXTENSIBILITY_PIPELINES.md) — pluggable agentic loops design.
 - [ROADMAP.md](ROADMAP.md), [VISION.md](VISION.md).
 - [deployment/docker.md](deployment/docker.md)
-- [adr/README.md](adr/README.md) — ADR index (0001–0018 and 0019–0026, 0028–0035; 0027 reserved); bodies on disk: 0008, 0010, 0015, 0019–0026, 0028–0035.
+- [adr/README.md](adr/README.md) — ADR index (0001–0026, 0028–0047, 0050–0064; 0027 reserved, 0048–0049 unassigned); bodies on disk: 0008, 0010, 0015, 0019–0026, 0028–0047, 0050–0064.
 - [memory-polish/plans/Plan1.md](memory-polish/plans/Plan1.md) — dated memory-polish proposal (in scope for the `path:line` lock).
 - [MCP_AND_PLUGINS.md](MCP_AND_PLUGINS.md), [flexability-audit.md](plans-and-audits/flexability-audit.md) — dated proposals/audits (in scope for the `path:line` lock). The executed wave plans `w3-w5.md` and `w6-w7-w9.md` were archived 2026-12-18 to [plans/archive/](plans/archive/README.md) — executed plans are provenance, excluded from the lock, and excluded from `docs/plans` scope by the same rule. The #99 dedup removed the duplicates: the stale pre-Wave-5 `plans-and-audits/MCP_AND_PLUGINS.md` snapshot (a redirect note remains at [plans-and-audits/MCP_AND_PLUGINS.md](plans-and-audits/MCP_AND_PLUGINS.md)) and the `w6-w7-w9-legacy-copy.md` divergent snapshot, and renamed the folder from `plans and audits/` to drop the spaces.
 
@@ -179,7 +179,7 @@ downstream consumers, then update the corresponding flow trace and this index.
 ## E. Verification and known gaps
 
 - Observability has unit and integration coverage in `tests/observability/` and runtime composition coverage in `tests/integration/test_runtime_build_wiring.py`; production run telemetry is persisted in the execution-run projection.
-- `docs/adr/README.md` indexes ADRs 0001–0018 and 0019–0026, 0028–0035 (0027 reserved) but only 0008, 0010, 0015, 0019–0026 and 0028–0035 have bodies on disk ("Known-stale references" in AGENTS.md).
+- `docs/adr/README.md` indexes ADRs 0001–0026, 0028–0047 and 0050–0064 (0027 reserved, 0048–0049 unassigned) but only 0008, 0010, 0015, 0019–0026, 0028–0047 and 0050–0064 have bodies on disk ("Known-stale references" in AGENTS.md).
 - `src/paa/agents/specialists/` ships the coding specialist (`coding.py`, ADR-0041), now passed to the orchestrator by `Runtime.build` (`src/paa/runtime.py:1566`).
 - The skills layer imports cleanly but is not yet wired into the orchestrator's main
   task path (no built-in file-edit/bash/web skills). The marketplace and coder halves
