@@ -11,7 +11,7 @@ temporary_mitigation: no
 deep_issue_flag: no
 least_confident_about: LLMFactExtractor constructor signature (resolved lazily via getattr; T-003 will fill the class and its constructor)
 confidence: high
-last_comms_line_read: [2026-10-25T03:15:35Z] ORCH -> W2-IMPL-02 | DECISION | T-005 | FACT T-004 committed at cb79438 with extraction_model fields at config.py:258-264
+last_comms_line_read: [2026-10-25T03:15:35Z] ORCH -> W2-IMPL-02 | DECISION | T-005 | FACT T-004 committed at cb79438 with extraction_model fields at config.py:260-265
 <!-- ORCH-DIGEST:END -->
 
 # Implementation report — W2-IMPL-02 — T-005 repair: wire extraction model into MemoryCreator construction
@@ -29,7 +29,7 @@ Acceptance criteria:
 
 ## 2. Verification that the problem exists
 
-[VERIFIED src/paa/config.py:259-264] `MemorySettings.extraction_model: str = ""` and `extraction_model_provider: str = ""` exist (T-004, cb79438).
+[VERIFIED src/paa/config.py:261-265] `MemorySettings.extraction_model: str = ""` and `extraction_model_provider: str = ""` exist (T-004, cb79438).
 [VERIFIED src/paa/memory/creator.py:697-717] `MemoryCreator.__init__` accepts `extractor: FactExtractor | None = None` and defaults to `RuleBasedExtractor()` when `None`.
 [VERIFIED src/paa/runtime.py] `Runtime.build()` constructed the agent heap but never built a `MemoryCreator`, so the extraction-model config flag had no consumer in the runtime composition root.
 [RAN rg `LLMFactExtractor` src/paa → no matches] `LLMFactExtractor` does not exist (T-003, next wave); it cannot be imported or instantiated in this write-set.

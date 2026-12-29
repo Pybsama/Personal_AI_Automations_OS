@@ -12,7 +12,7 @@ Your role: implementer (coder). ROOT CAUSE only; no band-aids (see STANDING-ORDE
 5. Investigation: docs/agent-ops/archive/20261106-memory-remembering-agent/reports/w0-investigation/INV-creator-runtime.md (read in FULL; it is your primary evidence)
 6. Template: docs/agent-ops/archive/20261106-memory-remembering-agent/templates/report-implementation.md
 7. COMMS.md from last WAVE-START (read before first edit)
-8. Source (verify, don't trust): src/paa/runtime.py:398-460, src/paa/memory/creator.py:799-880,1182-1210, src/paa/memory/facts.py:1057-1087, src/paa/agents/context_agents.py:241-262, src/paa/daemon.py:144-184, src/paa/api/app.py:270-277, src/paa/cli/main.py (drain command), src/paa/config.py:537-544
+8. Source (verify, don't trust): src/paa/runtime.py:398-460, src/paa/memory/creator.py:799-880,1182-1210, src/paa/memory/facts.py:1057-1087, src/paa/agents/context_agents.py:241-262, src/paa/daemon.py:145-184, src/paa/api/app.py:276-283, src/paa/cli/main.py (drain command), src/paa/config.py:538-545
 
 ## 3. Task and acceptance criteria
 Task T-001 (C01): `Runtime._build_memory_creator` constructs `VectorEmbeddingSink` when vector store + embedder available, else degrades to None + warning (same pattern as `_try_vector/_try_graph/_try_queue`). Reuse `_try_vector` result; embedder from existing factory (`settings.models` embedding fields, hash fallback allowed). Log `memory.embedding_sink` wired/degraded with embedder name. Do NOT require `sentence-transformers`, do NOT change taxonomy/schema.

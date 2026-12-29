@@ -415,3 +415,58 @@ class TestWireErrors:
 def json_of(frames: list[tuple[str, dict[str, Any]]], index: int = -1) -> str:
     """Serialize one recorded frame — the grep target of the hygiene test."""
     return json.dumps(frames[index])
+
+
+@pytest.mark.parametrize(
+    ("bad_frame", "expected_exc"),
+    [
+        (f'{{"jsonrpc":"2.0","id":1,"value":{"9" * 5000}}}', "ValueError"),
+        # Matches #275 tests (test_protocol.py, test_server_dispatch.py): 2000
+        # levels parses without RecursionError on Python 3.12+ C stacks.
+        ("[" * 70000, "RecursionError"),
+    ],
+    ids=["oversized-int", "deeply-nested"],
+)
+async def test_serve_skips_malformed_json_frame_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bad_frame: str,
+    expected_exc: str,
+) -> None:
+    """Non-JSONDecodeError failures (ValueError, RecursionError) must not kill serve()."""
+    import io
+
+    monkeypatch.setenv(client_module.BEARER_ENV, "tok-test")
+
+    async def noop_pipeline(
+        ctx: PipelineCtx, objective: str, context: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {"status": "completed", "summary": objective}
+
+    init_frame = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "pipeline.initialize",
+            "params": {"protocol": client_module.PROTOCOL_VERSION},
+        }
+    )
+    reader = io.StringIO(f"{bad_frame}\n{init_frame}\n")
+    writer = io.StringIO()
+
+    await client_module.serve(
+        noop_pipeline,
+        name="test-pipe",
+        version="0.1.0",
+        stdin=reader,
+        stdout=writer,
+    )
+
+    replies = [json.loads(line) for line in writer.getvalue().splitlines() if line.strip()]
+    assert len(replies) == 1
+    assert replies[0]["id"] == 2
+    assert replies[0]["result"]["name"] == "test-pipe"
+    stderr = capsys.readouterr().err
+    assert expected_exc in stderr
+    assert bad_frame[:40] not in stderr
+

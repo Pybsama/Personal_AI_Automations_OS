@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 from paa.evals.harnesses import DROID, _harness_script, get_adapter
-from tests.evals.conftest import src_on_path
+from tests.evals.conftest import src_dir
 
 _PY = sys.executable
 
@@ -78,13 +78,13 @@ def _write_droid_stub(tmp_path: Path, *, mode: str = "cooperate") -> Path:
         "    print('1.36.0')\n"
         "    sys.exit(0)\n"
         "if mode == 'ignore-signals':\n"
-        "    run_dir = os.environ.get('PAA_RECORD_RUN_DIR', '')\n"
-        "    if run_dir:\n"
-        "        try:\n"
-        "            with open(os.path.join(run_dir, 'stub-ready.json'), 'w') as handle:\n"
-        "                handle.write(json.dumps({'pid': os.getpid()}))\n"
-        "        except OSError:\n"
-        "            pass\n"
+        f"    ready = {str(tmp_path / 'run' / 'stub-ready.json')!r}\n"
+        "    try:\n"
+        "        os.makedirs(os.path.dirname(ready), exist_ok=True)\n"
+        "        with open(ready, 'w') as handle:\n"
+        "            handle.write(json.dumps({'pid': os.getpid()}))\n"
+        "    except OSError:\n"
+        "        pass\n"
         "    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
         "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         "    deadline = time.monotonic() + 60\n"
@@ -94,7 +94,9 @@ def _write_droid_stub(tmp_path: Path, *, mode: str = "cooperate") -> Path:
         f"witness = {str(witness)!r}\n"
         "with open(witness, 'w') as handle:\n"
         "    handle.write(json.dumps({'argv': sys.argv[1:], "
-        "'api_key': os.environ.get('FACTORY_API_KEY', '')}))\n"
+        "'api_key': os.environ.get('FACTORY_API_KEY', ''), "
+        "'record_run_dir': os.environ.get('PAA_RECORD_RUN_DIR', ''), "
+        "'record_vars': {k: v for k, v in os.environ.items() if k.startswith('PAA_RECORD_')}}))\n"
         "sys.exit(0)\n",
         encoding="utf-8",
     )
@@ -114,6 +116,7 @@ def _launch(
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "PAA_EVAL_HARNESS_BIN": str(stub),
+        "PYTHONPATH": src_dir(),
     }
     if run_dir is not None:
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
@@ -146,9 +149,8 @@ def _spawn_bound_launcher(
     run_dir.mkdir(exist_ok=True)
     env = dict(os.environ)
     env["PAA_EVAL_HARNESS_BIN"] = str(stub)
-    env["PAA_RECORD_RUN_DIR"] = str(run_dir)
     env["PAA_EVAL_HARNESS_RANGE"] = DROID.version_range
-    env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+    env["PYTHONPATH"] = src_dir()
     proc = subprocess.Popen(
         [_PY, "-u", str(_harness_script("droid.py"))],
         cwd=workspace,
@@ -191,6 +193,7 @@ class TestTheLauncherContract:
         env = {
             "PATH": "/nonexistent",
             "PAA_EVAL_HARNESS_BIN": str(tmp_path / "absent-droid"),
+            "PYTHONPATH": src_dir(),
         }
         proc = subprocess.run(
             [_PY, "-u", str(_harness_script("droid.py"))],
@@ -203,12 +206,27 @@ class TestTheLauncherContract:
         assert proc.returncode == 2
         assert "no droid binary" in proc.stderr
 
-    def test_no_run_dir_refuses_with_the_run_markers_word(
+    def test_observed_run_succeeds_without_record_run_dir_and_drops_spoofed_marker(
         self, droid_stub: Path, tmp_path: Path
     ) -> None:
+        """Issue #267: droid runs observed/T1 without PAA_RECORD_RUN_DIR,
+        and must not forward any spoofed recorder marker to the child."""
+        witness = tmp_path / "stub-argv.txt"
         proc = _launch(droid_stub, tmp_path, run_dir=None, rng=">=1.36.0,<2.0.0")
-        assert proc.returncode == 1
-        assert "PAA_RECORD_RUN_DIR" in proc.stderr
+        assert proc.returncode == 0, proc.stderr
+        seen = json.loads(witness.read_text(encoding="utf-8"))
+        assert seen["argv"][0] == "exec"
+        assert seen["record_run_dir"] == ""
+        assert seen["record_vars"] == {}
+
+        witness.unlink()
+        spoofed = _launch(
+            droid_stub, tmp_path, run_dir=tmp_path / "spoofed", rng=">=1.36.0,<2.0.0"
+        )
+        assert spoofed.returncode == 0, spoofed.stderr
+        seen_spoofed = json.loads(witness.read_text(encoding="utf-8"))
+        assert seen_spoofed["record_run_dir"] == ""
+        assert seen_spoofed["record_vars"] == {}
 
     def test_no_range_refuses_never_ungated(
         self, droid_stub: Path, tmp_path: Path
@@ -223,6 +241,38 @@ class TestTheLauncherContract:
         proc = _launch(droid_stub, tmp_path, run_dir=tmp_path, rng=">=2.0.0,<3.0.0")
         assert proc.returncode == 2
         assert "outside the declared range" in proc.stderr
+
+    @pytest.mark.parametrize(
+        ("banner", "expected_token"),
+        [
+            ("v2.1.333-rc1", "2.1.333"),
+            ("3.99 (build 2.1.333)", "2.1.333"),
+        ],
+    )
+    def test_the_refusal_message_quotes_the_shared_parser_token(
+        self, tmp_path: Path, banner: str, expected_token: str
+    ) -> None:
+        # #367: droid uses parse_reported_version, not a local _STUB_VERSION_RE.
+        from paa.evals.harnesses import parse_reported_version, version_in_range
+
+        assert parse_reported_version(banner) == expected_token
+        assert version_in_range(banner, ">=1.36.0,<2.0.0") is False
+        stub = tmp_path / "droid"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "if '--version' in sys.argv:\n"
+            f"    print({banner!r})\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+        stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+        proc = _launch(stub, tmp_path, run_dir=tmp_path, rng=">=1.36.0,<2.0.0")
+        assert proc.returncode == 2
+        assert f"version {expected_token} outside the declared range" in proc.stderr
+        if "3.99" in banner:
+            assert "3.99" not in proc.stderr
 
     def test_a_nonzero_version_probe_exit_refuses(self, tmp_path: Path) -> None:
         """Issue #264: the stub prints the in-range version and exits 3 —
@@ -265,7 +315,7 @@ class TestTheLauncherContract:
         assert not (workspace / droid_stub.name).exists()
         env = dict(DROID.child_env(_scratch_task(), workspace))
         env["PAA_RECORD_RUN_DIR"] = str(tmp_path)
-        env["PYTHONPATH"] = src_on_path()["PYTHONPATH"]
+        env["PYTHONPATH"] = src_dir()
         env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         assert Path(env["PAA_EVAL_HARNESS_BIN"]).is_absolute()
         from paa.evals.harnesses import _harness_script

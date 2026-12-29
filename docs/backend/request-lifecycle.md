@@ -10,18 +10,18 @@ outcome through the backend. It reflects the actual execution order in
 |---|---|---|
 | `paa submit "goal"` | `cli/main.py:244` | `submit` → `Runtime.submit()` |
 | `paa run <id>` | `cli/main.py:358` | `run` → `Runtime.run()` |
-| API `POST /tasks` (`?run=true`) | `api/app.py:202` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
-| API `POST /tasks` (`?run=false`) | `api/app.py:202` | Submit + queue only; daemon drains later |
+| API `POST /tasks` (`?run=true`) | `api/app.py:226` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
+| API `POST /tasks` (`?run=false`) | `api/app.py:226` | Submit + queue only; daemon drains later |
 | Daemon dispatch loop | `daemon.py:180` | `_claim_and_run()` → `Runtime.run(cid)` |
 | Recovery requeue | `recovery.py:1966` | `_requeue()` → queue → daemon dispatch |
 
-All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:592`).
+All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:625`).
 
 ## Phase 1 — Project existing state
 
 `run(correlation_id)` calls `project(self._ledger, correlation_id)`
-(`src/paa/agents/orchestrator.py:592`). If the projection is terminal, it returns immediately
-(`src/paa/agents/orchestrator.py:592`). Otherwise it builds an `AgentContext` from the
+(`src/paa/agents/orchestrator.py:625`). If the projection is terminal, it returns immediately
+(`src/paa/agents/orchestrator.py:625`). Otherwise it builds an `AgentContext` from the
 modality profile (`_context_for`, `src/paa/agents/orchestrator.py:709`).
 
 ## Phase 2 — Hydrate context

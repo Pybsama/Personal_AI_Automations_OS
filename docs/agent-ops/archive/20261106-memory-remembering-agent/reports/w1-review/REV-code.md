@@ -33,7 +33,7 @@ COMMS last line read: [2026-11-06T18:30:00Z] W1-IMPL-01 DONE.
 
 ## 1. Blind-pass findings (before reading implementer reports)
 Formed from diff + surrounding code, in finding order:
-1. `Runtime.build` threading (runtime.py:334-336) and the daemon drain call site
+1. `Runtime.build` threading (runtime.py:335-336) and the daemon drain call site
 (daemon.py:158-161) are the two production paths; scanning the test diff, tests hit
 `_build_memory_creator` directly and the API/CLI endpoints — I found no test that builds
 a `Runtime` with backends or drives the daemon loop with a recording sink. Deleting the
@@ -112,7 +112,7 @@ no test fails (no coverage; probe-only).
 
 ## 4. Findings
 ### R-W1-001 [MAJOR] Production composition paths have no test (the original failure mode)
-- Location: `src/paa/runtime.py:334-336`; `src/paa/daemon.py:158-161`; tests at
+- Location: `src/paa/runtime.py:335-336`; `src/paa/daemon.py:158-161`; tests at
 `tests/runtime/test_memory_creator.py`, `tests/api/test_daemon.py`
 - Evidence: new runtime tests call `_build_memory_creator(settings, db, model_adapter,
 vector_store=…, embedder=…)` directly. No test builds a `Runtime` with fake backends
@@ -135,7 +135,7 @@ deterministic, uses existing fixtures.
 
 ### R-W1-002 [MINOR] Drain is single-pass; backlog beyond 100 is invisible at API/CLI
 - Location: `src/paa/memory/creator.py:1220-1262`; callers `src/paa/daemon.py:159`,
-`src/paa/api/app.py:280`, `src/paa/cli/main.py:646`
+`src/paa/api/app.py:286`, `src/paa/cli/main.py:646`
 - Evidence: `drain_pending_embeddings(limit=100)` drains one batch and returns; callers
 discard the return value and never loop. Probe: 2 pending + `limit=1` → 1 indexed,
 1 remains, log says `pending=1` (batch size). A one-shot `paa memory drain` against a
@@ -164,7 +164,7 @@ deliberately disabled, reserving `warning` for the unexpected-failure path (the
 construction-exception branch already warns distinctly). No behaviour change.
 
 ### R-W1-004 [MINOR] Payload ranks by frozen snapshots; superseded facts stay indexed (deferred-by-plan)
-- Location: `src/paa/memory/creator.py:845-861`; reader `src/paa/agents/context_agents.py:251-262`
+- Location: `src/paa/memory/creator.py:845-861`; reader `src/paa/agents/context_agents.py:252-262`
 - Evidence: `confidence` is the decayed value at embed time, frozen into the point
 payload forever; decay/supersede never refresh it, and supersede never deletes the
 point. `_semantic` therefore ranks by stale confidence and can surface superseded
@@ -270,7 +270,7 @@ double-run risk for `MemoryCurator` (Wave-0 verified no cron).
 re-verify R-W1-004 with real vectors after T03 lands.
 - **T08 (e2e remember→recall):** depends on this wave's wiring; the fake-embedder-only
 coverage here is the honest limit stated by the implementer and accepted by this review.
-- Fallback sink-less creators (`daemon.py:189` `_memory_creator` fallback, `api/app.py:275`
+- Fallback sink-less creators (`daemon.py:189` `_memory_creator` fallback, `api/app.py:281`
 fallback) drain to 0 — harmless since `Runtime.build` always wires a creator; the
 implementer flagged this already (their §13.2). Agree, no action.
 
