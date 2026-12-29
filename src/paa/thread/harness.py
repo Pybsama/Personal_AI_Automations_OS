@@ -292,43 +292,43 @@ def _claude_argv(context: BindingContext) -> tuple[str, ...]:
 
 
 def _codex_argv(context: BindingContext) -> tuple[str, ...]:
-    """Codex's non-interactive segment command — two postures, one shape.
+    """Codex's non-interactive segment command — verified default posture.
 
-    The shape both branches share, per the installed 0.179.0 help:
+    Per the installed 0.179.0 help probed on 2026-12-18:
     ``exec`` with ``--json`` (JSONL events on stdout),
     ``--skip-git-repo-check`` (a thread workspace need not be a repo),
+    ``-s workspace-write`` (codex's own sandbox posture for the work),
     ``-C`` pinning its working root to the segment's workspace, and the
-    brief as the trailing prompt. The branches differ on the sandbox
-    posture:
+    brief as the trailing prompt.
 
-    * the default — ``-s workspace-write``, codex's own sandbox posture
-      for the work, the flag the 2026-12-18 probe verified;
-    * the opt-in — ``context.approve_for_me`` passes ``--approve-for-me``
-      (the approval-review preset) *instead of* the explicit sandbox flag:
-      the preset is itself a sandbox posture, so an explicit ``-s``
-      beside it would be two instructions for one slot.
-
-    Honesty note (ADR-0060): ``--approve-for-me``'s presence in the
-    installed 0.179.0 help has NOT been re-verified — the branch was
-    added 2026-12-23 in an environment with no ``codex`` binary to
-    probe. The row's fact comment carries the dated record.
+    Honesty note (ADR-0060, Issue #421): ``context.approve_for_me``
+    (``--approve-for-me``) has NOT been re-verified against an installed
+    codex-cli 0.179.0 — neither on 2026-12-23 nor on 2026-12-28 was a
+    ``codex`` binary available to probe ``codex exec --help``. Rather than
+    emitting an unverified flag inside a ``verified=True`` row, the opt-in
+    branch fails closed with ``HARNESS_FACTS_UNVERIFIED``.
     """
-    argv = [
+    if context.approve_for_me:
+        raise ThreadError(
+            "HARNESS_FACTS_UNVERIFIED: codex --approve-for-me has not been "
+            "verified against installed codex-cli 0.179.0 — refusing opt-in "
+            "until re-probed with `codex exec --help`",
+            harness="codex",
+            flag="--approve-for-me",
+            verified=False,
+            verified_at=None,
+        )
+    return (
         _vendor_bin("codex"),
         "exec",
         "--json",
         "--skip-git-repo-check",
-    ]
-    if context.approve_for_me:
-        # The opt-in preset replaces the explicit sandbox posture rather
-        # than riding beside it — the preset itself is the sandbox-and-
-        # approval posture, and the flag's presence in the installed
-        # 0.179.0 help is pending re-verification (row fact comment).
-        argv.append("--approve-for-me")
-    else:
-        argv.extend(["-s", "workspace-write"])
-    argv.extend(["-C", str(context.workspace), _brief(context)])
-    return tuple(argv)
+        "-s",
+        "workspace-write",
+        "-C",
+        str(context.workspace),
+        _brief(context),
+    )
 
 
 def _opencode_argv(context: BindingContext) -> tuple[str, ...]:
@@ -757,17 +757,19 @@ CLAUDE_CODE = HarnessBinding(
 #: ``--with-api-key`` example reads it via ``printenv``) and
 #: ``CODEX_HOME``.
 #:
-#: 2026-12-23 addendum, per ADR-0060 §5 (facts are verified per installed
-#: version, and this comment is the verification record): ``_codex_argv``
-#: grew an opt-in branch — a context with ``approve_for_me`` passes
-#: ``--approve-for-me`` (the approval-review preset) and drops the
-#: explicit ``-s workspace-write``. That flag's presence in the installed
-#: codex-cli 0.179.0 help has NOT been re-verified: the environment that
-#: made the change has no ``codex`` binary on PATH (probed with ``which
-#: codex`` → not found, so no ``codex exec --help`` could be read). The
-#: unconditional flags, the version pin and the env allowlist remain the
-#: 2026-12-18 probe's facts; re-verify the preset flag against an
-#: installed 0.179.0 before relying on the opt-in branch.
+#: 2026-12-23 addendum (updated 2026-12-28, Issue #421), per ADR-0060 §5
+#: (facts are verified per installed version, and this comment is the
+#: verification record): ``_codex_argv`` guards and rejects
+#: ``context.approve_for_me`` (``--approve-for-me``). That flag's presence
+#: in the installed codex-cli 0.179.0 help has NOT been re-verified:
+#: neither the 2026-12-23 environment nor the 2026-12-28 environment had a
+#: ``codex`` binary on PATH (``command -v codex`` → not found, so no
+#: ``codex exec --help`` could be read). Accordingly, ``approve_for_me=True``
+#: now fails closed with ``HARNESS_FACTS_UNVERIFIED`` instead of emitting an
+#: unverified flag under a ``verified=True`` row. The unconditional flags,
+#: version pin, and env allowlist remain the 2026-12-18 probe's facts;
+#: re-probe ``codex exec --help`` on an installed 0.179.0 before enabling
+#: the opt-in branch.
 CODEX = HarnessBinding(
     name="codex",
     description=(
