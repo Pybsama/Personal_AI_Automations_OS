@@ -59,9 +59,9 @@ No tracked files were modified during this audit.
 
 | Capability | Status | Evidence and conclusion |
 |---|---|---|
-| Built-in task lifecycle | **Working** | `src/paa/agents/orchestrator.py:803` hosts the run; since P1.2 the strategy is `BuiltinPlanExecuteCritique` (`src/paa/pipelines/builtin.py:1064-1476`) over the frozen facade — hydrate → plan → policy → execute/critique/retry → commit. |
+| Built-in task lifecycle | **Working** | `src/paa/agents/orchestrator.py:803` hosts the run; since P1.2 the strategy is `BuiltinPlanExecuteCritique` (`src/paa/pipelines/builtin.py:1067-1479`) over the frozen facade — hydrate → plan → policy → execute/critique/retry → commit. |
 | Runtime composition | **Working** | `src/paa/runtime.py:549-2223` wires the built-in runtime; since the 2026-11-28 round, the core runtime selects pipelines itself (`Runtime.submit(pipeline=...)`, `src/paa/runtime.py:735`) and `builtin.manager` composes registered workers through the shared host-runner table (`src/paa/pipelines/compose.py:948`). |
-| Planner/worker/policy/critic chain | **Working** | `src/paa/pipelines/builtin.py:1064-1476`; tests in `tests/agents/test_orchestrator.py:121-1388` cover ordering, policy blocking, retry, gates, and resumed steps. |
+| Planner/worker/policy/critic chain | **Working** | `src/paa/pipelines/builtin.py:1067-1479`; tests in `tests/agents/test_orchestrator.py:121-1388` cover ordering, policy blocking, retry, gates, and resumed steps. |
 | Deterministic permissions and risk checks | **Working** | `src/paa/agents/policy.py:123-184`; policy is model-independent and covers permissions, lockdown/network, irreversible operations, protected paths, operator rules, and anti-goals. |
 | Worker sandbox and validation | **Working on the built-in path** | `src/paa/runtime.py:2084-2096` composes `CriticValidatorAdapter`, `DeterministicValidationEngine`, sandbox, and `WorkerCell`. |
 | Append-only ledger | **Working** | `src/paa/ledger/store.py:102-166` performs idempotency, state versioning, hash chaining, event insertion, and head projection atomically. |
@@ -93,8 +93,8 @@ A developer can add tools/skills or build a separate application around the code
 
 At audit time, `ChiefOrchestrator.run()` directly invoked every stage and
 there was no dispatch boundary. P1.2 closed exactly this: the stages moved to
-`BuiltinPlanExecuteCritique` (`src/paa/pipelines/builtin.py:1054-1397`) behind the
-frozen `CapabilityFacade` (`src/paa/pipelines/builtin.py:433-1062`), and the
+`BuiltinPlanExecuteCritique` (`src/paa/pipelines/builtin.py:1057-1400`) behind the
+frozen `CapabilityFacade` (`src/paa/pipelines/builtin.py:433-1065`), and the
 orchestrator became the host (submission, backpressure, recovery, gates,
 failure recording). Replacing the strategy is now a pipeline swap, not a
 source change.

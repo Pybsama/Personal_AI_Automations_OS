@@ -159,7 +159,7 @@ Orchestrator phases (`src/paa/agents/orchestrator.py:447`):
    `max_step_retries`).
 6. `_commit` — `MUTATION_COMMITTED` (terminal).
 
-`src/paa/pipelines/builtin.py:842`–`862`.
+`src/paa/pipelines/builtin.py:845`–`862`.
 
 ## Delegation safety
 

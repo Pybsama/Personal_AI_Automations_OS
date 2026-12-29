@@ -71,8 +71,8 @@ Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:281`), and `paa ch
 
 ## Modification impact
 
-- A pipeline added to the registry without a conformance runner reads RED in the console (the runner map is locked against the registry's runnable set, `tests/tui/test_console_service.py:384`).
-- The fork seed must keep round-tripping through the loader unchanged for every registered pipeline (`tests/tui/test_console_service.py:172`); a declaration vocabulary the renderer cannot express raises rather than approximates.
+- A pipeline added to the registry without a conformance runner reads RED in the console (the runner map is locked against the registry's runnable set, `tests/tui/test_console_service.py:385`).
+- The fork seed must keep round-tripping through the loader unchanged for every registered pipeline (`tests/tui/test_console_service.py:173`); a declaration vocabulary the renderer cannot express raises rather than approximates.
 
 ## Known gaps
 
@@ -84,4 +84,4 @@ Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:281`), and `paa ch
 - [`modules/skills.md`](skills.md) — the skill adapter and registry the extensions panel merges.
 - [`modules/marketplace.md`](marketplace.md) — the five gates and the package rows.
 - [`../adr/0052-manifest-slots-overlays-tighten-only.md`](../adr/0052-manifest-slots-overlays-tighten-only.md) — the tighten-only overlay rule the pipeline fork rides.
-- Pilot suite: `tests/tui/test_console_app.py:181` (doors), `tests/tui/test_console_app.py:246` (install through the gates), `tests/tui/test_console_app.py:405` (fork), `tests/tui/test_console_app.py:537` (conformance); service suite: `tests/tui/test_console_service.py:399` (install/activate, zero-trace refusal).
+- Pilot suite: `tests/tui/test_console_app.py:181` (doors), `tests/tui/test_console_app.py:246` (install through the gates), `tests/tui/test_console_app.py:405` (fork), `tests/tui/test_console_app.py:537` (conformance); service suite: `tests/tui/test_console_service.py:400` (install/activate, zero-trace refusal).
