@@ -130,6 +130,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
   `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
   ignored there (#353).
+- `paa acp client` no longer handshakes on a fixed 10-second clock: `initialize` and `session/new`
+  now take `min(30 s, --timeout)`, so an agent with a slow cold start can boot inside the budget
+  the operator asked for; the `builtin.acp-client` pipeline derives the same clock from its
+  `timeout_s`. A `--timeout` that is zero, negative or non-finite is refused with exit 2 before
+  any sandbox, runtime or agent is built (#420).
 
 ### Removed
 

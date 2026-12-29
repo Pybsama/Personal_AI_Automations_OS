@@ -104,7 +104,7 @@ def recorded_clients(
         (6.0, 6.0),
     ],
 )
-def test_handshake_timeout_for_caps_at_30s(
+def test_handshake_timeout_for_is_the_turn_budget_capped_at_30s(
     turn_timeout: float, expected: float
 ) -> None:
     result = handshake_timeout_for(turn_timeout)
@@ -167,7 +167,6 @@ def test_cli_acp_client_passes_derived_handshake_timeout(
     assert fake_rt.closed is True
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("timeout_s", "expected_handshake"),
     [
@@ -203,3 +202,45 @@ async def test_pipeline_acp_client_passes_derived_handshake_timeout(
     assert recorded.new_session_timeout == expected_handshake
     assert recorded.prompt_timeout == float(timeout_s)
     assert recorded.closed is True
+
+
+@pytest.mark.parametrize("bad_timeout", [0.0, -5.0, math.inf, math.nan])
+def test_cli_acp_client_refuses_an_invalid_timeout_before_any_spawn(
+    monkeypatch: pytest.MonkeyPatch,
+    recorded_clients: list[_RecordingAcpClient],
+    tmp_path: Path,
+    bad_timeout: float,
+) -> None:
+    """A non-positive or non-finite ``--timeout`` refuses at the door (#420).
+
+    The handshakes derive their clock from the turn budget, so an invalid
+    budget must refuse before a sandbox, a runtime or an agent is built —
+    not surface as a ValueError after the agent has spawned, outside every
+    error clause the door prints.
+    """
+    fake_sandbox = AsyncMock(return_value=object())
+    fake_build = AsyncMock(return_value=_FakeRuntime())
+    monkeypatch.setattr(sandbox_mod, "get_sandbox", fake_sandbox)
+    monkeypatch.setattr(runtime_mod.Runtime, "build", fake_build)
+
+    result = CliRunner().invoke(
+        cli_acp_mod.app,
+        [
+            "client",
+            "--workspace",
+            str(tmp_path),
+            "--prompt",
+            "hello",
+            f"--timeout={bad_timeout}",
+            "--",
+            "fake-agent",
+        ],
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "acp client refused" in result.output
+    assert "positive and finite" in result.output
+    # Nothing was built: no sandbox factory call, no runtime, no agent.
+    assert fake_sandbox.await_count == 0
+    assert fake_build.await_count == 0
+    assert recorded_clients == []
