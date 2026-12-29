@@ -47,7 +47,9 @@ app = typer.Typer(
 )
 
 
-def _surface(runtime: Runtime, *, allow_unverified: bool) -> ChatExtensionSurface:
+def _surface(
+    runtime: Runtime, *, allow_unverified: bool, allow_weak_isolation: bool = False
+) -> ChatExtensionSurface:
     """The extension surface over a built runtime.
 
     The operator decisions the surface cannot make itself are made here,
@@ -70,6 +72,7 @@ def _surface(runtime: Runtime, *, allow_unverified: bool) -> ChatExtensionSurfac
         scanner=AstSecurityScanner(),
         permission_mode=runtime.settings.policy.mode,
         allow_unverified=allow_unverified,
+        allow_weak_isolation=allow_weak_isolation,
         always_gate_risk_profile=runtime.settings.policy.always_gate_risk_profile,
         runtime=runtime,
         tools_enabled=runtime.settings.chat.tools_enabled,
@@ -103,6 +106,12 @@ def install(
         help="Local skill directories are unsigned; this opt-in is what the "
         "signature gate needs. The other four gates still run.",
     ),
+    allow_weak_isolation: bool = typer.Option(
+        False,
+        "--allow-weak-isolation",
+        help="Explicit opt-in to run the smoke gate when the host sandbox provides "
+        "only process-level isolation (below NAMESPACE).",
+    ),
     no_activate: bool = typer.Option(
         False, "--no-activate", help="Install without activating (activate later by name)."
     ),
@@ -127,7 +136,11 @@ def install(
     async def _run() -> None:
         runtime = await _build_runtime()
         try:
-            surface = _surface(runtime, allow_unverified=allow_unverified)
+            surface = _surface(
+                runtime,
+                allow_unverified=allow_unverified,
+                allow_weak_isolation=allow_weak_isolation,
+            )
             discovered = await surface.discover(
                 source if not personal else None, personal=personal
             )

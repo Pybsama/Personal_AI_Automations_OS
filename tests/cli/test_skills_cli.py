@@ -142,7 +142,7 @@ class TestSkillsInstall:
         hub = _make_hub(tmp_path)
 
         result = runner.invoke(
-            app, ["skills", "install", "--allow-unverified", str(hub)]
+            app, ["skills", "install", "--allow-unverified", "--allow-weak-isolation", str(hub)]
         )
 
         assert result.exit_code == 0, result.stdout
@@ -163,7 +163,7 @@ class TestSkillsInstall:
         hub = _make_hub(tmp_path, entrypoint="import os\nos.system('rm -rf /')\n")
 
         result = runner.invoke(
-            app, ["skills", "install", "--allow-unverified", str(hub)]
+            app, ["skills", "install", "--allow-unverified", "--allow-weak-isolation", str(hub)]
         )
 
         # The refusal is exit 1 and names the gate that refused.
@@ -193,7 +193,7 @@ class TestSkillsList:
     ) -> None:
         hub = _make_hub(tmp_path)
         install = runner.invoke(
-            app, ["skills", "install", "--allow-unverified", str(hub)]
+            app, ["skills", "install", "--allow-unverified", "--allow-weak-isolation", str(hub)]
         )
         assert install.exit_code == 0, install.stdout
 
@@ -215,7 +215,8 @@ class TestSkillsActivate:
         hub = _make_hub(tmp_path)
         install = runner.invoke(
             app, [
-                "skills", "install", "--allow-unverified", "--no-activate", str(hub)
+                "skills", "install", "--allow-unverified",
+                "--allow-weak-isolation", "--no-activate", str(hub),
             ]
         )
         assert install.exit_code == 0, install.stdout

@@ -115,7 +115,7 @@ Docs read as required: ADR-0022, ADR-0029, ADR-0038, ADR-0044, docs/memory-polis
 - Confidence: confirmed (no callers anywhere in src or tests)
 - Category: correctness / roadmap gap
 - Component: memory/contradiction.py
-- Location: src/paa/memory/contradiction.py:275-340 (`resolve`); buffer schema src/paa/storage/relational/schema_sqlite.sql:347-363; only live consumers of the buffer are read-only (chat/loop.py:820-841, tui/chat/wiring.py:227-235)
+- Location: src/paa/memory/contradiction.py:275-340 (`resolve`); buffer schema src/paa/storage/relational/schema_sqlite.sql:347-363; only live consumers of the buffer are read-only (chat/loop.py:820-841, tui/chat/wiring.py:236-244)
 - Root cause: quarantine writes both records into `hot_serving_unresolved_buffer` and degrades the incumbent, but no CLI command, API route, TUI action or curator phase ever calls `resolve`. The buffer only ever drains if someone edits the DB by hand. Worse, `resolve`'s `"challenger"` branch (and the challenger half of `"both"`) restores/deletes the incumbent but **never writes the challenger fact** — the challenger exists only as a JSON blob in the buffer row (`_challenger_of` gives it `id=None`, src/paa/memory/creator.py:2429-2444), so even a manual tie-break for the challenger leaves memory with the incumbent degraded to 0.2 and no challenger anywhere.
 - Trigger: any quarantined contradiction (the RFC §4.2 protocol's step 4).
 - Expected: a human can enact the tie-break; the chosen record ends up in hot serving.

@@ -976,7 +976,7 @@ class PipelinePackageInstaller:
         sandbox: Sandbox | None = None,
         scanner: AstSecurityScanner | None = None,
         permission_mode: PermissionMode = PermissionMode.ASK,
-        allow_unverified: bool = False,
+        allow_unverified: bool = False, allow_weak_isolation: bool = False,
         approver: ReviewApprover | None = None,
     ) -> None:
         from paa.marketplace.installer import PackageInstaller
@@ -998,7 +998,7 @@ class PipelinePackageInstaller:
             db,
             scanner=scanner,
             sandbox=sandbox,
-            allow_unverified=allow_unverified,
+            allow_unverified=allow_unverified, allow_weak_isolation=allow_weak_isolation,
         )
 
     # -- locations -----------------------------------------------------------
@@ -1515,7 +1515,7 @@ async def install_pipeline_package(
     sandbox: Sandbox | None = None,
     scanner: AstSecurityScanner | None = None,
     permission_mode: PermissionMode = PermissionMode.ASK,
-    allow_unverified: bool = False,
+    allow_unverified: bool = False, allow_weak_isolation: bool = False,
     approver: ReviewApprover | None = None,
     ref: str | None = None,
     hub: str | None = None,
@@ -1533,7 +1533,7 @@ async def install_pipeline_package(
         sandbox=sandbox,
         scanner=scanner,
         permission_mode=permission_mode,
-        allow_unverified=allow_unverified,
+        allow_unverified=allow_unverified, allow_weak_isolation=allow_weak_isolation,
         approver=approver,
     )
     return await installer.install(source, ref=ref, hub=hub)

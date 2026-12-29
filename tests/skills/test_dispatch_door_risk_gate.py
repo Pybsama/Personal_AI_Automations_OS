@@ -95,6 +95,7 @@ def _surface(
         scanner=AstSecurityScanner(),
         permission_mode=mode,
         allow_unverified=allow_unverified,
+        allow_weak_isolation=True,
         always_gate_risk_profile=threshold,
     )
 

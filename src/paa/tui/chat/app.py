@@ -631,18 +631,18 @@ class ChatApp(App[None]):
     def console_service(self) -> ConsoleService:
         """The Loop Console's service, built once from the wiring (C8.5).
 
-        A view over the same substrate the chat surface writes through:
-        the registry, the extension surface's ledger and database, the
-        runtime's sandbox for the install gates. Built lazily so a
-        session that never opens the console pays nothing for it.
+        A view over the same substrate the chat surface writes through: the
+        registry, the extension surface's ledger and database, and the runtime's
+        sandbox for the install gates plus its weak-isolation opt-in (#313). Built
+        lazily, so a session that never opens the console pays nothing for it.
         """
         if self._console is None:
             self._console = ConsoleService(
-                ledger=self._wiring.ledger,
-                db=self._wiring.db,
+                ledger=self._wiring.ledger, db=self._wiring.db,
                 home=self._wiring.home,
                 permission_mode=self._wiring.permission_mode,
                 sandbox=self._wiring.sandbox,
+                allow_weak_isolation=self._wiring.allow_weak_isolation,
             )
         return self._console
 

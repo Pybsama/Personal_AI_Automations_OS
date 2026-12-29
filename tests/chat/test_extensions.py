@@ -90,6 +90,7 @@ def _surface(ledger: LedgerStore, db: Database, home: Path) -> ChatExtensionSurf
         scanner=AstSecurityScanner(),
         permission_mode=PermissionMode.ASK,
         allow_unverified=True,
+        allow_weak_isolation=True,
     )
 
 
@@ -430,6 +431,7 @@ class TestDispatchGuards:
             scanner=AstSecurityScanner(),
             permission_mode=PermissionMode.ASK,
             allow_unverified=True,
+        allow_weak_isolation=True,
             mandate_permissions=frozenset(),  # the tightened cap: nothing
         )
         # The catalogue already hid it; the dispatch door must agree.
@@ -524,6 +526,7 @@ class TestMcpToolsAsChatCapabilities:
             home=tmp_path / "home",
             sandbox=SubprocessSandbox(),
             permission_mode=PermissionMode.ASK,
+            allow_weak_isolation=True,
         )
 
         # -- install: the granted tool becomes a registry row + an
@@ -758,6 +761,7 @@ class TestTurnLevelToolOutcomes:
             scanner=AstSecurityScanner(),
             permission_mode=PermissionMode.ASK,
             allow_unverified=True,
+        allow_weak_isolation=True,
             mandate_permissions=frozenset(),  # the tightened cap: nothing
         )
         model = _DirectiveModel()
