@@ -20,7 +20,7 @@ The 20261107-integration-fix run shipped P-001..P-014 and is green at its own ga
 
 **Facts (from Subagent 1 — conformance audit, session ses_e44e40021ffeJcZDa4cxAzgTIe):**
 - P-002 hydrate/derive, P-003 entity v6, P-004 touch+fallback, P-008 cost advisory, P-009 mechanics, P-010 vault enum/fence: **MATCH** docs. Evidence files include `context_agents.py:274-284,299-304`, `migrations.py:1461-1477`, `memory/touch.py:30`, `runtime_tools.py:806-810`, `metrics.py:691-749`, `tier.py:216,242,273-274`, `world_model.py:80-94,189-201`.
-- P-007 allocator: mechanics MATCH; "live loop" **DIVERGES** — allocator is gated (`config.py:692` `enabled=False`) and operator-fed (`allocator.py:42-50` docstring: no code enqueues to `workers:alloc`).
+- P-007 allocator: mechanics MATCH; "live loop" **DIVERGES** — allocator is gated (`config.py:693` `enabled=False`) and operator-fed (`allocator.py:42-50` docstring: no code enqueues to `workers:alloc`).
 - P-009 tier archive: code moves **one rung per tick, never a cascade** (`tier.py:109,274`); docs say "archived" implying direct T2→T4.
 - P-002: hydrated hits derive; **hydrated-miss hits fall back to payload confidence** (`context_agents.py:321,325`) — "never ranking truth" prose is over-absolute.
 - `docs/architecture/overview.md` (:205-207, :238, :243, :226) and `docs/coder-agent.md:61` are **stale** vs tree (ADR list, "no UI beyond CLI" vs 5 panels, `specialists/` empty-package claim vs `specialists/coding.py` exists, daemon imports allocator, vector fallback row).
@@ -28,14 +28,14 @@ The 20261107-integration-fix run shipped P-001..P-014 and is green at its own ga
 - Test coverage is strong per item (see investigator §5 table); no critical divergence (all memory paths default-safe: allocator off, tier dry-run, cost off).
 
 **Facts (from Subagent 2 — residual specs, session ses_e44e40020ffeglDeKZJNGcGhIn):**
-- Item 1 threshold: `curator.py:534` `>=` matches `config.py:728` "at or above"; **equality untested** (mutations M9 `>=→>` survive all 14 cost-gate tests; TREV-W5b§3). Drain `creator.py:1578,1597` boundary similarly unpinned — adjacent, same class.
+- Item 1 threshold: `curator.py:534` `>=` matches `config.py:729` "at or above"; **equality untested** (mutations M9 `>=→>` survive all 14 cost-gate tests; TREV-W5b§3). Drain `creator.py:1578,1597` boundary similarly unpinned — adjacent, same class.
 - Item 2 cap: `curator.py:547-550` sort `(-total_cost, fact_id)` + slice 100; **kept-set content unpinned** (M8b ascending-sort survives; 10 facts all `importance=0` → `inf`).
 - Item 3 producer lock: `test_allocator_scheduling_p007b.py:292-319` line-shaped predicate; multi-line enqueue and producer-in-exempt-file both evade. Tree is clean; gap is lock completeness.
 - Item 4 v5 wedge: SQLite STRICT + `ck_entity_aliases_json` CHECK (sqlite:235), version 5 shape, corrupt `aliases` row → v6 `ADD COLUMN` re-validates CHECKs → `StorageError`, single-transaction rollback, DB pinned at v5 forever; backfill unreachable. PG does not wedge (no `json_valid` CHECK; ADD COLUMN doesn't re-validate). Existing test pins only crash-mid-step. **Pre-repair step before column adds, same transaction, idempotent, same event name `migration.backfill_alias_corrupt`, SQLite guard via `json_valid(aliases)=0`, PG no-op documented.**
 - Item 5 threading: daemon gates on `self._rt.settings.allocator.enabled` (`daemon.py:293-297`) → `run_allocation()` → orchestrator re-reads **global** `get_settings().allocator` (`orchestrator.py:1165-1173`) → non-global-Settings deployments silently no-op. Same shape for cost-gate wire (`daemon.py:418` missing `cost_gate=`). Tier-sweeper precedent: callers pass settings explicitly (`tier.py:112-136`, `curator.py:166-170`).
 
 **Assumptions (explicit):**
-- A1: `config.py:728` "at or above" is the controlling intent over ADR-0040's "crosses" (high confidence, per Subagent 2). Items 1–2 are pin-only; no src change.
+- A1: `config.py:729` "at or above" is the controlling intent over ADR-0040's "crosses" (high confidence, per Subagent 2). Items 1–2 are pin-only; no src change.
 - A2: Item 4 scopes to `aliases` only (the briefed CHECKs); if attributes scope is needed it will be recorded as residual, not silently widened.
 - A3: Item 5's signature change (`run_allocation(settings=...)`, optional) is additive-API-safe; existing callers/tests byte-identical for global deployments.
 - A4: PG halves of Items 1/2/4 are gated tests (skipped without `PAA_TEST_POSTGRES_DSN`); CI proves PG.
@@ -92,7 +92,7 @@ T-04 ──┘
 
 ## 6. Risks, open questions, second-order effects
 
-- **Operator policy decision** on `>=` vs `>` policy (ADR-owner): plan pins `>=` per A1; flipping would require amending `config.py:728` + ADR-0040 in the same commit.
+- **Operator policy decision** on `>=` vs `>` policy (ADR-owner): plan pins `>=` per A1; flipping would require amending `config.py:729` + ADR-0040 in the same commit.
 - **Item 4 `attributes` scope** + **PG probe scope**: coder decides in-task; widening silently is forbidden; unwidened parts become recorded residuals.
 - **T-03 AST cost:** test-time `src/` scan ~seconds; acceptable in test suite, but if it slows the suite materially, fall back to option 1 (line-range) + negative control.
 - **Docs conformance (T-05)** is human-judgment work the docs lock cannot verify (AGENTS.md: "lock cannot see a reference that is wrong without being broken") — reviewer must read the wording, not just run the lock.

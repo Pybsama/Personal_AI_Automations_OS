@@ -6,7 +6,7 @@ You are the sole implementer of Wave 1R. Mission: pin the untested parts of the 
 This task exists because Wave 0R re-verification proved ALL of the following residuals are still real at `574ed36` (report: `docs/agent-ops/archive/20261204-evidence-runtime/reports/w0r-investigation/W0R-INV-capture.md` — read it in full first):
 1. CLI exit codes 4/5/6 have ZERO test assertions (only a comment mentions the contract).
 2. `_consistency_check` failure path (drifted head/manifest) untested.
-3. `docs/interfaces/attested-bundle-spec.md` lacks the exit-code table that `src/paa/cli/attest.py:45-51` cites.
+3. `docs/interfaces/attested-bundle-spec.md` lacks the exit-code table that `src/paa/cli/attest.py:46-51` cites.
 4. `verify_record` (`src/paa/recorder/record.py:759-837`) never recomputes the `policy_digest` — a tampered digest goes uncaught.
 5. All six plan test names MISSING (see §3).
 6. Hostile classes path-traversal / symlink / duplicate-field untested; W1-IMPL-02's claim "traversal+symlink tests green" is FALSE.

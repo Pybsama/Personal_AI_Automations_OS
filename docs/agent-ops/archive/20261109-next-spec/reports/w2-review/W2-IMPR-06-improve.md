@@ -33,14 +33,14 @@ goes through the production path (write + read). Do NOT touch
   construction of `LedgerToolJournal` is here; `grep` shows the other
   constructions are tests (which pass stores explicitly or rely on the
   fail-closed raise, both preserved).
-- [VERIFIED src/paa/storage/coldlake/__init__.py:68-99] `get_blob_store(settings)`
+- [VERIFIED src/paa/storage/coldlake/__init__.py:70-98] `get_blob_store(settings)`
   is the one factory deciding the substrate (`filesystem` → CAS rooted at
   `settings.storage.cold_lake_path`, `s3` → S3BlobStore); both satisfy the
   `BlobStoreLike` contract the journal needs.
 - [VERIFIED src/paa/coder/runtime_tools.py:573-585] Precedent: the signal
   repo is built via `get_blob_store(self._rt.settings.storage)` inside a
   lazy import — the same call the composition root makes for the journal.
-- [VERIFIED src/paa/config.py:101,868-889] `cold_lake_path` defaults under
+- [VERIFIED src/paa/config.py:102,868-889] `cold_lake_path` defaults under
   `home` (`~/.paa/cold_lake`) and `_propagate_home` re-roots it when
   `Settings(home=...)` is passed, so tests get an isolated blob dir for
   free.
@@ -64,9 +64,9 @@ goes through the production path (write + read). Do NOT touch
 - The default-journal branch of `CoderAgent.build` now passes
   `blob_store=get_blob_store(runtime.settings.storage)` to
   `LedgerToolJournal`. Same factory the signal/intake path uses
-  (`runtime_tools.py:573-585`, `api/app.py:387-390`), so the journal blobs
+  (`runtime_tools.py:573-585`, `api/app.py:393-396`), so the journal blobs
   into the deployment's own cold lake — `cold_lake_path` under `PAA_HOME`
-  (`config.py:101,884`) — sha-addressed by the CAS (or the configured S3
+  (`config.py:102,884`) — sha-addressed by the CAS (or the configured S3
   substrate), and `store_blob_bytes` verifies the returned ref's sha
   against the recomputed digest (`events.py:395-402`). Sha-pinning needs
   no new code; it is the existing contract.

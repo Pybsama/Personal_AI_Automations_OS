@@ -72,7 +72,7 @@ Claims "re-anchored... content verification (each pinned citation re-read)". Sam
   `bypassed_planner=True` inside `submit_plan`. The call is at **:929** (verified verbatim).
 - **WRONG — tests/agents/test_orchestrator.py 973-983→979-989**: sentence cites the COMMITTED+VALIDATION_FAILED
   asserts; :979-989 is the fake policy stub. Asserts are at **:997-999**.
-- RIGHT: agents/base.py 256-274→265-284 (child() at :267); chat/loop.py:372-384 (build_chat_model, no router)
+- RIGHT: agents/base.py 256-274→265-284 (child() at :267); chat/loop.py:373-384 (build_chat_model, no router)
   verified verbatim.
 - **STALE, untouched — reasoning.py:459** (left in prose): at HEAD :459 is a docstring; the workspace consumer
   is **:650**. Worse, F-02-01's mechanism is false at HEAD — metadata is set (reasoning.py:560/:601) and

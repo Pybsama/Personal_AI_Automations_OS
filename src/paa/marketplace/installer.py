@@ -119,12 +119,12 @@ class PackageInstaller:
         *,
         scanner: Any = None,
         sandbox: Any = None,
-        allow_unverified: bool = False,
+        allow_unverified: bool = False, allow_weak_isolation: bool = False,
     ) -> None:
         self._db = db
         self._scanner = scanner
         self._sandbox = sandbox
-        self._allow_unverified = allow_unverified
+        self._allow_unverified, self._allow_weak_isolation = allow_unverified, allow_weak_isolation
         # The ``(package_name, version)`` rows whose last ``_register`` on
         # this instance *updated* a pre-existing row instead of creating it.
         # ``uninstall`` consults this set: the pipeline flow calls uninstall
@@ -307,6 +307,11 @@ class PackageInstaller:
                 "the sandbox failed its health check — the smoke gate refuses "
                 "(fail closed), it does not pass"
             )
+        weak = _check_smoke_containment(
+            self._sandbox, package, self._allow_weak_isolation
+        )
+        if weak is not None:
+            return weak
 
         entrypoint = package.manifest.entrypoints[0]
         if entrypoint not in package.files:
@@ -578,4 +583,34 @@ def _smoke_json_object(stdout: str) -> dict[str, Any] | None:
             continue
         if isinstance(parsed, dict):
             return parsed
+    return None
+
+
+def _check_smoke_containment(
+    sandbox: Any,
+    package: SkillPackage,
+    allow_weak_isolation: bool,
+) -> str | None:
+    """Require real containment (NAMESPACE+) before running third-party smoke tests (#313)."""
+    level = getattr(sandbox, "isolation_level", None)
+    if level is not None and level.is_real_containment:
+        return None
+    level_name = level.name.lower() if level is not None else "none"
+    if level is None or level_name == "none":
+        if not allow_weak_isolation:
+            return (
+                "REAL_CONTAINMENT_REQUIRED: sandbox provides no containment "
+                f"({level_name}); third-party skill smoke test requires NAMESPACE or better"
+            )
+    elif not allow_weak_isolation:
+        return (
+            "REAL_CONTAINMENT_REQUIRED: third-party skill smoke test requires "
+            f"real containment (NAMESPACE or better), got {level_name}; "
+            "pass allow_weak_isolation=True only as an explicit operator opt-in"
+        )
+    log.warning(
+        "marketplace.smoke_test.weak_isolation_opt_in",
+        package=package.manifest.package_name,
+        isolation_level=level_name,
+    )
     return None

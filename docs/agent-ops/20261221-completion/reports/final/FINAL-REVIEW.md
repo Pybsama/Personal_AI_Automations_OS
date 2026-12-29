@@ -176,7 +176,7 @@ inspected, not touched; it is the evidence behind R-FIN-001.
   one chunked-hash helper. Verdict on the rest of the suspected duplication: NOT
   duplicated — the JSONL writer (exporter `_write_table`) vs `ledger/export.py` is a
   different contract (full rows vs consumer view); the vacuum marker
-  (`retention/sweeper.py:630-659`) deliberately mirrors the reflection-marker pattern
+  (`retention/sweeper.py:632-653`) deliberately mirrors the reflection-marker pattern
   (`improvement/reflection.py:167-199`) and says so; the backup import journal's O_EXCL
   discipline is its own contract, not a copy of any W2 journal.
 
@@ -257,7 +257,7 @@ inspected, not touched; it is the evidence behind R-FIN-001.
   and cannot intersect: the importer demands an *empty* home (no daemon to contend with),
   while the exporter's snapshot is page-consistent against a live writer. No seam hole
   found; both are documented in place.
-- **Config-block style:** `RetentionSettings` (config.py:911-1001) follows the house
+- **Config-block style:** `RetentionSettings` (config.py:913-1003) follows the house
   pattern exactly (BaseModel, `Field(default=…, ge=…)`, rationale docstrings, Literal
   posture, `retention: RetentionSettings = Field(default_factory=…)` beside its
   siblings); the vacuum marker deliberately mirrors the reflection marker (documented

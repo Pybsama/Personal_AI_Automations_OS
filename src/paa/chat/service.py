@@ -59,6 +59,7 @@ from paa.storage.relational.base import RelationalBackend
 
 if TYPE_CHECKING:
     from paa.chat.extensions import ChatExtensionSurface
+    from paa.chat.task_tools import ChatTaskTools
     from paa.chat.work_tools import ChatWorkTools
 
 __all__ = ["ChatService", "DeltaSink", "TurnResult"]
@@ -66,23 +67,26 @@ __all__ = ["ChatService", "DeltaSink", "TurnResult"]
 log = structlog.get_logger(__name__)
 
 
-def _routed_dispatcher(work: ChatWorkTools, skills: SkillDispatcher) -> SkillDispatcher:
-    """One dispatcher over two doors: work-tool names to the coder door.
+def _routed_dispatcher(
+    door: ChatWorkTools | ChatTaskTools, skills: SkillDispatcher
+) -> SkillDispatcher:
+    """Route a closed-set tool door's names before falling through to skills.
 
-    The work door's names are a closed set built at wiring time, so the
-    routing is a set membership check, not a registry read: a name the
-    coder catalogue holds runs the coder gate order (policy, confirm,
-    coder journal), every other name falls through to the skills door
-    unchanged — the USA pipeline, its own policy legs, its own journal
-    rows. One ``@use-skill`` convention, two vocabularies behind it, the
-    routing stated in exactly one place.
+    One dispatcher over a door and the skills. The door's names are a closed
+    set built at wiring time, so routing is a set membership check, not a
+    registry read: a name the door holds runs that door's own gate order —
+    the coder door's policy, confirm and coder journal; the API door's
+    ledger journal — and every other name falls through to the skills door
+    unchanged (the USA pipeline, its own policy legs, its own journal rows).
+    One ``@use-skill`` convention, three vocabularies behind it (work tools,
+    task tools, skills), the routing stated in exactly one place.
     """
 
     async def dispatch(
         name: str, args: Mapping[str, Any], /, *, session_id: uuid.UUID
     ) -> str:
-        if name in work.tool_names:
-            return await work.dispatch(name, args, session_id=session_id)
+        if name in door.tool_names:
+            return await door.dispatch(name, args, session_id=session_id)
         return await skills(name, args, session_id=session_id)
 
     return dispatch
@@ -152,6 +156,7 @@ class ChatService:
         context_provider: ContextProvider | None = None,
         extensions: ChatExtensionSurface | None = None,
         work_tools: ChatWorkTools | None = None,
+        task_tools: ChatTaskTools | None = None,
     ) -> None:
         self._ledger = ledger
         self._db = db
@@ -176,9 +181,12 @@ class ChatService:
         self._extensions = extensions
         # The work-tools door (issue #64, M3): ``None`` keeps the work half
         # of the catalogue away from chat — no workspace, no fs/shell/git
-        # tools offered or dispatched. The door carries its own policy and
-        # confirm; this service only routes names to it.
+        # tools offered or dispatched. The API task-tools door (#306) is the
+        # same opt-in shape. The work door carries its own policy and
+        # confirm, the task door its ledger journal; this service only
+        # routes names to them.
         self._work_tools = work_tools
+        self._task_tools = task_tools
 
     @classmethod
     def from_runtime(
@@ -420,6 +428,14 @@ class ChatService:
                 skill_dispatcher = work.dispatch
             else:
                 skill_dispatcher = _routed_dispatcher(work, skill_dispatcher)
+        if self._task_tools is not None:
+            task_door = self._task_tools
+            capability_lines = (*capability_lines, *task_door.capability_lines())
+            skill_dispatcher = (
+                task_door.dispatch
+                if skill_dispatcher is None
+                else _routed_dispatcher(task_door, skill_dispatcher)
+            )
         facade = ChatTurnFacade(
             session_id=session_id,
             turn_id=turn_id,
@@ -470,6 +486,10 @@ class ChatService:
         property is how a surface finds the door to bind a prompt to.
         """
         return self._work_tools
+
+    @property
+    def task_tools(self) -> ChatTaskTools | None:
+        return self._task_tools
 
     async def session_record(self, session_id: uuid.UUID) -> ChatSessionRecord | None:
         return await session_record(self._ledger, session_id)

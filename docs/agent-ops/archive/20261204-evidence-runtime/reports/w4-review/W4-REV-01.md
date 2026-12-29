@@ -49,7 +49,7 @@ Formed from diff + code only:
 | # | Implementer claim | Verified? | Evidence / finding |
 |---|---|---|---|
 | 1 | IMPL-01: no `src/paa/review` existed at base; P1.4 unimplemented | ✅ | `git show 144ce52` has no review paths; W0R-INV-cli.md:116 corroborates |
-| 2 | Builder reads the **signed diff section** via `read_section`, never a live recompute | ✅ | [VERIFIED src/paa/review/model.py:232-276] manifest → declared sha → `read_section` only |
+| 2 | Builder reads the **signed diff section** via `read_section`, never a live recompute | ✅ | [VERIFIED src/paa/review/model.py:233-276] manifest → declared sha → `read_section` only |
 | 3 | Analyzer is pure, linear, never executes diff content; `split("\n")` not `splitlines()` | ✅ | [VERIFIED src/paa/review/analyzer.py:158-320, 222-231] — with the R-W4-001 caveat on the unbounded finding list |
 | 4 | Excerpts inert via **reused** `paa.report.escape._console_text`; paths defanged; gate refuses remaining traversal | ✅ | [VERIFIED analyzer.py:47,141-155; schema.py:332-336]; tests pin both |
 | 5 | Door: exit 0/1/2 execution-local, lazy imports, own `Console(emoji=False, highlight=False)` + `markup=False` | ✅ | [VERIFIED src/paa/cli/main.py:1515-1645]; import sweep in §1.1; `test_a_missing_bundle_argument_is_usage` pins exit 2 |
