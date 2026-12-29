@@ -392,7 +392,7 @@ def opencode(
     variable names are explicitly selected from PAA's fixed allowlist.
 
     The door is pinned to the thread harness registry's verified OpenCode
-    build, currently ==1.19.6 — the pin moves only after ADR-0060 §5's
+    build, currently >=1.19.6,<3.0.0 — the pin moves only after ADR-0060 §5's
     per-installed-version re-verification, so other installed versions are
     refused by name with the install-the-verified-build remedy. The
     verified build of record installs as `npm i -g opencode-ai@1.19.6`
