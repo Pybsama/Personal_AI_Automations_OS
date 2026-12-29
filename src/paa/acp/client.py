@@ -121,7 +121,15 @@ _MAX_HANDSHAKE_TIMEOUT: Final = 30.0
 
 
 def handshake_timeout_for(turn_timeout_seconds: float) -> float:
-    """Derive the ``initialize`` / ``session/new`` timeout from a turn budget."""
+    """Derive the ``initialize`` / ``session/new`` timeout from a turn budget.
+
+    The turn budget, capped at :data:`_MAX_HANDSHAKE_TIMEOUT`: an agent
+    whose cold start outruns the standalone default (an npm-installed CLI,
+    a first-run config compilation) gets the operator's budget to boot in,
+    while a long turn never hands a wedged handshake an unbounded wait. A
+    budget at or below zero, or a non-finite one, is refused rather than
+    propagated as a timeout nothing could honour.
+    """
     value = float(turn_timeout_seconds)
     if not math.isfinite(value) or value <= 0.0:
         raise ValueError(

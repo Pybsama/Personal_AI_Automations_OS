@@ -295,6 +295,16 @@ def client(
     except ValueError as exc:
         console.print(f"[red]acp client refused:[/red] {exc}")
         raise typer.Exit(2) from exc
+    # The budget is validated at the door, before a sandbox, a runtime or an
+    # agent exists: the handshakes derive their own clock from it (#420), and
+    # a non-positive or non-finite ``--timeout`` must refuse here, in the
+    # door's own vocabulary — not surface as a ValueError after the agent
+    # has already spawned, outside every except clause below.
+    try:
+        handshake_timeout = handshake_timeout_for(timeout_s)
+    except ValueError as exc:
+        console.print(f"[red]acp client refused:[/red] {exc}")
+        raise typer.Exit(2) from exc
 
     async def _run() -> tuple[str, str]:
         settings = get_settings()
@@ -318,7 +328,6 @@ def client(
                 async def render(update: dict[str, Any]) -> None:
                     _render_update(console, update)
 
-                handshake_timeout = handshake_timeout_for(timeout_s)
                 await acp.initialize(timeout_seconds=handshake_timeout)
                 if session_id:
                     loaded = await acp.load_session(session_id)

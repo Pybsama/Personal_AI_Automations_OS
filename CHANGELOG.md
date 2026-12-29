@@ -232,6 +232,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   `recall_facts` tool walks), capped at 4000 characters. A lineage that never hydrated, a
   hand-wired host with no memory hub, or a hub or ledger outage degrade to the goal alone — the
   composition never raises and a cancellation during it leaves no child-start row behind (#408).
+- `paa acp client` no longer handshakes on a fixed 10-second clock: `initialize` and `session/new`
+  now take `min(30 s, --timeout)`, so an agent with a slow cold start can boot inside the budget
+  the operator asked for; the `builtin.acp-client` pipeline derives the same clock from its
+  `timeout_s`. A `--timeout` that is zero, negative or non-finite is refused with exit 2 before
+  any sandbox, runtime or agent is built (#420).
 
 ### Removed
 
