@@ -182,10 +182,13 @@ def _safe_int(value: Any, default: int) -> int:
     the old fold accepted them and the emitters' own payloads round-trip
     through JSON text; anything else — ``None``, non-numeric text, a
     container — folds to ``default`` exactly like an absent field would.
+    An infinite float is one of those: ``int()`` raises ``OverflowError`` on
+    it, not ``ValueError``, and it is a value a row can really carry, because
+    Python's ``json`` both writes and reads ``Infinity``.
     """
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -195,19 +198,29 @@ def _record_step_attempt(
     attempt: int,
     discriminator: str | None = None,
 ) -> dict[int, int] | None:
-    """Return an updated ``step_attempts`` map if this event names a valid step."""
+    """Return an updated ``step_attempts`` map if this event names a valid step.
+
+    Total, like the rest of the fold: a value that is not a step names no
+    step and records nothing. ``int()`` raises ``OverflowError`` on an
+    infinite float and ``ValueError`` on a digit string past the interpreter's
+    conversion limit — and a 5000-digit ``step-…`` discriminator is a row
+    Python's ``json`` round-trips — so both conversions run under one guard.
+    """
     if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
         return None
     raw_idx = payload.get("step_index")
     if raw_idx is None and discriminator and discriminator.startswith("step-"):
         suffix = discriminator.removeprefix("step-")
         if suffix.isascii() and suffix.isdigit():
-            raw_idx = int(suffix)
+            # Handed to the guarded ``int()`` below, not converted here: the
+            # digits are ASCII, so it is the same conversion — and a string
+            # past the conversion limit raises there, where it is caught.
+            raw_idx = suffix
     if raw_idx is None or isinstance(raw_idx, bool):
         return None
     try:
         idx = int(raw_idx)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if idx < 0:
         return None

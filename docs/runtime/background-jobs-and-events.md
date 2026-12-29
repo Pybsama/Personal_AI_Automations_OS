@@ -95,9 +95,12 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 ## 4. Status tracking and retries
 
 - Task status = replayed `TaskProjection.phase` (`TaskPhase`, `ledger/replay.py:35`).
-- `attempts` incremented on each `EXECUTION_STARTED` (`ledger/replay.py:271`).
+- `attempts` incremented on each `EXECUTION_STARTED` (`ledger/replay.py:284`).
 - Per-step retry budget `max_step_retries` (default 2) in
-  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:806`).
+  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:1033`): the loop
+  resumes from the replayed `TaskProjection.step_attempts` (folded from the
+  step-scoped rows), so a crash mid-step never reuses an attempt's idempotency
+  key; a step whose budget was already spent fails on resume (#323).
 - Queue `max_delivery_attempts` (default 3) governs message redelivery
   (`config.py:715`).
 - Recovery `max_attempts` (default 3, from `QueueSettings.max_delivery_attempts`)

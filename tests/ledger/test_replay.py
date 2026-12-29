@@ -447,6 +447,23 @@ class TestReplayTotalOverEffectBearingPayloads:
         assert folded == state == {}
 
 
+#: The event types whose fold reads a step (#323): the four the pipeline
+#: emits step-scoped, plus the task-wide failure that can name a step in its
+#: payload. Every one of them must stay total over the three fields.
+_STEP_SCOPED_EVENT_TYPES = (
+    EventType.EXECUTION_STARTED,
+    EventType.EXECUTION_COMPLETED,
+    EventType.EXECUTION_FAILED,
+    EventType.VALIDATION_FAILED,
+    EventType.CRITIQUE_CONCLUDED,
+)
+
+#: A ``step-N`` discriminator past the interpreter's int-conversion limit
+#: (4300 digits by default): ``int()`` raises ValueError on it, and it is a
+#: string Python's ``json`` round-trips.
+_OVERLONG_DISCRIMINATOR = "step-" + "1" * 5000
+
+
 class TestStepAttemptsProjection:
     """Issue #323: per-step attempt counters survive replay and rollbacks."""
 
@@ -609,3 +626,134 @@ class TestStepAttemptsProjection:
             }
         )
         assert proj.step_attempts == {0: 2, 3: 1}
+
+    @pytest.mark.parametrize("etype", _STEP_SCOPED_EVENT_TYPES)
+    @pytest.mark.parametrize(
+        "payload, discriminator",
+        [
+            # ``int()`` raises OverflowError on an infinite float — not the
+            # ValueError the fold used to catch — and Python's ``json`` both
+            # writes and reads ``Infinity``.
+            ({"step_index": float("inf")}, "step-0"),
+            ({"step_index": float("-inf")}, None),
+            # A digit string past the interpreter's int-conversion limit
+            # raises ValueError, and the discriminator fallback used to
+            # convert it outside its guard.
+            ({}, _OVERLONG_DISCRIMINATOR),
+        ],
+    )
+    def test_an_unconvertible_step_folds_to_no_attempt(
+        self, etype: EventType, payload: dict[str, Any], discriminator: str | None
+    ) -> None:
+        """A row whose step is an unconvertible number names no step (#323).
+
+        Each of these used to raise on every step-scoped event type: the
+        fold aborted ``project()``, and the sweep reported the lineage
+        UNRECOVERABLE on every boot. The value names no step, so the right
+        reading is "no step" — record nothing, move nothing, never raise.
+        """
+        cid = uuid.uuid4()
+        state = TaskProjection(correlation_id=str(cid), step_attempts={0: 1})
+        before = state.model_dump()
+        event = make(cid, etype, version=1, **payload).model_copy(
+            update={"attempt": 0, "discriminator": discriminator}
+        )
+
+        folded = apply_event(state, event)
+
+        assert folded.step_attempts == {0: 1}
+        assert state.model_dump() == before
+
+    @given(
+        fields=st.one_of(
+            # The rows that make ``int()`` raise, every field of them: an
+            # infinite ``step_index`` (OverflowError) and a digit-string
+            # discriminator past the int-conversion limit (ValueError), with
+            # an ``attempt`` the fold accepts so the conversion is reached at
+            # all. Half the examples come from here, so these turn up on the
+            # first few draws rather than when a float strategy happens to
+            # land on an edge — a strategy that might produce the raising
+            # input makes the test a coin flip.
+            st.fixed_dictionaries(
+                {
+                    "etype": st.sampled_from(_STEP_SCOPED_EVENT_TYPES),
+                    "attempt": st.integers(min_value=0, max_value=4),
+                    "step_index": st.sampled_from(
+                        [float("inf"), float("-inf"), float("nan"), None]
+                    ),
+                    "discriminator": st.sampled_from([_OVERLONG_DISCRIMINATOR, "step-0", None]),
+                }
+            ),
+            # The other half: anything at all in the three fields.
+            st.fixed_dictionaries(
+                {
+                    "etype": st.sampled_from(_STEP_SCOPED_EVENT_TYPES),
+                    "attempt": st.one_of(
+                        st.integers(min_value=0, max_value=4),
+                        st.integers(min_value=-4, max_value=-1),
+                        st.booleans(),
+                        st.none(),
+                        st.floats(allow_nan=True, allow_infinity=True),
+                        st.text(max_size=3),
+                    ),
+                    "step_index": st.one_of(
+                        st.none(),
+                        st.integers(min_value=-3, max_value=3),
+                        st.booleans(),
+                        st.floats(allow_nan=True, allow_infinity=True),
+                        st.text(max_size=6),
+                        st.lists(st.integers(), max_size=2),
+                    ),
+                    "discriminator": st.one_of(
+                        st.none(),
+                        st.sampled_from(
+                            [
+                                "step-",
+                                "step-0",
+                                "step-12",
+                                _OVERLONG_DISCRIMINATOR,
+                                "step-٣",
+                                "step-²",
+                                "step--1",
+                                "step- 1",
+                                "step-1e3",
+                                "task",
+                            ]
+                        ),
+                        st.text(max_size=5),
+                    ),
+                }
+            ),
+        )
+    )
+    @hyp_settings(max_examples=300, deadline=None)
+    def test_the_step_attempt_fold_is_total_over_adversarial_fields(
+        self, fields: dict[str, Any]
+    ) -> None:
+        """The step-attempt fold never raises and never misrecords (#323).
+
+        ``model_copy`` bypasses the ``ge=0`` guard on ``attempt`` on purpose,
+        so a bool, a negative, a None and a float all reach the fold, and so
+        do both conversions' raising inputs. Whatever the row carries, the
+        fold is pure, every recorded attempt is a positive int under a
+        non-negative int key, and nothing it already knew is lowered.
+        """
+        cid = uuid.uuid4()
+        step_index = fields["step_index"]
+        payload = {} if step_index is None else {"step_index": step_index}
+        event = (
+            make(cid, fields["etype"], version=1, **payload)
+            .model_copy(update={"attempt": fields["attempt"]})
+            .model_copy(update={"discriminator": fields["discriminator"]})
+        )
+        state = TaskProjection(correlation_id=str(cid), step_attempts={0: 2})
+        before = state.model_dump()
+
+        folded = apply_event(state, event)
+
+        assert state.model_dump() == before
+        assert folded.step_attempts.get(0, 0) >= 2
+        for key, value in folded.step_attempts.items():
+            # A real int, not the bool ``int()`` would have admitted.
+            assert isinstance(key, int) and not isinstance(key, bool) and key >= 0
+            assert isinstance(value, int) and not isinstance(value, bool) and value >= 1
