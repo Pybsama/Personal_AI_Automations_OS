@@ -230,6 +230,9 @@ re-enqueues recovered lineages (`recovery.py:1333`).
 Daemon `_claim_and_run()` claims messages (`queue.claim`), runs each via
 `Runtime.run(cid)`, then `ack` on success or `nack` on failure
 (`daemon.py:159`).
+Daemon `_claim_and_run()` claims messages (`queue.claim`), runs the claimed
+batch's messages concurrently via `Runtime.run(cid)` (#406), then `ack` on
+success or `nack` on failure (`daemon.py:203`).
 
 ### Failure / dead letter
 `max_delivery_attempts` (default 3); exhausted messages go to
