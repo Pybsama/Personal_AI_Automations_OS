@@ -545,11 +545,19 @@ class TestClientFactorySeam:
         from paa.coder.permissions import ToolPermissionPolicy
 
         expected = uuid.uuid4()
+        captured: list[AcpClient] = []
+        base_factory = make_acp_client_factory(ToolPermissionPolicy(), ledger)
+
+        def _capturing_factory(argv):
+            c = base_factory(argv)
+            captured.append(c)
+            return c
+
         adapter = AcpSubagentAdapter(
             sandbox=_RecordingSandbox(),
             policy=ToolPermissionPolicy(),
             ledger=ledger,
-            client_factory=make_acp_client_factory(ToolPermissionPolicy(), ledger),
+            client_factory=_capturing_factory,
         )
         ctx = InvocationContext(
             invocation_id="inv-uuid",
@@ -565,11 +573,10 @@ class TestClientFactorySeam:
             env_release={},
             task_context=str(tmp_path),
         )
-        client = adapter._client_for(
-            ctx, get_binding("fake-alpha", require_verified=True), tmp_path
-        )
-        assert isinstance(client, AcpClient)
-        assert client.correlation_id == expected
+        await adapter.invoke(ctx)
+        assert len(captured) == 1
+        assert isinstance(captured[0], AcpClient)
+        assert captured[0].correlation_id == expected
 
     async def test_client_for_derives_stable_uuid_for_non_uuid_correlation_id(
         self, ledger, tmp_path
@@ -579,16 +586,23 @@ class TestClientFactorySeam:
         from paa.acp.client import AcpClient
         from paa.coder.permissions import ToolPermissionPolicy
 
+        captured: list[AcpClient] = []
+        base_factory = make_acp_client_factory(ToolPermissionPolicy(), ledger)
+
+        def _capturing_factory(argv):
+            c = base_factory(argv)
+            captured.append(c)
+            return c
+
         adapter = AcpSubagentAdapter(
             sandbox=_RecordingSandbox(),
             policy=ToolPermissionPolicy(),
             ledger=ledger,
-            client_factory=make_acp_client_factory(ToolPermissionPolicy(), ledger),
+            client_factory=_capturing_factory,
         )
         ctx = _ctx(tmp_path)
-        client = adapter._client_for(
-            ctx, get_binding("fake-alpha", require_verified=True), tmp_path
-        )
-        assert isinstance(client, AcpClient)
+        await adapter.invoke(ctx)
+        assert len(captured) == 1
+        assert isinstance(captured[0], AcpClient)
         expected = uuid.uuid5(uuid.NAMESPACE_URL, f"paa:acp-invocation:{ctx.correlation_id}")
-        assert client.correlation_id == expected
+        assert captured[0].correlation_id == expected

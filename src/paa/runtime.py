@@ -1767,11 +1767,11 @@ def _wire_specialists(db: RelationalBackend, settings: Settings) -> tuple[Any, A
     PostgreSQL backend gets the warning and the fail-closed default — a
     named follow-up, not a silent ignore.
 
-    Last, the C6 crash-window sweep (§7.3's named deferral: staged bytes
-    land before the evidence row, and the zero-trace cleanup covers raised
-    exceptions only) runs here, after the DB is connected, in its own
-    degrade-never-raise guard so a sweep failure can never cost the wiring
-    — it reclaims disk only.
+    Last, the C6 boot reconcile sweep (recovers abandoned replacement
+    transactions via the per-package ``flock`` lock, tx marker, and row
+    digest verification, then reclaims orphaned ``<version>`` dirs) runs
+    here, after the DB is connected, in its own degrade-never-raise guard
+    so a sweep failure can never cost the wiring.
     """
     registry: Any = None
     try:
@@ -2025,18 +2025,18 @@ async def _build_agents(
         "router": router,
         "worker": worker,
     }
-    # Wiring status of the worker context builder (WS-M6 routed): the
-    # built-in pipeline's execute stage has no worker-context stage slot
-    # (``StageAgents`` carries only planner/policy/worker/critic), so
-    # nothing in the pipeline dispatches ``worker_ctx`` today — wiring it
-    # is a ``paa.pipelines.builtin.py`` change this module cannot make.
-    # It is nevertheless registered, and stays registered: the orchestrator's
-    # delegation registry resolves any registered agent by name
-    # (``mediate_delegation``), so the builder is delegation-addressable,
-    # not dead code — removing it here would silently shrink the delegation
-    # surface and strand its two hard rules (no narrative, no holes) behind
-    # a missing agent failure. Its wiring status is stated on the class
-    # docstring; this comment states the runtime side of the same fact.
+    # Wiring status of the worker context builder (#413): ``Runtime.build``
+    # passes ``worker_ctx`` to ``ChiefOrchestrator`` as
+    # ``worker_context_builder``, which populates
+    # ``StageAgents.worker_context_builder``. Before each plan step,
+    # ``BuiltinPlanExecuteCritique._execute_steps`` dispatches
+    # ``AgentRole.CONTEXT_BUILDER_WORKER`` so the worker packet is hydrated
+    # with both hard rules enforced:
+    # 1. no narrative domains enter the sandbox worker packet;
+    # 2. no vacant required primitives (``hydration_required`` refuses cleanly).
+    # It also stays registered under ``context_builder_worker`` so explicit
+    # delegation by name (``mediate_delegation``) remains available alongside
+    # the wired built-in pipeline stage.
     # ADR-0041 pilot: the coding specialist registers only when its nested
     # toggle is on. Disabled means absent (not a placeholder): delegation to
     # "coding" then returns the orchestrator's no-agent failure. The router is

@@ -84,6 +84,7 @@ if TYPE_CHECKING:  # pragma: no cover - import for type checking only
     from paa.ledger.store import LedgerStore
     from paa.sandbox.base import Sandbox
     from paa.thread.harness import HarnessBinding
+    from paa.thread.harness_runner import HarnessRunner
 
 __all__ = [
     "ADAPTER_BINDING_REFUSED",
@@ -217,6 +218,14 @@ class AcpSubagentAdapter:
     #: the observed-sufficient figure — a host that knows its agent needs
     #: less can lower it; nothing here raises it past the sandbox's own limit.
     memory_mb: int = 2048
+    runner: HarnessRunner | None = None
+
+    def _harness_runner(self) -> HarnessRunner:
+        if self.runner is not None:
+            return self.runner
+        from paa.thread.harness_runner import HarnessRunner
+
+        return HarnessRunner(sandbox=self.sandbox)
 
     async def invoke(self, ctx: InvocationContext) -> InvocationResult:
         """Run the ACP child the host-minted context describes.
@@ -229,9 +238,23 @@ class AcpSubagentAdapter:
         always named, ``None`` digests are honest-absent, and a killed child
         is never reported as a completion.
         """
+        runner = self._harness_runner()
         binding = self._verified_binding(ctx)
         workspace = self._workspace_of(ctx)
         budget_s = self._wall_clock_of(ctx)
+        from paa.thread.harness_runner import HarnessLaunchRequest
+
+        prepared = await runner.prepare(
+            HarnessLaunchRequest(
+                harness_name=binding.name,
+                workspace=workspace,
+                thread_id=ctx.correlation_id,
+                segment_id=ctx.invocation_id,
+                timeout_s=budget_s,
+                memory_mb=self.memory_mb,
+                env_override=dict(ctx.env_release),
+            )
+        )
         started_at = self.clock()
         # The mediation boundary this adapter can attest from its own
         # construction: a wired ledger makes every mediated call auditable.
@@ -240,7 +263,14 @@ class AcpSubagentAdapter:
         # attestation is the ledger wire — a run with no wired ledger is
         # observed-only T1, whatever client produced it.
         journalled_boundary = self.ledger is not None
-        client = self._client_for(ctx, binding, workspace)
+        factory = self.client_factory
+        if factory is None:
+            factory = make_acp_client_factory(self.policy, self.ledger)
+        from paa.acp.client import AcpClient
+
+        client = factory(prepared.argv)
+        if isinstance(client, AcpClient) and client.correlation_id is None:
+            client.bind_correlation_id(_invocation_correlation_uuid(ctx.correlation_id))
         session_id: str | None = None
         turn_in_flight = False
         turn_answered = False
@@ -253,9 +283,9 @@ class AcpSubagentAdapter:
             self._assert_budget_left(budget_s, started_at)
             await self._within_budget(
                 lambda: client.start(
-                    self.sandbox,
+                    runner.sandbox,
                     workspace=workspace,
-                    env=dict(ctx.env_release),
+                    env=prepared.env,
                     timeout_seconds=None,
                     memory_mb=self.memory_mb,
                 ),
@@ -397,34 +427,6 @@ class AcpSubagentAdapter:
                 manifest_id=ctx.manifest.id,
             )
         return float(ctx.timeout_s)
-
-    def _client_for(
-        self, ctx: InvocationContext, binding: HarnessBinding, workspace: Path
-    ) -> AcpClientLike:
-        """One fresh client for the binding's verified argv.
-
-        The argv is the binding's own ``command_for`` — the registry row the
-        operator verified, never a command assembled here. The binding
-        context rides the invocation's own identities (the correlation in
-        the thread slot, the invocation id in the segment slot) so a
-        binding's argv markers attribute the run without minting a thread
-        record.
-        """
-        from paa.acp.client import AcpClient
-        from paa.thread.harness import BindingContext
-
-        factory = self.client_factory
-        if factory is None:
-            factory = make_acp_client_factory(self.policy, self.ledger)
-        context = BindingContext(
-            workspace=workspace,
-            thread_id=ctx.correlation_id,
-            segment_id=ctx.invocation_id,
-        )
-        client = factory(binding.command_for(context))
-        if isinstance(client, AcpClient) and client.correlation_id is None:
-            client.bind_correlation_id(_invocation_correlation_uuid(ctx.correlation_id))
-        return client
 
     # -- the wall clock --------------------------------------------------------
 
