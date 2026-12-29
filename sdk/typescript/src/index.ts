@@ -1,27 +1,14 @@
 /**
- * @paa/pipeline-client — the host side of `paa-pipeline/1` in TypeScript.
- *
- * Spawn a pipeline child, initialize it, drive one run, serve the ctx calls the
- * child makes, and close. The wire is what `paa_pipeline.client` (the
- * Python child SDK) speaks, byte for byte: newline-delimited JSON-RPC 2.0,
- * UTF-8, one message per line; request ids are small integers, monotonic
- * per direction, the two id spaces independent. stderr is never protocol.
- *
- * The honest boundary: **PAA holds the protocol, not the agent.** The frozen
- * v1 contract is pinned by test against the Python side; the host serves the
- * ctx surface it grants and never widens it (an ungranted capability answers
- * -32006).
+ * @paa/pipeline-client — host side of `paa-pipeline/1` in TypeScript.
+ * Spawn a child, initialize, run, serve ctx calls, close. NDJSON JSON-RPC 2.0 over stdio;
+ * stderr is never protocol. PAA holds the protocol, not the agent (ungranted caps -> -32006).
  */
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
-/** The frozen protocol version (ADR-0055). Pinned by test against the Python child SDK. */
 export const PROTOCOL_VERSION = "paa-pipeline/1";
-
-/** The env var the launcher delivers capability tokens in: one JSON object, capability name → opaque token. */
 export const TOKENS_ENV = "PAA_PIPELINE_TOKENS";
 
-/** JSON-RPC reserved + pipeline-platform error codes the host side emits or recognises. */
 export const INVALID_REQUEST = -32600;
 export const METHOD_NOT_FOUND = -32601;
 export const INVALID_PARAMS = -32602;
@@ -29,7 +16,6 @@ export const INTERNAL_ERROR = -32603;
 export const CANCELLED = -32005;
 export const CAPABILITY_NOT_GRANTED = -32006;
 
-/** The host→child methods, exactly as the Python child SDK answers them. */
 export const PIPELINE_METHODS = {
   initialize: "pipeline.initialize",
   run: "pipeline.run",
@@ -37,7 +23,6 @@ export const PIPELINE_METHODS = {
   shutdown: "pipeline.shutdown",
 } as const;
 
-/** The child→host ctx methods, exactly as the Python child SDK issues them. */
 export const CTX_METHODS = [
   "ctx.think", "ctx.call_agent", "ctx.use_skill", "ctx.recall", "ctx.remember",
   "ctx.gate", "ctx.plan.submit", "ctx.policy.check", "ctx.commit", "ctx.sub_run",
@@ -46,7 +31,6 @@ export const CTX_METHODS = [
 
 export type CtxMethod = (typeof CTX_METHODS)[number];
 
-/** The final result a run answers with (the closed status vocabulary is the protocol's). */
 export interface FinalResult {
   status: "completed" | "failed" | "needs_human";
   summary?: string;
@@ -61,19 +45,21 @@ export interface InitializeResult {
   version: string;
 }
 
-/** One error the host refused or the child failed with; `code` is the wire error code. */
 export class RpcError extends Error {
-  constructor(
-    readonly code: number,
-    readonly message: string,
-    readonly data?: unknown,
-  ) {
+  constructor(readonly code: number, readonly message: string, readonly data?: unknown) {
     super(`[${code}] ${message}`);
     this.name = "RpcError";
   }
 }
 
-/** Serves the child's ctx calls. `token === undefined` means the capability was not granted. */
+/** Raised when the pipeline child exits or its stdio pipe fails while requests are in flight. */
+export class ConnectionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConnectionError";
+  }
+}
+
 export type CtxHandler = (
   method: CtxMethod,
   params: Record<string, unknown>,
@@ -81,9 +67,7 @@ export type CtxHandler = (
 ) => Promise<unknown> | unknown;
 
 export interface SpawnOptions {
-  /** The child command: any `paa-pipeline/1` child (a `python -m paa.pipeline serve`-style host, or your own `serve()` entry). */
   command: string[];
-  /** Capability tokens, delivered out of band via PAA_PIPELINE_TOKENS (never on the wire). */
   tokens?: Record<string, string>;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
@@ -108,63 +92,86 @@ export class PipelineClient {
   private nextId = 0;
   private ctxHandler?: CtxHandler;
   private exited: Promise<number>;
+  private exitReason?: string;
 
   private constructor(child: ReturnType<typeof spawn>) {
     this.child = child;
     this.exited = new Promise<number>((resolve) => {
-      child.on("close", (code) => resolve(code ?? -1));
+      child.once("close", (code, signal) => {
+        this.failPending(`child exited (${signal ?? code ?? -1})`);
+        resolve(code ?? -1);
+      });
+      child.on("error", (err) => {
+        this.failPending(`child process error: ${err.message}`);
+        resolve(-1);
+      });
     });
-    createInterface({ input: child.stdout! }).on("line", (line) => this.dispatch(line));
+    // Tradeoff: rejects immediately on exit before stdout finishes draining at close.
+    child.once("exit", (code, signal) => this.failPending(`child exited (${signal ?? code ?? -1})`));
+    child.stdin?.on("error", (err) => this.failPending(`stdin error: ${err.message}`));
+    child.stdout?.on("error", (err) => this.failPending(`stdout error: ${err.message}`));
+    child.stderr?.on("error", (err) => this.failPending(`stderr error: ${err.message}`));
+    if (child.stdout) createInterface({ input: child.stdout }).on("line", (line) => this.dispatch(line));
     child.stderr?.on("data", () => undefined); // the child's logs: not the protocol
   }
 
-  /**
-   * Spawn the child and start reading its wire. The command is any
-   * `paa-pipeline/1` child — a `python -m paa.pipeline serve`-style host,
-   * or your own module that calls `paa_pipeline.client.serve()`.
-   */
+  private failPending(reason: string): void {
+    if (this.exitReason === undefined) this.exitReason = reason;
+    const error = new ConnectionError(this.exitReason);
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+  }
+
+  private writeFrame(frame: Record<string, unknown>): void {
+    const stdin = this.child.stdin;
+    if (this.exitReason !== undefined || !stdin || stdin.destroyed || stdin.writableEnded) return;
+    const payload = `${JSON.stringify(frame)}\n`; // outside catch: bad frame must not kill child
+    try {
+      stdin.write(payload, (err) => {
+        if (err) this.failPending(`stdin write error: ${err.message}`);
+      });
+    } catch (err) {
+      this.failPending(`stdin write error: ${(err as Error).message}`);
+    }
+  }
+
   static spawn(options: SpawnOptions): PipelineClient {
     const [bin, ...args] = options.command;
     const child = spawn(bin, args, {
       cwd: options.cwd,
-      // The tokens travel out of band, in the env var the child SDK
-      // reads at initialize — never on the wire, never in a log.
-      env: {
-        ...(options.env ?? process.env),
-        [TOKENS_ENV]: JSON.stringify(options.tokens ?? {}),
-      },
+      env: { ...(options.env ?? process.env), [TOKENS_ENV]: JSON.stringify(options.tokens ?? {}) },
       stdio: ["pipe", "pipe", "pipe"],
     });
     return new PipelineClient(child);
   }
 
-  /** One host→child request; resolves with the reply frame (result or error inside). */
+  /** One host→child request; fails fast with ConnectionError if the child has exited or dies mid-run. */
   private request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (this.exitReason !== undefined) return Promise.reject(new ConnectionError(this.exitReason));
+    const stdin = this.child.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded) {
+      return Promise.reject(new ConnectionError("child stdin is closed"));
+    }
     const id = this.nextId++;
-    let resolve!: (m: Record<string, unknown>) => void;
-    let reject!: (e: Error) => void;
-    const promise = new Promise<Record<string, unknown>>((res, rej) => {
-      resolve = res;
-      reject = rej;
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        this.writeFrame({ jsonrpc: "2.0", id, method, params });
+      } catch (err) {
+        this.pending.delete(id);
+        reject(err as Error);
+      }
     });
-    this.pending.set(id, { resolve, reject });
-    this.child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    return promise;
   }
 
-  /** The handshake: pins the protocol major; a mismatching child is refused here, at wiring time. */
   async initialize(task?: Record<string, unknown>, params?: Record<string, unknown>): Promise<InitializeResult> {
     const reply = await this.request(PIPELINE_METHODS.initialize, {
-      protocol: PROTOCOL_VERSION,
-      task: task ?? {},
-      params: params ?? {},
-      resume: {},
+      protocol: PROTOCOL_VERSION, task: task ?? {}, params: params ?? {}, resume: {},
     });
     if (reply.error) throw rpcErrorOf(reply);
     return reply.result as InitializeResult;
   }
 
-  /** Drive one run to its final result, serving ctx calls through `ctx` while it runs. */
   async run(ctx?: CtxHandler): Promise<FinalResult> {
     this.ctxHandler = ctx;
     try {
@@ -176,44 +183,30 @@ export class PipelineClient {
     }
   }
 
-  /** Cancel the in-flight run; the child answers it with the -32005 error. */
-  async cancel(): Promise<void> {
-    await this.call(PIPELINE_METHODS.cancel);
-  }
+  async cancel(): Promise<void> { await this.call(PIPELINE_METHODS.cancel); }
 
-  /** Graceful close: shutdown request, then wait for the child to exit. */
   async shutdown(): Promise<number> {
-    try {
-      await this.call(PIPELINE_METHODS.shutdown);
-    } catch {
-    }
+    try { await this.call(PIPELINE_METHODS.shutdown); } catch {}
     this.child.stdin?.end();
     return this.exited;
   }
 
-  /** Hard close: kill the child (the host-side answer to a wedged run) and wait. */
   async kill(): Promise<number> {
     this.child.kill();
     return this.exited;
   }
 
-  /** A raw call — the escape hatch for additive v1 methods; the shaped verbs above prefer. */
   async call(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     const reply = await this.request(method, params);
     if (reply.error) throw rpcErrorOf(reply);
     return reply.result;
   }
 
-  /** Route one inbound line: a reply to a host request, or a child request to serve. */
   private dispatch(line: string): void {
     const text = line.trim();
     if (!text) return;
     let message: Record<string, unknown>;
-    try {
-      message = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      return; // the protocol's frames are JSON; junk is not ours to answer
-    }
+    try { message = JSON.parse(text) as Record<string, unknown>; } catch { return; }
     if (typeof message.id !== "number") return;
     if (typeof message.method === "string") {
       void this.serve(message as { id: number; method: string });
@@ -226,7 +219,6 @@ export class PipelineClient {
     }
   }
 
-  /** Serve one child ctx request: the handler, or the honest refusal the protocol names. */
   private async serve(message: { id: number; method: string }): Promise<void> {
     const params = (message.params ?? {}) as Record<string, unknown>;
     const token = typeof params.token === "string" ? params.token : undefined;
@@ -245,6 +237,6 @@ export class PipelineClient {
           : errorOf(message.id, INTERNAL_ERROR, `internal error: ${(error as Error).name}`);
       }
     }
-    this.child.stdin!.write(`${JSON.stringify(reply)}\n`);
+    this.writeFrame(reply);
   }
 }

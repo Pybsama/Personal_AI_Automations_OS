@@ -64,7 +64,7 @@ Per brief verification list (all verified):
   journal adds no second cache. [RAN probe → four discriminators distinct;
   `test_duplicate_proposed_append_returns_existing` hits the real store and
   verifies the chain].
-- **Denied never executes** — [VERIFIED] `src/paa/coder/loop.py:242-248`
+- **Denied never executes** — [VERIFIED] `src/paa/coder/loop.py:243-247`
   (hook block), `:258-263` (permission deny), `:266-272` (ASK decline):
   each returns `False` before `tool.run`. [RAN hook-block probe →
   ledger types `['TOOL_CALL_DENIED']` only, `tool.calls == []`,
@@ -88,7 +88,7 @@ Per brief verification list (all verified):
   `src/paa/coder/agent.py:214-221,243`: `journal=None` constructs
   `LedgerToolJournal(runtime.ledger, correlation_id or new_correlation_id())`
   and passes it to `AgentLoop`. `Runtime.ledger` is `LedgerStore`
-  (non-optional `[VERIFIED] src/paa/runtime.py:181`). No test asserts the
+  (non-optional `[VERIFIED] src/paa/runtime.py:182`). No test asserts the
   wiring (R2-MINOR-2).
 - **No producer drift (v1 fields exact)** — [VERIFIED] `journal.py:400-411,
   428-434, 463-471, 485-500` vs `tests/ledger/test_coder_events.py:54-98`
@@ -207,7 +207,7 @@ nullable test — still true in `test_coder_events.py:192-197` (pins
 literals); N2.2's producer-side exact-dict tests are the real pin.
 
 **R2-MINOR-1 — Hook-block journal path has no test pin** —
-`src/paa/coder/loop.py:242-248`, `tests/coder/test_journal.py` (absent).
+`src/paa/coder/loop.py:243-247`, `tests/coder/test_journal.py` (absent).
 The code is correct (DENIED alone, no PROPOSED, tool never runs —
 [VERIFIED] by independent probe), but no suite test covers a PRE-hook
 block through a journalled loop. A future refactor that moved `before()`
@@ -230,7 +230,7 @@ assert the run's ledger contains `TOOL_CALL_PROPOSED` on the supplied
 highest-value missing pin in the delivery.
 
 **R2-MINOR-3 — Journal refusal aborts the whole run, not just the call** —
-`src/paa/coder/loop.py:254-255,285-287`. `before()` (and `denied()` /
+`src/paa/coder/loop.py:255-255,285-287`. `before()` (and `denied()` /
 `after()` on bad ids) raises `ValueError`, which `_handle_call` does not
 catch, so it bubbles through `run()` and aborts the turn with a traceback.
 Fail-closed holds (tool never executes — [RAN probe → `tool.calls == []`,
