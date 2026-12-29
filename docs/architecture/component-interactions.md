@@ -85,6 +85,8 @@ flowchart TD
 |---|---|---|---|---|---|
 | `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1406`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
 | `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:625`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
+| `Runtime` (`runtime.py:524`) | Composition root; builds and closes the whole runtime; drives tasks | `Runtime.build()` (`runtime.py:1427`) | `Database`, `LedgerStore`, agents, model router, storage substrates, recovery engine | CLI, API, daemon, coder agent | Opens DB; creates directories; runs boot recovery |
+| `ChiefOrchestrator` (`src/paa/agents/orchestrator.py:219`) | Host of the task lifecycle: submission, backpressure, recovery, gates, delegation; the strategy is the built-in pipeline (`src/paa/pipelines/builtin.py:792`) | `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:582`) | `LedgerStore`, all agents, queue, backpressure, recovery | `Runtime`, API (`/tasks`), daemon dispatch loop | Writes ledger events; enqueues tasks |
 | `LedgerStore` (`ledger/store.py:108`) | Append-only event log; idempotency, state_version, hash chain, head projection | `LedgerStore.append()` (`ledger/store.py:145`) | `Database` | Orchestrator, recovery, replay, API (`/ledger/{id}`), CLI (`paa ledger`) | Appends rows to `system_state_ledger`; updates `system_state_correlation_head` |
 | `Database` (`storage/relational/database.py:111`) | Async SQLite access layer; single writer + read pool; WAL | `Database.connect()` (`storage/relational/database.py:168`) | `aiosqlite`, `sqlite3` | Nearly every storage-writing/reading module | Creates/mutates `paa.db`; applies schema on connect |
 | `StrategicPlanner` (`agents/reasoning.py:62`) | Compiles a goal + context into ordered execution steps | `StrategicPlanner.handle()` (`reasoning.py:78`) | `ModelLike` (model adapter); `MODALITY_PROFILES` | Orchestrator (`_plan`) | Emits no events directly; returns plan dict |
@@ -111,7 +113,7 @@ flowchart TD
 
 ```
 CLI `paa submit` (cli/main.py:244)
-  → Runtime.submit() (runtime.py:703)
+  → Runtime.submit() (runtime.py:735)
     → ChiefOrchestrator.submit() (src/paa/agents/orchestrator.py:429)
       → LedgerStore.append(TASK_REQUESTED) (ledger/store.py:145)
       → LedgerStore.append(TASK_QUEUED)
@@ -120,6 +122,9 @@ CLI `paa run <id>` / daemon dispatch / API `?run=true`
   → Runtime.run() (runtime.py:824)
     → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:625)
       → project(ledger, cid) (ledger/replay.py:607)
+  → Runtime.run() (runtime.py:845)
+    → ChiefOrchestrator.run() (src/paa/agents/orchestrator.py:582)
+      → project(ledger, cid) (ledger/replay.py:600)
       → _hydrate → context builder (context_agents.py:457)
       → _plan → planner (reasoning.py:89)
       → _check_policy → policy agent (policy.py:256)
@@ -188,6 +193,8 @@ paa agent "prompt" (cli/coder.py:44)
         → tool.run() → build_runtime_tools tool (runtime_tools.py)
           → e.g. submit_task → Runtime.submit() (runtime.py:703)
           → e.g. run_task → Runtime.run() (runtime.py:824)
+          → e.g. submit_task → Runtime.submit() (runtime.py:735)
+          → e.g. run_task → Runtime.run() (runtime.py:845)
         → HookRegistry.fire(POST_TOOL_USE)
 ```
 
@@ -230,6 +237,7 @@ paa agent "prompt" (cli/coder.py:44)
 - **Everything is injected:** `Runtime.build` accepts `model_adapter`,
   `model_router` overrides; agents take their collaborators in constructors
   (`runtime.py:1406`).
+  (`runtime.py:1427`).
 
 ## 6. What would break if changed or removed
 

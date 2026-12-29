@@ -68,6 +68,7 @@ to `None` (ingestion skipped).
 | `Daemon` → `MemoryCurator` | `run_maintenance()` | Curate memory (decay, prune, consolidate, orphans, reconcile, analyze) | `src/paa/daemon.py:631` |
 | `cli.main serve` → `Daemon` | `Daemon(rt)`, `start()`/`stop()` | `paa serve` | `cli/main.py:1288` |
 | `Runtime.build` → boot recovery | `orchestrator.boot()` | Recovery at boot | `runtime.py:1365` |
+| `Runtime.build` → boot recovery | `orchestrator.boot()` | Recovery at boot | `runtime.py:1386` |
 
 ## Runtime behavior
 

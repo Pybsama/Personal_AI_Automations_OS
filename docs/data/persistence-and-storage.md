@@ -28,7 +28,7 @@ Settings (`src/paa/config.py:80`):
 **`Database`** is an async SQLite access layer:
 - Single write connection guarded by `asyncio.Lock`; `BEGIN IMMEDIATE`
   transactions (`transaction()`, `database.py:370`).
-- Pooled read-only connections (size 4) via `_reader()` (`database.py:499`).
+- Pooled read-only connections (size 4) via `_reader()` (`database.py:520`).
 - WAL mode; applies `schema_sqlite.sql` idempotently on `connect()`
   (`database.py:183`).
 - `close()` runs `PRAGMA wal_checkpoint(TRUNCATE)` so a single `.db` file copy
@@ -42,7 +42,7 @@ Configuration: `StorageSettings.sqlite_path` (default `~/.paa/state/paa.db`),
 postgres_dsn` (used only when `backend_relational == "postgres"`).
 
 Failure: `transaction()`/`_reader()` raise `StorageError` if not connected
-(`database.py:366`/`:499`). Schema DDL failure raises `StorageError` with
+(`database.py:387`/`:520`). Schema DDL failure raises `StorageError` with
 substrate="sqlite" (`database.py`).
 
 **Consumers:** `LedgerStore`, `RecoveryEngine`, cold lake signals/artifacts,
@@ -133,7 +133,7 @@ Configuration: `StorageSettings.backend_queue`, `StorageSettings.redis_url`
 `BackpressureController` (`backpressure.py:77`): pure NORMAL / DEGRADED /
 SHEDDING decision on queue depth; control-plane streams always accepted.
 
-Consumers: `Runtime` (`src/paa/runtime.py:662`), `ChiefOrchestrator.submit` enqueues
+Consumers: `Runtime` (`src/paa/runtime.py:663`), `ChiefOrchestrator.submit` enqueues
 (`src/paa/agents/orchestrator.py:334`), daemon dispatch claims (`daemon.py:159`),
 recovery requeue (`recovery.py:1333`), API backpressure gate
 (`api/app.py:206`).
