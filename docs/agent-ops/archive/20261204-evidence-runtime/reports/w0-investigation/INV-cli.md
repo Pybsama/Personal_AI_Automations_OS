@@ -187,7 +187,7 @@ since"). I still cite `path:line` carefully so a later fix wave can re-anchor.
   - **JSON: PARTIAL (ad-hoc, no schema).** `paa verify --json` prints a
     `json.dumps` dict of `{ok, bundle_id, chain_root, key_id, algorithm,
     created_at, evidence_count, observed_tests, asserted_tests, approvals,
-    checks[], warnings[]}` `[VERIFIED src/paa/cli/attest.py:314-335]`. `paa
+    checks[], warnings[]}` `[VERIFIED src/paa/cli/attest.py:315-335]`. `paa
     record run --json` and `paa record verify --json` print their own ad-hoc
     dicts `[VERIFIED src/paa/cli/record.py:182-200,274-287]`. There is **no
     JSON Schema file** anywhere: `glob **/*.schema.json` returns nothing, and no

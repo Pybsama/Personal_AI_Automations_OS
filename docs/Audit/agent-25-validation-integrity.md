@@ -65,7 +65,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
    `ValidationArtifact` with `source_files`, `patch`, `payload(+schema)`,
    `workspace_path=settings.storage.workspace_root` — and **never** sets `run_tests` or
    `expected_manifest_hash`; `DeterministicValidationEngine()` is constructed with no sandbox
-   (`runtime.py:1665`), so `test_runner` is `None`. The wired gate therefore runs at most
+   (`runtime.py:1686`), so `test_runner` is `None`. The wired gate therefore runs at most
    schema → AST → patch. Check order and short-circuit semantics verified
    (`src/paa/validation/engine.py:228-259`); empty-artifact → FAIL verified (`src/paa/validation/engine.py:263-264`).
 2. **Critic consumption** (`reasoning.py:310-321 _deterministic`): catches any engine exception
@@ -92,7 +92,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
    252-333, `_walk_schema_shape` 380-414). Unsupported-keyword screen lives only in
    `SchemaValidator.validate` (438-481) — **not** in `check`.
 7. **Test runner**: `PytestRunner.run` (test_runner.py:148-201) → sandbox contract
-   (sandbox/base.py:385-490: `exit_code: int | None`, `timed_out`, `killed_reason`,
+   (sandbox/base.py:395-500: `exit_code: int | None`, `timed_out`, `killed_reason`,
    `truncated_output`) → `parse` (203-287). Honest-pass invariant `ok` (82-93) requires
    pytest present ∧ collected ∧ exit 0 ∧ passed>0 — verified against the "missing pytest" and
    "no tests collected" traps.
@@ -164,7 +164,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security
 - Component: validation/ast_scanner
-- Location: src/paa/validation/ast_scanner.py:665-733 (rules fire only on `Call` nodes whose
+- Location: src/paa/validation/ast_scanner.py:666 (rules fire only on `Call` nodes whose
   func is `Name`/`Attribute`; no `visit_Name` binding tracker — only import aliases at
   :546-549, :612-661); ast_scanner.py:900-936 (getattr checked only for dunder or
   **non-literal** names); ast_scanner.py:729-730
@@ -344,7 +344,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
   src/paa/validation/engine.py:212); src/paa/validation/engine.py:245-249 (`run_tests` branch), :377-398 (drift check)
 - Root cause: the adapter predates (or never grew) the two artifact fields; the engine's
   "check 5 runs the artifact" tier is therefore unreachable from the only production caller
-  (`PytestRunner` is exercised only by `evals/runner.py:750`).
+  (`PytestRunner` is exercised only by `evals/runner.py:753`).
 - Trigger: any runtime task.
 - Expected: `engine.py`'s docstring table (:13-26) presents tests as the last, expensive,
   load-bearing check of the pipeline; `docs/security` §9 repeats it.
@@ -450,7 +450,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Component: validation/test_runner
 - Location: src/paa/validation/test_runner.py:203-287 (`parse` reads `exit_code`, `stdout`,
   `stderr`, `timed_out`, `duration_ms` only; `SandboxResult.killed_reason` —
-  sandbox/base.py:437-447 `"timeout"|"start_timeout"|"memory"|"heartbeat"|…` — and
+  sandbox/base.py:447-457 `"timeout"|"start_timeout"|"memory"|"heartbeat"|…` — and
   `truncated_output` at :448-449 are never consulted or propagated to `PytestResult`)
 - Root cause: the parse layer predates/neglects the sandbox's kill taxonomy.
 - Trigger: suite OOM-killed mid-run (memory_mb=512 at :141, watchdog/cgroup kill), or a
@@ -582,7 +582,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security (fail-open posture)
 - Component: runtime
-- Location: src/paa/runtime.py:1628-1629 (`except Exception: log.warning("runtime.validator_unavailable")`
+- Location: src/paa/runtime.py:1650-1651 (`except Exception: log.warning("runtime.validator_unavailable")`
   — the critic then runs with `validation_engine=None`; reasoning.py:280-281 treats a None
   validator as "pass deterministic stage")
 - Root cause: import/construction failure of first-party validation code is absorbed as a
@@ -652,7 +652,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: consistency / docs
 - Component: attest/verify (Scenario J)
-- Location: src/paa/attest/verify.py:597-639 (`observed == 0` → warning only; `ok` at :627 is
+- Location: src/paa/attest/verify.py:1620-1624 (`observed == 0` → warning only; `ok` at :627 is
   the conjunction of integrity checks), :503-523 (signature door never checks
   `tool_version` against anything; signed header includes it at :528 but no policy), and no
   field anywhere in the format for pytest/python/toolchain versions or environment
@@ -666,7 +666,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
   is absent from the index (verify.py:991-998). A re-signed bundle with a fresh self-asserted
   key verifies intact with the "self-asserted key" wording (verify.py:1041-1049), and
   `hmac-dev-fallback` bundles fail signature outright (format.py:147-158 — correct fail-closed
-  behavior, with the forgeability warning at verify.py:602-606).
+  behavior, with the forgeability warning at verify.py:883-887).
 - Expected: the acceptance question — "does offline verification detect a fabricated or
   altered result?" — is answered *partially*: alteration yes (bytes/chain/signature);
   fabrication yes at the row-citation level; but "the tests passed" as a claim is not a

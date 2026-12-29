@@ -10,18 +10,18 @@ outcome through the backend. It reflects the actual execution order in
 |---|---|---|
 | `paa submit "goal"` | `cli/main.py:244` | `submit` → `Runtime.submit()` |
 | `paa run <id>` | `cli/main.py:358` | `run` → `Runtime.run()` |
-| API `POST /tasks` (`?run=true`) | `api/app.py:202` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
-| API `POST /tasks` (`?run=false`) | `api/app.py:202` | Submit + queue only; daemon drains later |
+| API `POST /tasks` (`?run=true`) | `api/app.py:226` | `submit_task` → `Runtime.submit()` then `Runtime.run()` |
+| API `POST /tasks` (`?run=false`) | `api/app.py:226` | Submit + queue only; daemon drains later |
 | Daemon dispatch loop | `daemon.py:180` | `_claim_and_run()` → `Runtime.run(cid)` |
 | Recovery requeue | `recovery.py:1966` | `_requeue()` → queue → daemon dispatch |
 
-All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:738`).
+All converge on `ChiefOrchestrator.run()` (`src/paa/agents/orchestrator.py:625`).
 
 ## Phase 1 — Project existing state
 
 `run(correlation_id)` calls `project(self._ledger, correlation_id)`
-(`src/paa/agents/orchestrator.py:738`). If the projection is terminal, it returns immediately
-(`src/paa/agents/orchestrator.py:738`). Otherwise it builds an `AgentContext` from the
+(`src/paa/agents/orchestrator.py:625`). If the projection is terminal, it returns immediately
+(`src/paa/agents/orchestrator.py:625`). Otherwise it builds an `AgentContext` from the
 modality profile (`_context_for`, `src/paa/agents/orchestrator.py:709`).
 
 ## Phase 2 — Hydrate context
@@ -77,7 +77,7 @@ pipeline's `ctx.check_policy` reaches):
 ```
 for attempt in 0..max_step_retries:
     emit EXECUTION_STARTED {step_index, step, attempt, discriminator="step-N"}
-    → WorkerCell.handle (reasoning.py:581)
+    → WorkerCell.handle (reasoning.py:545)
         → SandboxSpec from modality profile (memory_mb, cpu_cores, timeout)
         → sandbox.run(spec) → SandboxResult
         → if exit_code != 0 or timed_out: AgentResult.failure

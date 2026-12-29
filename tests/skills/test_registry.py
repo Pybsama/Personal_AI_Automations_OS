@@ -21,18 +21,28 @@ def _contract(
     description: str | None = None,
     reliability: float = 1.0,
     permissions: tuple[str, ...] = (),
+    risk_profile: float = 0.3,
+    invocation: SkillInvocation | None = None,
+    input_schema: dict[str, Any] | None = None,
+    output_schema: dict[str, Any] | None = None,
+    source_uri: str | None = None,
+    source_checksum: str | None = None,
+    signature: str | None = None,
 ) -> SkillContract:
     return SkillContract(
         skill_name=name,
         provider=provider,  # type: ignore[arg-type]
         version=version,
         description=description or f"A skill named {name} that does a useful thing well.",
-        input_schema={"type": "object"},
-        output_schema={"type": "object"},
-        risk_profile=0.3,
+        input_schema=input_schema if input_schema is not None else {"type": "object"},
+        output_schema=output_schema if output_schema is not None else {"type": "object"},
+        risk_profile=risk_profile,
         required_permissions=permissions,  # type: ignore[arg-type]
         reliability_weight=reliability,
-        invocation=SkillInvocation(kind="native_callable", target=name),
+        invocation=invocation or SkillInvocation(kind="native_callable", target=name),
+        source_uri=source_uri,
+        source_checksum=source_checksum,
+        signature=signature,
     )
 
 
@@ -87,6 +97,134 @@ class TestRegister:
         got = await registry.get("deploy-pipeline")
         assert got is not None
         assert set(got.required_permissions) == {Permission.SANDBOX_RUN, Permission.NET_EGRESS}
+
+    async def test_register_same_version_with_changed_content_updates_row(
+        self, db: Database
+    ) -> None:
+        registry = SkillRegistry(db)
+        initial = _contract(
+            version="0.1.0",
+            provider="marketplace",
+            description="Initial marketplace skill contract version zero.",
+            risk_profile=0.2,
+            permissions=(Permission.SANDBOX_RUN.value,),
+            invocation=SkillInvocation(kind="native_callable", target="old-target"),
+            source_uri="file:///tmp/stage-v1",
+            source_checksum="sha256:" + "a" * 64,
+            signature="sig-v1",
+        )
+        await registry.register(initial)
+        before = await db.fetch_one(
+            "SELECT id, installed_at FROM hot_serving_skill_registry WHERE skill_name = ?",
+            ("deploy-pipeline",),
+        )
+        assert before is not None
+
+        updated = _contract(
+            version="0.1.0",
+            provider="marketplace",
+            description="Restaged marketplace skill contract with new bytes.",
+            risk_profile=0.8,
+            permissions=(Permission.SANDBOX_RUN.value, Permission.NET_EGRESS.value),
+            invocation=SkillInvocation(kind="native_callable", target="new-target"),
+            source_uri="file:///tmp/stage-v2",
+            source_checksum="sha256:" + "b" * 64,
+            signature="sig-v2",
+        )
+        await registry.register(updated)
+
+        after = await db.fetch_one(
+            "SELECT id, installed_at FROM hot_serving_skill_registry WHERE skill_name = ?",
+            ("deploy-pipeline",),
+        )
+        assert after is not None
+        assert after["id"] == before["id"]
+        assert after["installed_at"] == before["installed_at"]
+
+        got = await registry.get("deploy-pipeline")
+        assert got is not None
+        assert got.version == "0.1.0"
+        assert got.description == updated.description
+        assert got.risk_profile == pytest.approx(0.8)
+        assert got.required_permissions == (Permission.SANDBOX_RUN, Permission.NET_EGRESS)
+        assert got.invocation == updated.invocation
+        assert got.source_uri == "file:///tmp/stage-v2"
+        assert got.source_checksum == "sha256:" + "b" * 64
+        assert got.signature == "sig-v2"
+
+    @pytest.mark.parametrize(
+        ("field", "kwargs"),
+        [
+            ("provider", {"provider": "marketplace"}),
+            ("description", {"description": "A completely updated skill description string."}),
+            (
+                "input_schema",
+                {"input_schema": {"type": "object", "properties": {"x": {"type": "integer"}}}},
+            ),
+            (
+                "output_schema",
+                {"output_schema": {"type": "object", "properties": {"y": {"type": "string"}}}},
+            ),
+            ("risk_profile", {"risk_profile": 0.9}),
+            ("required_permissions", {"permissions": (Permission.NET_EGRESS.value,)}),
+            (
+                "invocation",
+                {"invocation": SkillInvocation(kind="native_callable", target="renamed-target")},
+            ),
+            ("source_uri", {"source_uri": "file:///tmp/new-stage"}),
+            ("source_checksum", {"source_checksum": "sha256:" + "c" * 64}),
+            ("signature", {"signature": "new-signature"}),
+        ],
+    )
+    async def test_register_same_version_detects_each_content_field_change(
+        self, db: Database, field: str, kwargs: dict[str, Any]
+    ) -> None:
+        registry = SkillRegistry(db)
+        await registry.register(_contract(version="1.0.0"))
+        await registry.update_reliability("deploy-pipeline", -0.3)
+
+        updated = _contract(version="1.0.0", **kwargs)
+        await registry.register(updated)
+
+        got = await registry.get("deploy-pipeline")
+        assert got is not None
+        assert getattr(got, field) == getattr(updated, field)
+        assert got.reliability_weight == pytest.approx(1.0)
+
+    async def test_register_same_version_schema_key_order_is_idempotent(
+        self, db: Database
+    ) -> None:
+        registry = SkillRegistry(db)
+        schema_a = {
+            "type": "object",
+            "properties": {"alpha": {"type": "string"}, "beta": {"type": "integer"}},
+        }
+        schema_b = {
+            "properties": {"beta": {"type": "integer"}, "alpha": {"type": "string"}},
+            "type": "object",
+        }
+        await registry.register(_contract(input_schema=schema_a))
+        await registry.update_reliability("deploy-pipeline", -0.6)
+
+        await registry.register(_contract(input_schema=schema_b))
+        got = await registry.get("deploy-pipeline")
+        assert got is not None
+        assert got.reliability_weight == pytest.approx(0.4)
+
+    async def test_register_same_version_heals_corrupt_stored_row(self, db: Database) -> None:
+        registry = SkillRegistry(db)
+        original = _contract(version="1.0.0")
+        await registry.register(original)
+        await db.execute(
+            "UPDATE hot_serving_skill_registry SET invocation = ? WHERE skill_name = ?",
+            ('{"kind": "invalid_kind"}', "deploy-pipeline"),
+        )
+        assert await registry.get("deploy-pipeline") is None
+
+        await registry.register(original)
+        got = await registry.get("deploy-pipeline")
+        assert got is not None
+        assert got.invocation == original.invocation
 
 
 class TestGetAndList:
