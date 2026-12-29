@@ -1639,7 +1639,7 @@ class Runtime:
                 specialist_registry=specialist_registry,
                 usage_recorder=usage_recorder,
             )
-
+            _bind_coding_specialist(runtime)
             if run_recovery:
                 await runtime.boot_recovery()
 
@@ -2089,3 +2089,43 @@ def _load_anti_goals(settings: Settings) -> list[str]:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     return [line for line in lines if line]
+
+
+def _bind_coding_specialist(runtime: Runtime) -> None:
+    """Attach runtime-owned coder tools and journals to the coding specialist (#305)."""
+    coding = runtime.agents.get("coding")
+    if not isinstance(coding, CodingSpecialist):
+        return
+
+    def _tools_factory(workspace: Path | None) -> dict[str, Any]:
+        from paa.coder.runtime_tools import build_runtime_tools
+
+        tools: dict[str, Any] = dict(build_runtime_tools(runtime))
+        if workspace is not None and workspace.is_dir():
+            # ``build_work_tools`` lives in ``paa.coder.agent`` (there is no
+            # ``paa.coder.work_tools`` module) and takes the runtime itself —
+            # it pulls the sandbox off the runtime internally and merges the
+            # filesystem/shell/git catalogues bound to this one workspace
+            # into the same single ``{name: Tool}`` dict the coder loop
+            # composes through.
+            from paa.coder.agent import build_work_tools
+            from paa.coder.workspace import Workspace
+
+            tools.update(build_work_tools(runtime, Workspace(workspace)))
+        return tools
+
+    coding.bind_runtime(
+        ledger=runtime.ledger,
+        # A real cold-lake store, not a field the Runtime never had: the
+        # classic coder loop wires ``get_blob_store(settings.storage)``
+        # exactly so an oversized journal payload (a >8 KB tool call —
+        # ordinary coding work) is journalled as a blob instead of raising
+        # out of ``facade.think`` and aborting the whole delegation. Same
+        # degrade-never-raise factory the recovery engine's wiring uses
+        # (``_try_blob_store``); a second CAS instance over the same root
+        # is the intended use.
+        blob_store=_try_blob_store(runtime.settings),
+        tools_factory=_tools_factory,
+        transcript_dir=runtime.settings.home / "coder" / "transcripts",
+        model_router=runtime.model_router,
+    )
