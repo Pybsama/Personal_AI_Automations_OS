@@ -8,10 +8,15 @@ anything. Sources, with their trust levels:
   (:mod:`paa.pipelines.slots` declarations carry their asks);
 * ``local`` — ``PAA_HOME/pipelines/<name>/pipeline.toml``, the local
   directory of ADR-0052's distribution order. Parsed and validated
-  against the manifest's closed contract at load; **listed and
-  inspected, not executed** — running an out-of-process pipeline is
-  P3's RPC transport, and pretending otherwise would be a trust claim
-  the tree cannot defend. The row says so.
+  against the manifest's closed contract at load — which since #411
+  includes the ask: a truthy capability the in-process facade does not
+  serve (``BuiltinPipelineFacade.SERVED_CAPABILITIES``, the static
+  table) is refused at load, named, because the local layout's run
+  shape is host code under the manifest's ask minting that facade, and
+  an unserved ask would pass the grant check and die mid-run (-32017);
+  **listed and inspected, not executed** — running an out-of-process
+  pipeline is P3's RPC transport, and pretending otherwise would be a
+  trust claim the tree cannot defend. The row says so.
 * ``installed`` — ``PAA_HOME/pipelines/installed/<name>/<version>/``
   (C8.6): a pipeline *package* that went through the five-gate
   installer, the capability review and the conformance run
@@ -41,7 +46,8 @@ from pathlib import Path
 from typing import Any
 
 from paa.pipelines.base import PIPELINE_PROTOCOL as PIPELINE_PROTOCOL
-from paa.pipelines.base import PipelineError, RunLimits
+from paa.pipelines.base import Capability, PipelineError, RunLimits
+from paa.pipelines.builtin import BuiltinPipelineFacade
 from paa.pipelines.slots import (
     BUILTIN_DECLARATIONS,
     ParamSpec,
@@ -144,6 +150,38 @@ def _version_scan_key(dirname: str) -> tuple[int, tuple[int, ...], str]:
     if parts and all(part.isdecimal() for part in parts):
         return (1, tuple(int(part) for part in parts), dirname)
     return (0, (), dirname)
+
+
+def _unserved_capability_asks(declaration: PipelineDeclaration) -> list[str]:
+    """The declaration's truthy asks the in-process facade does not serve.
+
+    #411's door check: the local layout's execution shape is host code
+    under the manifest's declared ask minting
+    :class:`~paa.pipelines.builtin.BuiltinPipelineFacade` (the
+    composition contract, ``pipelines/compose.py``), so a truthy ask
+    naming a capability outside that facade class's served table is a
+    grant that would pass ``require()`` and fail **mid-run** with
+    ``-32017`` — the failure this check moves to registration. A falsy
+    ask (``recall = false``, ``sub_run = []``) is not an ask, exactly the
+    rule :func:`~paa.pipelines.compose.declared_capabilities` applies
+    when it computes the grants, so the two never disagree on what a
+    declaration asked for.
+
+    The table is consulted, not the capability names, so the check is
+    capability-agnostic: a capability that gains a real implementation
+    on the facade (``recall``/``remember`` did, #407) widens
+    ``SERVED_CAPABILITIES`` in the same commit and this check widens
+    with it, with no list to keep in step here.
+    """
+    served = BuiltinPipelineFacade.SERVED_CAPABILITIES
+    return sorted(
+        # The manifest's declarable names are the Capability members'
+        # values (ADR-0052's closed set), so the enum construction is
+        # total over the keys the parse contract already bounded.
+        key
+        for key, ask in declaration.capabilities.items()
+        if ask and key in _MANIFEST_CAPABILITY_KEYS and Capability(key) not in served
+    )
 
 
 class LocalManifestError(PipelineError):
@@ -484,6 +522,30 @@ class PipelineRegistry:
                     "their own names"
                 )
                 continue
+            unserved = _unserved_capability_asks(declaration)
+            if unserved:
+                # The door check (#411): a truthy ask the facade-to-be
+                # cannot serve is a guaranteed mid-run -32017 for the
+                # host code a local run is, so it is refused at load,
+                # named like every other off-contract row — the sibling
+                # rows below keep registering. The installed layout is
+                # exempt on purpose: its ask is recorded for the RPC
+                # transport (which serves the whole declarable set), and
+                # the sandboxed adapter mints no facade tokens at all.
+                served = ", ".join(
+                    sorted(
+                        capability.value
+                        for capability in BuiltinPipelineFacade.SERVED_CAPABILITIES
+                    )
+                )
+                self._local_errors[entry.name] = (
+                    f"asks for {unserved!r} the in-process facade does not "
+                    f"serve (served: {served}); a host-minted run on this "
+                    "manifest would fail on the ask mid-run (-32017), so it "
+                    "is refused at load — an installed package may record "
+                    "the same ask for the RPC transport, which serves it"
+                )
+                continue
             self._local[declaration.name] = RegisteredPipeline(
                 declaration=declaration,
                 source=str(manifest),
@@ -516,6 +578,15 @@ class PipelineRegistry:
         by the version that beat it. A staging that vanished from the
         registry must say why — the same rule the flat layout follows
         for an off-contract manifest.
+
+        The served-ask check (#411, :func:`_unserved_capability_asks`)
+        deliberately does not apply here: an installed run holds no
+        facade tokens — the sandboxed adapter drives the entrypoint as a
+        subprocess — and the declaration's ask is the surface the
+        capability review records for the RPC transport (P3), which
+        serves every declarable capability. Refusing an installed ask
+        here would contradict the review's own honesty ("reviewed and
+        recorded; NOT minted in v1").
         """
         self._installed = {}
         if self._local_dir is None:

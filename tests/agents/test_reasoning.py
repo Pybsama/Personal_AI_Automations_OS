@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from paa.agents.base import AgentContext, AgentMessage, MessageType
 from paa.agents.reasoning import CriticReviewer, StrategicPlanner, TaskRouter, WorkerCell
@@ -213,7 +216,7 @@ class TestPlannerAsksForCommands:
 
     def test_the_prompt_asks_the_model_for_an_argv_per_step(self) -> None:
         planner = StrategicPlanner(model=None)
-        prompt = planner._prompt("fix the login bug", {}, 7)
+        prompt = planner._prompt("fix the login bug", {}, 7, False)
         assert "command" in prompt, "the prompt never asks for an argv list"
 
 
@@ -249,9 +252,26 @@ class TestPlannerAsksForSubtasks:
 
     def test_the_prompt_offers_the_declaration_to_the_model(self) -> None:
         planner = StrategicPlanner(model=None)
-        prompt = planner._prompt("fix the login bug", {}, 7)
+        prompt = planner._prompt("fix the login bug", {}, 7, True)
         assert "subtasks" in prompt, "the prompt never offers the declaration"
         assert "at most 3" in prompt, "the declaration is offered unbounded"
+
+    def test_the_prompt_withholds_the_declaration_unless_the_run_may_fan_out(
+        self,
+    ) -> None:
+        """The invitation is conditional (issue #402's review).
+
+        Unconditional, it invited every plan to declare subtasks, and the
+        default run — STANDARD, ceiling 1, and an implicit grant with
+        ``spawn_children`` false — refuses a worker's child at depth 2 on
+        every retry: a model that took the invitation failed its task. The
+        run context's ``SUBTASKS_ALLOWED_KEY`` is the grant's word, and the
+        prompt names ``subtasks`` only when it is set.
+        """
+        planner = StrategicPlanner(model=None)
+        prompt = planner._prompt("fix the login bug", {}, 7, False)
+        assert "subtasks" not in prompt, "the prompt offers what the grant refuses"
+        assert "command" in prompt, "the step's own contract is still asked for"
 
     async def test_a_declared_subtask_survives_normalisation(self) -> None:
         declared = [{"agent": "coding", "goal": "refactor the module"}]
@@ -896,6 +916,21 @@ class TestWorkerSandboxWorkspace:
         jails = [Path(invocation["workspace_path"]) for invocation in dry.invocations]
         assert jails[0] == jails[1], "steps of one task must share that task's jail"
         assert jails[0] != jails[2], "two tasks must not share a scratch jail"
+
+
+@pytest.fixture(autouse=True)
+def _scratch_jails_under_tmp_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker's ``tempfile.mkdtemp`` jails land under ``tmp_path``.
+
+    The lifecycle suite leaves jails alive on purpose — the lineage that was
+    *not* released, the cap's survivors — and against the real temp dir that
+    was one leaked directory per such test, thirteen per run: the leak #412
+    is about, reproduced by its own suite. ``mkdtemp`` reads
+    ``tempfile.tempdir`` (set, not the env: ``gettempdir`` caches its
+    first answer), so the scratch stays inside the per-test directory.
+    """
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 class _GatedSandbox(DryRunSandbox):

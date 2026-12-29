@@ -16,20 +16,35 @@ What is pinned here
   refusal ``HARNESS_FACTS_UNVERIFIED`` — and the fakes, whose facts are
   repo-owned, pass the same gate;
 * the version-range grammar the rows declare is byte-identical to the
-  evals adapter's (one grammar, no drift).
+  evals adapter's (one grammar, no drift);
+* the shared MCP-config builders the recorded thread door uses emit the
+  unbuffered proxy argv whose ``-c`` bootstrap names this process's ``paa``
+  root first — under the sandbox's real child env, a ``paa`` planted in
+  the workspace (the vendor's cwd) loses to it.
 """
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+import paa
 from paa.evals.harnesses import parse_version_range
-from paa.sandbox.base import RESERVED_CHILD_ENV
+from paa.recorder import core as recorder_core
+from paa.recorder.core import (
+    PROXY_BOOTSTRAP,
+    mcp_servers_config_json,
+    opencode_mcp_config_json,
+    proxy_command_argv,
+)
+from paa.sandbox.base import RESERVED_CHILD_ENV, SandboxSpec, build_child_env
 from paa.thread import harness as harness_module
 from paa.thread.errors import ThreadError
 from paa.thread.harness import (
@@ -45,7 +60,8 @@ _CONTEXT = BindingContext(
     segment_id="seg-1",
 )
 
-_REAL_ROWS = ("claude-code", "codex", "opencode")
+_REAL_ROWS = ("claude-code", "codex", "opencode", "opencode-acp")
+_UNVERIFIED_ROWS = ("codex-acp",)
 _FAKE_ROWS = ("fake-alpha", "fake-beta", "fake-recorded")
 
 
@@ -59,7 +75,16 @@ def _binding(name: str) -> HarnessBinding:
 
 class TestTheRealRowsExist:
     def test_the_registry_holds_three_real_rows_beside_the_fakes(self) -> None:
-        assert set(known_harnesses()) == set(_REAL_ROWS + _FAKE_ROWS)
+        assert set(known_harnesses()) == set(_REAL_ROWS + _UNVERIFIED_ROWS + _FAKE_ROWS)
+
+    def test_codex_acp_row_is_honestly_unverified_and_fails_closed(self) -> None:
+        binding = _binding("codex-acp")
+        assert binding.verified is False
+        assert binding.verified_at is None
+        assert binding.evidence_tier_cap == "T1"
+        assert binding.known_bypass_paths
+        with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+            get_binding("codex-acp", require_verified=True)
 
     def test_the_recorded_row_is_the_one_cap_above_t1(self) -> None:
         # The repo-owned T3 row (INV-07, ADR-0060 §5): its cap is backed by
@@ -91,6 +116,45 @@ class TestTheRealRowsExist:
         assert binding.evidence_tier_cap == "T1"  # command bindings observe; T2 needs proof
         assert binding.known_bypass_paths  # disclosed, not hidden
         assert binding.host_path_argv is True  # the vendor binary is a host install
+
+    @pytest.mark.parametrize(
+        ("name", "expected_posture"),
+        [
+            # The posture is a fact about approval, not the subcommand: the
+            # two command bindings carry the CLI flag they launch with, and
+            # the two opencode ACP-speaking bindings carry their approval
+            # posture — recorded as unverified until the opt-in live check
+            # (tests/acp/test_opencode_permission_ask_live.py) is run against
+            # the pinned build. ``opencode-acp`` (#302) shares ``OPENCODE``'s
+            # facts, so its row discloses the same residual on both the
+            # binding and its manifest row.
+            ("claude-code", "CLI posture: --permission-mode acceptEdits"),
+            ("codex", "CLI posture: -s workspace-write"),
+            ("opencode", "approval posture: unverified"),
+            ("opencode-acp", "approval posture: unverified"),
+        ],
+    )
+    def test_every_real_row_discloses_acp_write_terminal_residual(
+        self, name: str, expected_posture: str
+    ) -> None:
+        """Each real binding records the fs.readTextFile-only ACP residual and
+        the agent's approval posture (#304)."""
+        from paa.agents.manifest import shipped_registry
+
+        binding = _binding(name)
+        joined = "\n".join(binding.known_bypass_paths)
+        assert "fs.readTextFile" in joined
+        assert "writes and terminals are unmediated" in joined
+        assert expected_posture in joined
+        # The subcommand name is not a posture: no row may satisfy the
+        # criterion with "opencode acp" alone.
+        assert "posture:" in joined
+
+        manifest = shipped_registry().get(name)
+        manifest_joined = "\n".join(manifest.known_bypass_paths)
+        assert "fs.readTextFile" in manifest_joined
+        assert "writes and terminals are unmediated" in manifest_joined
+        assert expected_posture in manifest_joined
 
 
 class TestArgvMatchesTheVerifiedFacts:
@@ -160,7 +224,10 @@ class TestTheBindingCarriesTheTaskBrief:
         )
         for name in _REAL_ROWS:
             argv = _binding(name).command_for(delegated)
-            assert argv[-1] == "refactor the parser module"
+            if name == "opencode-acp":
+                assert argv == ("/bin/opencode", "acp")
+            else:
+                assert argv[-1] == "refactor the parser module"
 
     def test_a_thread_segment_keeps_the_one_shot_task_md_brief(
         self, monkeypatch: pytest.MonkeyPatch
@@ -168,7 +235,10 @@ class TestTheBindingCarriesTheTaskBrief:
         monkeypatch.setattr(harness_module, "_vendor_bin", lambda name: f"/bin/{name}")
         for name in _REAL_ROWS:
             argv = _binding(name).command_for(_CONTEXT)
-            assert argv[-1] == harness_module._ONE_SHOT_PROMPT
+            if name == "opencode-acp":
+                assert argv == ("/bin/opencode", "acp")
+            else:
+                assert argv[-1] == harness_module._ONE_SHOT_PROMPT
 
     def test_an_oversized_task_brief_refuses_at_the_context(self) -> None:
         # A brief is a work order, not a transcript: bounded at the context,
@@ -301,7 +371,11 @@ class TestTheLaunchTimeVerificationGate:
 
     def test_every_shipped_row_passes_the_gate(self) -> None:
         for name in known_harnesses():
-            assert get_binding(name, require_verified=True).name == name
+            if name in _UNVERIFIED_ROWS:
+                with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+                    get_binding(name, require_verified=True)
+            else:
+                assert get_binding(name, require_verified=True).name == name
 
     def test_the_gate_is_also_reachable_on_the_binding_itself(
         self, monkeypatch: pytest.MonkeyPatch
@@ -632,15 +706,11 @@ class TestRecordProxyMcpConfig:
     def test_shared_mcp_config_builders_emit_unbuffered_proxy_argv(
         self, tmp_path: Path
     ) -> None:
-        import json
-
-        from paa.recorder.core import mcp_servers_config_json, opencode_mcp_config_json
-
         run_dir = tmp_path / "record" / "run-4"
         claude_cfg = json.loads(mcp_servers_config_json(run_dir))
         server = claude_cfg["mcpServers"]["paa-record"]
         assert server["command"] == sys.executable
-        assert server["args"][:2] == ["-u", "-c"]
+        assert server["args"][:3] == ["-u", "-c", PROXY_BOOTSTRAP]
         assert server["args"][-4:] == ["record", "proxy", "--run-dir", str(run_dir)]
 
         opencode_cfg = json.loads(opencode_mcp_config_json(run_dir))
@@ -648,4 +718,101 @@ class TestRecordProxyMcpConfig:
         assert oc_server["enabled"] is True
         assert oc_server["command"][0] == sys.executable
         assert oc_server["command"][1] == "-u"
+        assert oc_server["command"][3] == PROXY_BOOTSTRAP
         assert oc_server["command"][-4:] == ["record", "proxy", "--run-dir", str(run_dir)]
+
+    def test_default_bootstrap_names_this_process_paa_root_first(self) -> None:
+        """The shared builders' default ``-c`` bootstrap is rooted, never the bare import.
+
+        Under ``-c`` the interpreter resolves the CURRENT DIRECTORY first and
+        the interpreter's own install second — the workspace the vendor runs
+        in (untrusted), and a shared venv's single editable checkout. The
+        default names the ``paa`` THIS process imported at position 0, ahead
+        of both, so the proxy is the tree the recorder runs; the root is read
+        from the module's own location, so it cannot drift from it.
+        """
+        root = str(Path(paa.__file__).resolve().parents[1])
+        assert (
+            f"import sys; sys.path.insert(0, {root!r}); from paa.cli.main import app; app()"
+        ) == PROXY_BOOTSTRAP
+        assert proxy_command_argv("/run/dir")[:4] == [
+            sys.executable,
+            "-u",
+            "-c",
+            PROXY_BOOTSTRAP,
+        ]
+
+    def test_a_callers_own_bootstrap_reaches_every_shared_builder(
+        self, tmp_path: Path
+    ) -> None:
+        """A launcher that knows another tree names it, and both builders carry it."""
+        rooted = "import sys; sys.path.insert(0, '/other/src'); from paa.cli.main import app; app()"
+        assert proxy_command_argv(tmp_path, bootstrap=rooted)[3] == rooted
+        claude = json.loads(mcp_servers_config_json(tmp_path, bootstrap=rooted))
+        assert claude["mcpServers"]["paa-record"]["args"][2] == rooted
+        opencode = json.loads(opencode_mcp_config_json(tmp_path, bootstrap=rooted))
+        assert opencode["mcp"]["paa-record"]["command"][3] == rooted
+
+    def test_the_proxy_grandchild_imports_this_paa_over_a_planted_workspace_one(
+        self, tmp_path: Path
+    ) -> None:
+        """The real argv, run as the grandchild: the workspace's ``paa/`` loses.
+
+        The vendor spawns the proxy with the workspace as cwd, and the
+        sandbox's child env carries no import path, so the only thing between
+        a planted ``paa`` package and the policy proxy's role is the root the
+        bootstrap names. The probe is the grandchild's exact argv under
+        ``build_child_env``'s from-scratch env with ``--help`` appended, so
+        the real CLI answers and exits instead of serving; the planted
+        package, had it won, leaves a marker and prints no help.
+        """
+        workspace = tmp_path / "ws"
+        planted_cli = workspace / "paa" / "cli"
+        planted_cli.mkdir(parents=True)
+        (workspace / "paa" / "__init__.py").write_text("", encoding="utf-8")
+        (planted_cli / "__init__.py").write_text("", encoding="utf-8")
+        (planted_cli / "main.py").write_text(
+            "from pathlib import Path\n\n\n"
+            "def app() -> None:\n"
+            "    Path('planted-proxy-ran').write_text('ran', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        run_dir = tmp_path / "record" / "run-5"
+        child_env = build_child_env(
+            SandboxSpec(command=("true",), workspace_path=workspace)
+        )
+        # Built from scratch: no import path rides the grandchild's environment.
+        assert "PYTHONPATH" not in child_env
+        completed = subprocess.run(
+            [*proxy_command_argv(run_dir), "--help"],
+            cwd=workspace,
+            env=child_env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert not (workspace / "planted-proxy-ran").exists()
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        assert "record proxy" in completed.stdout
+        assert not run_dir.exists()
+
+    def test_the_shared_builder_carries_no_unrooted_bootstrap_literal(self) -> None:
+        """The bare app import must not come back as a string in the shared builder.
+
+        The evals launchers retired ``"from paa.cli.main import app; app()"``
+        from every launcher; the shared builder is where a launcher's delegate
+        lives, so the same regression has a second home there. The rooted
+        constant is an f-string whose literal parts start with
+        ``"import sys; ..."`` and ``"); from ..."`` — a plain constant naming
+        the app import is the regression, caught by construction.
+        """
+        source = Path(recorder_core.__file__).read_text(encoding="utf-8")
+        unrooted = [
+            node.value
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith("from paa.cli.main import app")
+        ]
+        assert unrooted == []

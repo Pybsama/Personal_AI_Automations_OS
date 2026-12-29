@@ -162,7 +162,7 @@ R-W2-010 [BLOCKER], R-W2-001/002/011 [MAJOR], R-W2-003/004/012 [MINOR], R-W2-005
 3. **read_only scan:** 17 hostile vectors → 1 accidental FN (`&>`, R-W2-001), 4 vocabulary gaps (R-W2-004), 1 extra FP (`git branch --show-current`, R-W2-009); fd-dup exclusions and git list-forms behaved exactly as the design's vector table claims.
 4. **Import cycles:** five import orders probed warm [RAN, all clean] — but the repo's own fresh-interpreter probe caught the reasoning-first order warm probes cannot see (R-W2-010). Lesson recorded: warm import probes are necessary, never sufficient.
 5. **Settings conflicts:** profile-only binds; explicit conflict refuses with the exact message; `paa mode read_only` resolves (blast-radius note confirmed).
-6. **Payload shadowing:** the blocked builder places the T-005 keys *after* the `result.error` spread — a malicious verdict error dict cannot shadow `v`/`source`/`action`/`target`/`profile*` (order verified `builtin.py:560-573`).
+6. **Payload shadowing:** the blocked builder places the T-005 keys *after* the `result.error` spread — a malicious verdict error dict cannot shadow `v`/`source`/`action`/`target`/`profile*` (order verified `builtin.py:563-576`).
 7. **Workflow:** no uninvited trigger possible (dispatch-only by construction); secret reaches only the pytest step env; print-step PAA_HOME bug found (R-W2-003).
 8. **Citation rot:** 27 citations re-resolved clean — plus the one the conventions suite caught that my spot-checks didn't target (audit docs, R-W2-011).
 

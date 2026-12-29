@@ -621,3 +621,30 @@ class TestTheNameCollision:
         )
 
         assert "OK" in completed.stdout, completed.stdout + completed.stderr
+
+
+class TestTheHttpClientStaysQuiet:
+    """``httpx`` logs every request line at INFO, URL included, and the Telegram
+    Bot API carries the bot token in the URL path (``/bot<token>/``). At the
+    default level each ambient poll and push would print the credential to
+    stderr/journald, which the ambient settings promise never happens.
+
+    The levels are asserted rather than ``isEnabledFor``: the suite's autouse
+    fixture keeps stdlib logging disabled up to WARNING, which would answer
+    "disabled" for every logger regardless of this configuration."""
+
+    def test_httpx_is_held_at_warning_at_the_default_level(self) -> None:
+        configure_logging(ObservabilitySettings(), stream=io.StringIO())
+        httpx = stdlib_logging.getLogger("httpx")
+        assert httpx.level == stdlib_logging.WARNING
+        assert httpx.isEnabledFor(stdlib_logging.INFO) is False
+
+    def test_a_quiet_chat_keeps_the_request_line_silent(self) -> None:
+        configure_logging(ObservabilitySettings(log_level="WARNING"), stream=io.StringIO())
+        assert stdlib_logging.getLogger("httpx").level == stdlib_logging.WARNING
+
+    def test_debug_lets_the_request_lines_through(self) -> None:
+        configure_logging(ObservabilitySettings(log_level="DEBUG"), stream=io.StringIO())
+        httpx = stdlib_logging.getLogger("httpx")
+        assert httpx.level == stdlib_logging.NOTSET
+        assert httpx.getEffectiveLevel() == stdlib_logging.DEBUG

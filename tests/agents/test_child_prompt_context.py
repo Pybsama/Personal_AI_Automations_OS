@@ -18,8 +18,11 @@ what these tests read.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
+
+import pytest
 
 from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult, MessageType
 from paa.agents.invocation import (
@@ -137,16 +140,14 @@ async def _seed_hub(db: Database, repo: FactRepository) -> None:
     await repo.add_fact(entity_id, "owner", "platform-team", confidence=0.8)
 
 
-async def _delegate(
+def _wire(
     ledger: LedgerStore,
     adapter: _RecordingAdapter,
-    tmp_path: Any,
     *,
     fact_repository: FactRepository | None,
-    hydrate: dict[str, Any] | None = None,
-    packet_projection_error: Exception | None = None,
-) -> tuple[ChiefOrchestrator, _RecordingAdapter, uuid.UUID]:
-    """Drive one external delegation and return the wired host and lineage id."""
+    packet_projection_error: BaseException | None = None,
+) -> tuple[ChiefOrchestrator, _Caller]:
+    """Build the host for one external delegation and its delegating caller."""
     orchestrator = ChiefOrchestrator(
         ledger,
         permission_mode=PermissionMode.AUTO,
@@ -155,10 +156,9 @@ async def _delegate(
     )
     if packet_projection_error is not None:
         # The outage under test: the host's R2 read fails while the packet
-        # rung composes the prompt — after the STARTED row is durable and
-        # outside the adapter try, the window the guard closes. Only
-        # ``_child_context_packet`` reads through the instance method, so
-        # replacing it fails exactly that read and nothing else.
+        # rung composes the work order. Only ``_child_context_packet`` reads
+        # through the instance method, so replacing it fails exactly that
+        # read and nothing else.
         async def _unreachable(correlation_id: uuid.UUID) -> Any:
             raise packet_projection_error
 
@@ -166,6 +166,13 @@ async def _delegate(
     orchestrator.register_adapter(AdapterKind.COMMAND, adapter)
     caller = _Caller(MANIFEST_ID)
     orchestrator.register(caller)
+    return orchestrator, caller
+
+
+async def _submit_lineage(
+    orchestrator: ChiefOrchestrator, *, hydrate: dict[str, Any] | None = None
+) -> uuid.UUID:
+    """Submit the delegating task and journal its hydration; return the lineage."""
     request = TaskRequest(goal="delegate once")
     request.mandate = Mandate(
         requester_asserted=RequesterAsserted(kind="cli", id="test"),
@@ -184,6 +191,13 @@ async def _delegate(
             payload={"context_packet": hydrate},
             role=AgentRole.CONTEXT_BUILDER_PLANNER,
         )
+    return correlation_id
+
+
+async def _delegate_once(
+    orchestrator: ChiefOrchestrator, caller: _Caller, tmp_path: Any, correlation_id: uuid.UUID
+) -> None:
+    """Drive the caller's one delegation on the lineage."""
     ctx = AgentContext(
         correlation_id=correlation_id,
         permission_mode=PermissionMode.AUTO,
@@ -199,6 +213,26 @@ async def _delegate(
         ),
         ctx,
     )
+
+
+async def _delegate(
+    ledger: LedgerStore,
+    adapter: _RecordingAdapter,
+    tmp_path: Any,
+    *,
+    fact_repository: FactRepository | None,
+    hydrate: dict[str, Any] | None = None,
+    packet_projection_error: Exception | None = None,
+) -> tuple[ChiefOrchestrator, _RecordingAdapter, uuid.UUID]:
+    """Drive one external delegation and return the wired host and lineage id."""
+    orchestrator, caller = _wire(
+        ledger,
+        adapter,
+        fact_repository=fact_repository,
+        packet_projection_error=packet_projection_error,
+    )
+    correlation_id = await _submit_lineage(orchestrator, hydrate=hydrate)
+    await _delegate_once(orchestrator, caller, tmp_path, correlation_id)
     return orchestrator, adapter, correlation_id
 
 
@@ -279,15 +313,19 @@ async def test_the_prompt_is_bounded_when_the_packet_and_hub_are_large(
 
     prompt = adapter.contexts[0].task_prompt
     assert len(prompt) <= 4000
-    halved = prompt.split("RECALLED MEMORY", 1)
-    context_section = halved[0].split("PARENT CONTEXT", 1)[1]
+    # Both sections fit the 4000-char cap by the module's own bounds (8 x 240
+    # + 5 x (240 + confidence) chars of body under two short headers), so the
+    # split is unpacked unconditionally: a conditional assertion is one that
+    # silently stops running the day the cap cuts the recall section off.
+    context_section, recall_section = prompt.split("RECALLED MEMORY", 1)
+    assert "PARENT CONTEXT" in context_section
     context_lines = [ln for ln in context_section.splitlines() if ln.startswith("- ")]
     assert len(context_lines) <= 8, "at most _CHILD_PACKET_ELEMENTS packet lines render"
     assert all(len(ln) <= 2 + 240 for ln in context_lines)
     assert context_lines[0].startswith("- fact 0:"), "the first elements are kept"
-    if len(halved) > 1:
-        fact_lines = [ln for ln in halved[1].splitlines() if ln.startswith("- ")]
-        assert len(fact_lines) <= 5, "at most _CHILD_RECALL_FACTS facts render"
+    fact_lines = [ln for ln in recall_section.splitlines() if ln.startswith("- ")]
+    assert len(fact_lines) <= 5, "at most _CHILD_RECALL_FACTS facts render"
+    assert fact_lines, "the recall section is rendered, not cut off by the cap"
 
 
 async def test_a_lineage_with_no_packet_and_no_facts_gets_the_bare_goal(
@@ -355,14 +393,14 @@ async def test_a_packet_read_error_costs_the_packet_section_not_the_child(
 ) -> None:
     """A ledger-read error in the packet rung degrades; the child still gets its fate.
 
-    The packet projection is a ledger read awaited after the
-    ``SUBAGENT_CHILD_STARTED`` row is journaled and outside the adapter try
-    that converts failures into terminal child rows — before the guard, an
-    outage there refused the delegation with a started row and no terminal
-    fate. The recall rung states the degrade-never-raise rule for its own
-    repository reads; this pins the packet rung to the same shape: the
-    section is lost, the lineage still holds one started row and exactly
-    one terminal row, and the prompt degrades to the pre-context goal.
+    The packet projection is a ledger read awaited while the work order
+    composes, before the adapter try that converts failures into terminal
+    child rows — before the guard, an outage there refused the delegation
+    with a started row and no terminal fate. The recall rung states the
+    degrade-never-raise rule for its own repository reads; this pins the
+    packet rung to the same shape: the section is lost, the lineage still
+    holds one started row and exactly one terminal row, and the prompt
+    degrades to the pre-context goal.
     """
     adapter = _RecordingAdapter()
     _, adapter, correlation_id = await _delegate(
@@ -391,6 +429,50 @@ async def test_a_packet_read_error_costs_the_packet_section_not_the_child(
         EventType.SUBAGENT_CHILD_STARTED,
         EventType.SUBAGENT_CHILD_FINISHED,
     ], "the started row gets its terminal fate, not a refusal"
+
+
+async def test_a_cancellation_during_composition_leaves_no_started_row(
+    ledger: LedgerStore, tmp_path
+) -> None:
+    """A parent cancellation mid-composition is not a launched child.
+
+    The packet read and the recall are awaited while the work order
+    composes, and a ``CancelledError`` is a ``BaseException`` the
+    degrade-never-raise guards deliberately do not catch. Composed *after*
+    the ``SUBAGENT_CHILD_STARTED`` row, the cancellation landed between a
+    durable started row and the adapter try whose handler writes the
+    terminal row — a lineage that says a child is running, with no fate,
+    for a child that never existed. The composition precedes the row:
+    the cancellation still reaches the caller, and nothing is journaled
+    for the child.
+    """
+    adapter = _RecordingAdapter()
+    orchestrator, caller = _wire(
+        ledger,
+        adapter,
+        fact_repository=None,
+        packet_projection_error=asyncio.CancelledError(),
+    )
+    correlation_id = await _submit_lineage(
+        orchestrator, hydrate=_packet([_element("Atlas runs the ingest pipeline")])
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await _delegate_once(orchestrator, caller, tmp_path, correlation_id)
+
+    assert adapter.contexts == [], "no child was ever launched"
+    events = await ledger.read_correlation(correlation_id)
+    assert not [
+        event
+        for event in events
+        if event.event_type
+        in {
+            EventType.SUBAGENT_CHILD_STARTED,
+            EventType.SUBAGENT_CHILD_FINISHED,
+            EventType.SUBAGENT_CHILD_FAILED,
+            EventType.SUBAGENT_CHILD_OUTCOME_UNKNOWN,
+        }
+    ], "a cancellation before the start row journals no child lifecycle rows"
 
 
 async def test_a_packet_fact_is_not_rendered_twice(

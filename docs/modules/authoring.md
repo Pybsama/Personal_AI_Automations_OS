@@ -19,7 +19,7 @@ second, driftier copy of `pipelines/registry.py`'s closed parser; a
 scaffold that shipped an entrypoint the sandboxed runner could not drive
 would be a born-broken start. So everything the kit writes is held to the
 same doors everything else is: the manifest must parse
-(`declaration_from_manifest`, `pipelines/registry.py:232`), the entrypoint
+(`declaration_from_manifest`, `pipelines/registry.py:270`), the entrypoint
 must answer the result contract (`run_result_shape`,
 `pipelines/sandboxed.py:118`), and the install flow's five gates and
 six-check conformance standard must pass on the scaffold's own bytes —
@@ -70,7 +70,7 @@ Every refusal is a `ScaffoldError` (`pipelines/scaffold.py:98`) whose
 message names the reason before any file is written: an unscaffoldable
 name (the closed shape `_NAME_SHAPE` pins, `:89`), the reserved
 `installed` (the installer's staging root, `INSTALLED_DIR_NAME`,
-`pipelines/registry.py:68`), a taken target (naming what it holds), a
+`pipelines/registry.py:75`), a taken target (naming what it holds), a
 `--force` that would clobber a foreign or unparseable manifest, a parent
 that is a file. The parse-back lock (`pipelines/scaffold.py:549`) closes
 the loop: the manifest the scaffold just wrote is parsed back through the

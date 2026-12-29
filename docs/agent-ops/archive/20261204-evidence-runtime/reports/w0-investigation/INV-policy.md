@@ -29,7 +29,7 @@ Files read in full or in relevant part:
 - `src/paa/sandbox/base.py` (IsolationLevel, SandboxSpec, describe/diagnose,
   collect_sandbox_facts, sandbox_report_rows) `[VERIFIED]`
 - `src/paa/sandbox/{subprocess,docker,wsl,dryrun}_backend.py` (describe/diagnose/preflight) `[VERIFIED]`
-- `src/paa/pipelines/builtin.py:430-489` (policy decision emission) `[VERIFIED]`
+- `src/paa/pipelines/builtin.py:430-492` (policy decision emission) `[VERIFIED]`
 - `docs/security/security-model-and-trust-boundaries.md` `[VERIFIED]`
 - `NEW_PRODUCT_SPEC.md` §3.1-3.2, §8.2, P0.4/P0.6/P1.2 `[VERIFIED]`
 
@@ -81,9 +81,9 @@ Files read in full or in relevant part:
   - **Policy-decision record completeness** (spec P0.4:274-260 requires rule/profile
     version+digest, capability/action, target resource/path, decision+reason,
     deterministic-vs-human-gate, time+run correlation id):
-    - Emitted at `pipelines/builtin.py:447-489`. `POLICY_BLOCKED` payload carries
+    - Emitted at `pipelines/builtin.py:447-492`. `POLICY_BLOCKED` payload carries
       `decision`, `reason`, plus `result.error` (`:457-461`); `POLICY_CLEARED` carries
-      `decision`, `risk_score` (`:485-488`). `[VERIFIED builtin.py:447-489]`.
+      `decision`, `risk_score` (`:485-488`). `[VERIFIED builtin.py:447-492]`.
     - Correlation id + time: present at the **envelope** level — every `LedgerEvent` has
       `correlation_id` (`ledger/events.py:155`) and `recorded_at` (`events.py:172`).
       `[VERIFIED events.py:155,172]`.
@@ -94,7 +94,7 @@ Files read in full or in relevant part:
       (c) **capability/action** is not a structured field; (d) deterministic-vs-human-gate
       is implicit in which event fired (`POLICY_BLOCKED` vs `AWAITING_HUMAN_ATTESTATION`
       via `builtin.py:479 gate(...)`) but not an explicit boolean on the record.
-      `[VERIFIED builtin.py:457-488; mandate.py:224-225]`.
+      `[VERIFIED builtin.py:457-491; mandate.py:224-225]`.
 
 - **Root cause chain:** symptom = spec names four profiles with no code counterpart →
   mechanism = the codebase evolved a *mode* taxonomy (`PermissionMode`, RFC §9.1) that

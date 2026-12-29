@@ -14,6 +14,7 @@ so routing can be asserted without spending a real model token.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,62 @@ def _matches_any_glob(name: str, globs: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(name, pattern) for pattern in globs)
 
 
+class _ProposingModel:
+    """A ``ModelLike`` double returning one tool_calls-bearing turn.
+
+    The pre-#410 shape this file's other doubles never produced: a
+    constrained turn that actually proposes calls, so the executor's
+    gate order (not just the turn's parse) is what runs. One proposing
+    turn and then a text-only one: since #305 the specialist executes
+    through the shared coder loop, which would otherwise keep re-running
+    the same proposals step after step, so the double answers the way
+    #410's contract describes the conversation — one constrained turn
+    whose proposals are the whole of the work.
+    """
+
+    def __init__(self, calls: list[dict[str, Any]]) -> None:
+        self._calls = calls
+        self.turns = 0
+
+    async def complete_structured(
+        self, prompt: str, schema: dict[str, Any], **kwargs: Any
+    ) -> dict[str, Any]:
+        self.turns += 1
+        if self.turns == 1:
+            return {"text": "scripted coding turn", "tool_calls": self._calls}
+        return {"text": "done after the calls", "tool_calls": []}
+
+
+class _StubTool:
+    """A ``Tool`` double that records its runs and returns a fixed string."""
+
+    def __init__(self, name: str, *, result: str = "stub tool ok") -> None:
+        self.name = name
+        self.description = f"stub {name}"
+        self.runs: list[dict[str, Any]] = []
+        self._result = result
+
+    def schema(self) -> dict[str, Any]:
+        return {"type": "object", "properties": {}}
+
+    async def run(self, arguments: Mapping[str, Any]) -> str:
+        self.runs.append(dict(arguments))
+        return self._result
+
+
+def _delegation(goal: str, cid: Any = None) -> AgentMessage:
+    """One delegation message addressed to the specialist."""
+    correlation = cid if cid is not None else uuid.uuid4()
+    return AgentMessage(
+        task_id=uuid.uuid4(),
+        correlation_id=correlation,
+        sender="orchestrator",
+        recipient="coding",
+        intent=MessageType.DELEGATION,
+        payload={"goal": goal},
+    )
+
+
 def _orchestrator(ledger: LedgerStore, *, with_coding: bool = True) -> ChiefOrchestrator:
     from paa.agents.specialists.coding import CodingSpecialist
 
@@ -74,12 +131,16 @@ def _orchestrator(ledger: LedgerStore, *, with_coding: bool = True) -> ChiefOrch
 
 
 def _ctx(
-    cid: Any, *, modality: ComplexityModality = ComplexityModality.COMPLEX, depth: int = 0
+    cid: Any,
+    *,
+    modality: ComplexityModality = ComplexityModality.COMPLEX,
+    depth: int = 0,
+    mode: PermissionMode = PermissionMode.AUTO,
 ) -> AgentContext:
     return AgentContext(
         correlation_id=cid,
         modality=modality,
-        permission_mode=PermissionMode.AUTO,
+        permission_mode=mode,
         recursion_depth=depth,
     )
 
@@ -396,6 +457,75 @@ class TestRuntimeRegistration:
         finally:
             await rt.close()
 
+    async def test_runtime_binds_the_specialists_executor(self, tmp_path: Path) -> None:
+        """The build wires the coder catalogue + policy into the specialist.
+
+        The executor is bound after the runtime exists (its tools reach
+        ``rt.submit`` / ``rt.run``), so this pins the binding itself: a
+        coding specialist registered by a built runtime has an executor, and
+        the executor's catalogue is the runtime's own nine tools.
+        """
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.config import Settings
+        from paa.runtime import Runtime
+
+        home = tmp_path / "paa_home"
+        home.mkdir(parents=True, exist_ok=True)
+        settings = Settings(home=home)
+        settings.sandbox.backend = "subprocess"
+        settings.specialists.coding.enabled = True
+        rt = await Runtime.build(
+            settings,
+            model_adapter=_ScriptedTurnModel(),
+            run_recovery=False,
+            enable_optional_backends=False,
+        )
+        try:
+            coding = rt.agents.get("coding")
+            assert isinstance(coding, CodingSpecialist)
+            assert coding.executor_wired
+        finally:
+            await rt.close()
+
+    async def test_runtime_binds_an_executor_that_actually_runs(
+        self, tmp_path: Path
+    ) -> None:
+        """End-to-end: a proposed call executes against the live runtime.
+
+        ``check_runtime`` is standing-allowed (read-only), so under the
+        bound policy it executes without a prompt and its result lands in
+        ``tool_results`` — the proof the pre-#410 contract could not offer:
+        a proposal that became work.
+        """
+        from paa.config import Settings
+        from paa.runtime import Runtime
+
+        home = tmp_path / "paa_home"
+        home.mkdir(parents=True, exist_ok=True)
+        settings = Settings(home=home)
+        settings.sandbox.backend = "subprocess"
+        settings.specialists.coding.enabled = True
+        rt = await Runtime.build(
+            settings,
+            model_adapter=_ProposingModel(
+                [{"name": "check_runtime", "arguments": {}}]
+            ),
+            run_recovery=False,
+            enable_optional_backends=False,
+        )
+        try:
+            specialist = rt.agents.get("coding")
+            assert specialist is not None
+            result = await specialist.run(
+                _delegation("report the live runtime"), _ctx(uuid.uuid4())
+            )
+            assert result.ok, result
+            outcomes = result.value["tool_results"]
+            assert [o["outcome"] for o in outcomes] == ["executed"]
+            assert "permission_mode" in outcomes[0]["result"]
+        finally:
+            await rt.close()
+
     async def test_runtime_default_does_not_register_coding(
         self, tmp_path: Path
     ) -> None:
@@ -520,3 +650,320 @@ class TestAnExplicitNullTextKeepsTheDeterministicText:
         text = result.value["text"]
         assert text == "coding specialist accepted delegation (goal='fix it')"
         assert "None" not in text
+
+
+class TestTheExecutor:
+    """#410: a tool_calls-bearing turn meets the coder's own gate order.
+
+    Each proposed call runs sequentially through permission → confirm →
+    execute, and the per-call outcome folds into the ``AgentResult`` as
+    ``tool_results`` — a proposal that became work, or a refusal the caller
+    can read, never a proposal mistaken for work.
+    """
+
+    async def test_calls_execute_in_order_and_results_fold_into_the_result(
+        self,
+    ) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        first = _StubTool("check_runtime", result="first ok")
+        second = _StubTool("read_ledger", result="second ok")
+        specialist = CodingSpecialist(
+            model=_ProposingModel(
+                [
+                    {"name": "check_runtime", "arguments": {"x": 1}},
+                    {"name": "read_ledger", "arguments": {"y": 2}},
+                ]
+            ),
+            tools={"check_runtime": first, "read_ledger": second},
+            permissions=ToolPermissionPolicy(mode=CoderMode.BYPASS),
+        )
+
+        result = await specialist.run(_delegation("run two reads"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        value = result.value
+        assert len(value["tool_calls"]) == 2  # the proposals stay, as the audit trail
+        assert [o["outcome"] for o in value["tool_results"]] == ["executed", "executed"]
+        assert value["tool_results"][0]["result"] == "first ok"
+        assert value["tool_results"][1]["result"] == "second ok"
+        # Sequential, in proposal order:
+        assert first.runs == [{"x": 1}]
+        assert second.runs == [{"y": 2}]
+
+    async def test_a_permission_deny_is_the_calls_failure_not_the_turns(
+        self,
+    ) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        bash = _StubTool("bash")
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "bash", "arguments": {"argv": ["ls"]}}]),
+            tools={"bash": bash},
+            permissions=ToolPermissionPolicy(mode=CoderMode.BYPASS, deny=["bash"]),
+        )
+
+        result = await specialist.run(_delegation("run a shell"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result  # the turn succeeded; the call was refused
+        outcome = result.value["tool_results"][0]
+        assert outcome["outcome"] == "denied"
+        assert "permission denied" in outcome["result"]
+        assert bash.runs == []  # a deny means the tool never ran
+
+    async def test_plan_mode_refuses_the_mutating_call(self) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        remember = _StubTool("remember_fact")
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "remember_fact", "arguments": {"fact": "x"}}]),
+            tools={"remember_fact": remember},
+            permissions=ToolPermissionPolicy(mode=CoderMode.PLAN),
+        )
+
+        result = await specialist.run(_delegation("write a fact"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        outcome = result.value["tool_results"][0]
+        assert outcome["outcome"] == "denied"
+        assert "plan mode forbids mutating tools" in outcome["result"]
+        assert remember.runs == []
+
+    async def test_an_ask_call_approved_by_the_confirm_callback_executes(
+        self,
+    ) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        remember = _StubTool("remember_fact")
+        seen: list[tuple[str, dict[str, Any], str]] = []
+
+        async def confirm(tool: str, args: dict[str, Any], reason: str) -> bool:
+            seen.append((tool, args, reason))
+            return True
+
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "remember_fact", "arguments": {"fact": "x"}}]),
+            tools={"remember_fact": remember},
+            permissions=ToolPermissionPolicy(),  # ASK posture, no allow rules
+            confirm=confirm,
+        )
+
+        result = await specialist.run(
+            _delegation("write a fact"), _ctx(uuid.uuid4(), mode=PermissionMode.ASK)
+        )
+
+        assert result.ok, result
+        assert [o["outcome"] for o in result.value["tool_results"]] == ["executed"]
+        assert remember.runs == [{"fact": "x"}]
+        # The callback saw the policy's reason, not an empty one:
+        assert seen[0][0] == "remember_fact"
+        assert seen[0][2]
+
+    async def test_an_ask_call_declined_by_the_confirm_callback_is_the_calls_failure(
+        self,
+    ) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        remember = _StubTool("remember_fact")
+
+        async def refuse(tool: str, args: dict[str, Any], reason: str) -> bool:
+            return False
+
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "remember_fact", "arguments": {"fact": "x"}}]),
+            tools={"remember_fact": remember},
+            permissions=ToolPermissionPolicy(),
+            confirm=refuse,
+        )
+
+        result = await specialist.run(
+            _delegation("write a fact"), _ctx(uuid.uuid4(), mode=PermissionMode.ASK)
+        )
+
+        assert result.ok, result
+        outcome = result.value["tool_results"][0]
+        assert outcome["outcome"] == "denied"
+        assert outcome["result"] == "declined by user"
+        assert remember.runs == []
+
+    async def test_an_ask_call_without_a_callback_is_declined_whatever_the_mode(
+        self,
+    ) -> None:
+        """Fail-closed: the coder loop's own no-UI default, never auto-approved.
+
+        #410 let a delegation in AUTO mode stand in for the missing callback;
+        #305 — the loop this specialist executes through — made confirmation
+        fail-closed (``_deny_confirm``) whatever the delegation's mode, and
+        the integrated behaviour is the stricter one: a call the gate routes
+        to ASK needs a wired confirm callback, and the refusal is the loop's
+        own ``declined by user`` in every mode.
+        """
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        for mode in (PermissionMode.AUTO, PermissionMode.ASK):
+            remember = _StubTool("remember_fact")
+            specialist = CodingSpecialist(
+                model=_ProposingModel([{"name": "remember_fact", "arguments": {"fact": "x"}}]),
+                tools={"remember_fact": remember},
+                permissions=ToolPermissionPolicy(),
+            )
+
+            result = await specialist.run(
+                _delegation("write a fact"), _ctx(uuid.uuid4(), mode=mode)
+            )
+
+            assert result.ok, result
+            outcome = result.value["tool_results"][0]
+            assert outcome["outcome"] == "denied"
+            assert outcome["result"] == "declined by user"
+            assert remember.runs == []
+
+    async def test_auto_mode_still_auto_allows_the_edit_tools_at_the_gate(
+        self,
+    ) -> None:
+        """The half of "AUTO is the unattended word" that survives: the policy.
+
+        With no injected gate the delegation's mode picks the coder mode —
+        AUTO maps to ACCEPT_EDITS, which auto-allows the edit tools at the
+        policy, with no confirm leg owed — so a write runs unattended while
+        a call that gate routes to ASK is declined (the test above).
+        """
+        from paa.agents.specialists.coding import CodingSpecialist
+
+        write = _StubTool("write_file", result="written")
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "write_file", "arguments": {"path": "a.py"}}]),
+            tools={"write_file": write},
+        )
+
+        result = await specialist.run(_delegation("touch a file"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        assert [o["outcome"] for o in result.value["tool_results"]] == ["executed"]
+        assert write.runs == [{"path": "a.py"}]
+
+    async def test_an_unknown_tool_name_is_a_denial_not_a_crash(self) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "ghost", "arguments": {}}]),
+            tools={"check_runtime": _StubTool("check_runtime")},
+            permissions=ToolPermissionPolicy(mode=CoderMode.BYPASS),
+        )
+
+        result = await specialist.run(_delegation("run a ghost"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        outcome = result.value["tool_results"][0]
+        assert outcome["outcome"] == "denied"
+        assert "no such tool 'ghost'" in outcome["result"]
+
+    async def test_a_raising_tool_is_a_failed_call_not_a_refusal(self) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        class _ExplodingTool(_StubTool):
+            async def run(self, arguments: Mapping[str, Any]) -> str:
+                raise ValueError("boom")
+
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "check_runtime", "arguments": {}}]),
+            tools={"check_runtime": _ExplodingTool("check_runtime")},
+            permissions=ToolPermissionPolicy(mode=CoderMode.BYPASS),
+        )
+
+        result = await specialist.run(_delegation("run a dud"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        outcome = result.value["tool_results"][0]
+        assert outcome["outcome"] == "failed"
+        assert "error: boom" in outcome["result"]
+
+    async def test_string_arguments_are_decoded_before_the_gate(self) -> None:
+        """A provider that string-ifies ``arguments`` keeps its rules working.
+
+        The policy stringifies arguments to match rules, so an undecoded JSON
+        string would silently fail every argument-pattern rule — the same
+        coercion the seam adapter applies (``model_adapter._as_object``).
+        """
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        tool = _StubTool("read_ledger")
+        specialist = CodingSpecialist(
+            model=_ProposingModel(
+                [{"name": "read_ledger", "arguments": '{"cid": "abc"}'}]
+            ),
+            tools={"read_ledger": tool},
+            permissions=ToolPermissionPolicy(mode=CoderMode.BYPASS),
+        )
+
+        result = await specialist.run(_delegation("read a lineage"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        assert [o["outcome"] for o in result.value["tool_results"]] == ["executed"]
+        assert tool.runs == [{"cid": "abc"}]
+
+    async def test_a_text_only_turn_is_unchanged(self) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+        from paa.coder.permissions import PermissionMode as CoderMode
+        from paa.coder.permissions import ToolPermissionPolicy
+
+        tool = _StubTool("check_runtime")
+        specialist = CodingSpecialist(
+            model=_ScriptedTurnModel(),  # proposes no calls
+            tools={"check_runtime": tool},
+            permissions=ToolPermissionPolicy(mode=CoderMode.BYPASS),
+        )
+
+        result = await specialist.run(_delegation("just narrate"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        assert result.value["text"] == "scripted coding turn"
+        assert result.value["tool_calls"] == []
+        assert "tool_results" not in result.value  # nothing was proposed
+        assert tool.runs == []
+
+
+class TestNoExecutorIsANamedRefusal:
+    """The loud refusal: a proposal is never mistaken for work (issue #410)."""
+
+    async def test_a_tool_calls_turn_without_an_executor_fails_by_name(self) -> None:
+        from paa.agents.specialists.coding import CodingSpecialist
+
+        specialist = CodingSpecialist(
+            model=_ProposingModel([{"name": "check_runtime", "arguments": {}}])
+        )
+
+        result = await specialist.run(_delegation("run a read"), _ctx(uuid.uuid4()))
+
+        assert result.ok is False
+        error = result.error or {}
+        assert error["reason"] == "no_executor"
+        assert error["tools"] == ["check_runtime"]
+        assert "no tool executor" in error["message"]
+
+    async def test_the_refusal_only_fires_when_calls_were_proposed(self) -> None:
+        """An unwired specialist with a text-only turn is still a success."""
+        from paa.agents.specialists.coding import CodingSpecialist
+
+        specialist = CodingSpecialist(model=_ScriptedTurnModel())
+
+        result = await specialist.run(_delegation("just narrate"), _ctx(uuid.uuid4()))
+
+        assert result.ok, result
+        assert result.value is not None
+        assert result.value["tool_calls"] == []

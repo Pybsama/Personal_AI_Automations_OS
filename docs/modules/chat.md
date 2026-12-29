@@ -10,7 +10,7 @@
 
 `ChatSettings.tools_enabled` (`src/paa/config.py:1400`, env var `PAA_CHAT__TOOLS_ENABLED`, default
 `false`) gates whether the built-in read-only runtime catalogue is registered onto the chat
-extension surface (`src/paa/tui/chat/wiring.py:490-491`).
+extension surface (`src/paa/tui/chat/wiring.py:507-508`).
 
 ```bash
 export PAA_CHAT__TOOLS_ENABLED=true

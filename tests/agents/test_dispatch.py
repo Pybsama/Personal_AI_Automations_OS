@@ -263,7 +263,7 @@ class TestRegistrationRefusals:
 
 
 class TestTheShippedRegistry:
-    def test_ships_the_internal_roles_and_the_three_external_rows(self) -> None:
+    def test_ships_the_internal_roles_and_the_external_rows(self) -> None:
         assert set(shipped_registry().ids()) == {
             "worker",
             "coding_specialist",
@@ -272,6 +272,7 @@ class TestTheShippedRegistry:
             "claude-code",
             "codex",
             "opencode",
+            "opencode-acp",
         }
 
     def test_every_shipped_row_is_labelled(self) -> None:
@@ -283,10 +284,41 @@ class TestTheShippedRegistry:
 
     def test_the_external_rows_sit_at_their_bindings_tier_cap(self) -> None:
         for manifest in shipped_registry().list():
-            if manifest.harness_kind != "command":
+            if manifest.harness_kind not in ("command", "acp"):
                 continue
             assert manifest.evidence_tier == "T1"
-            assert manifest.binding_id in ("claude-code", "codex", "opencode")
+            assert manifest.binding_id in ("claude-code", "codex", "opencode", "opencode-acp")
+
+    def test_opencode_acp_ships_alongside_command_fallback(self) -> None:
+        """Issue #302: opencode-acp uses harness_kind='acp' and mediated mode
+        while keeping the opencode command row as fallback."""
+        registry = shipped_registry()
+        acp_row = registry.get("opencode-acp")
+        cmd_row = registry.get("opencode")
+
+        assert acp_row.harness_kind == "acp"
+        assert acp_row.mediation_mode == "mediated"
+        assert acp_row.binding_id == "opencode-acp"
+        assert acp_row.evidence_tier == "T1"
+        assert acp_row.capabilities == cmd_row.capabilities
+        assert cmd_row.harness_kind == "command"
+        assert cmd_row.mediation_mode == "unmediated"
+
+        decision = dispatch(
+            _task(
+                task_id="t-opencode-acp",
+                required_capabilities=frozenset({"refactor"}),
+                required_mediation_mode="mediated",
+            ),
+            registry,
+            _mandate(),
+        )
+        assert isinstance(decision, SubagentAssignment)
+        assert decision.manifest_id == "opencode-acp"
+        assert decision.harness_kind == "acp"
+        assert decision.mediation_mode == "mediated"
+        assert decision.binding_id == "opencode-acp"
+        assert decision.evidence_tier == "T1"
 
     def test_an_external_row_dispatches_against_its_binding(self) -> None:
         """The whole chain, registry to binding: an external manifest

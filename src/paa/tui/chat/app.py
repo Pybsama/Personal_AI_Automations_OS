@@ -312,6 +312,15 @@ _COMMANDS: Final[tuple[_CommandSpec, ...]] = (
         palette=lambda chat: chat.toggle_compact,
     ),
     _CommandSpec(
+        name="/agent",
+        help_text="run one bounded coder-agent turn (requires --workspace)",
+        display="agent — run one coder turn",
+        slash=lambda chat, argument: chat.agent_command(argument),
+        palette=lambda chat: lambda: chat.run_worker(
+            chat.agent_command(""), exclusive=True
+        ),
+    ),
+    _CommandSpec(
         name="/fork",
         help_text=_chat_help("fork"),
         display="fork — not yet in this build",
@@ -816,7 +825,7 @@ class ChatApp(App[None]):
             if self._session_id is None:
                 try:
                     sid = await self._wiring.service.create_session(
-                        name=self._initial_name
+                        name=self._initial_name, mandate_ref="tui"
                     )
                 except Exception as exc:
                     self.report_operation_error(
@@ -842,7 +851,7 @@ class ChatApp(App[None]):
                     # start fresh. The microcopy names the next action.
                     try:
                         sid = await self._wiring.service.create_session(
-                            name=self._initial_name
+                            name=self._initial_name, mandate_ref="tui"
                         )
                     except Exception as create_exc:
                         self.report_operation_error(
@@ -1002,7 +1011,7 @@ class ChatApp(App[None]):
             return
         await self._stop_turn()
         try:
-            sid = await self._wiring.service.create_session(name=name)
+            sid = await self._wiring.service.create_session(name=name, mandate_ref="tui")
         except Exception as exc:
             self._report_error(exc)
             return
@@ -1558,6 +1567,64 @@ class ChatApp(App[None]):
         ]
         self.system_line(
             "open gates — longest-waiting first:\n" + "\n".join(lines)
+        )
+
+    async def agent_command(self, argument: str) -> None:
+        """/agent — run one bounded coder-agent turn over this session (#424)."""
+        prompt = argument.strip()
+        work_tools = self._wiring.service.work_tools
+        if not prompt:
+            state = (
+                f"workspace {work_tools.workspace_root.root}"
+                if work_tools is not None
+                else "no workspace bound — restart with paa chat --workspace <dir>"
+            )
+            self.system_line(
+                f"agent — usage: /agent <task> ({state}). Runs one bounded coder "
+                "turn over recent chat context through the coder gate order."
+            )
+            return
+        if work_tools is None:
+            self.system_line(
+                "agent requires a workspace: restart with `paa chat --workspace <dir>`. "
+                "No tool-calling turn was run."
+            )
+            return
+        coder_model = self._wiring.coder_model
+        if coder_model is None:
+            self.system_line(
+                "agent has no tool-calling model wired on this host. "
+                "No tool-calling turn was run."
+            )
+            return
+        if self._session_id is None:
+            self.system_line(SESSION_STARTING_NOTE)
+            return
+        from paa.chat.agent_handoff import render_handoff_result, run_coder_handoff
+
+        try:
+            turns = await self._recent_turns(self._wiring.settings.last_k_turns)
+            result = await run_coder_handoff(
+                prompt,
+                work_tools,
+                session_id=self._session_id,
+                session_turns=turns,
+                model=coder_model,
+            )
+        except PaaError as exc:
+            self.system_line(microcopy(classify(exc), exc))
+            return
+        except Exception as exc:
+            self.system_line(microcopy(classify(exc), exc))
+            return
+        self.system_line(render_handoff_result(result))
+        self.journal.log(
+            "ui.agent_handoff",
+            steps=result.steps,
+            tool_calls=result.tool_calls,
+            denied_calls=result.denied_calls,
+            stopped_reason=result.stopped_reason,
+            correlation_id=str(result.correlation_id),
         )
 
     def toggle_compact(self) -> None:
@@ -2247,3 +2314,36 @@ class ChatApp(App[None]):
         """Stop and await an active turn before closing the runtime."""
         await self._stop_turn()
         self.exit()
+
+    async def open_task_statuses(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Return bounded open task statuses and parked escalations read-only (#430).
+
+        The bounded budget is spent newest-first (the same discipline the
+        TUI panel's ``_gather_rows`` applies at ``tui/runner.py``): an
+        oldest-first cut evicts exactly the most recently touched lineages,
+        so once more than ``limit`` open tasks exist the row this feature
+        exists to surface — a just-parked ``AWAITING_HUMAN`` escalation —
+        is the one the badge would silently drop.
+        """
+        from paa.ledger.recovery import open_task_correlations
+        from paa.ledger.replay import replay
+
+        heads = await open_task_correlations(
+            self._wiring.ledger, limit=limit, newest_first=True
+        )
+        statuses: list[dict[str, Any]] = []
+        for head in heads:
+            cid = head.correlation_id
+            events = await self._wiring.ledger.read_correlation(cid)
+            proj = replay(events)
+            phase = proj.phase.value
+            statuses.append(
+                {
+                    "correlation_id": str(cid),
+                    "phase": phase,
+                    "awaiting_reason": proj.awaiting_reason,
+                    "policy_reason": proj.policy_reason,
+                    "is_escalated": phase == "AWAITING_HUMAN",
+                }
+            )
+        return statuses

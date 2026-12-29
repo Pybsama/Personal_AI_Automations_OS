@@ -320,7 +320,11 @@ class AcpExchangeFacade:
         laziness :mod:`paa.pipelines.conformance` uses). The child's
         lifetime budget is twice the turn's — handshake, session, turn
         and close, with margin — so a wedged agent cannot outlive the
-        exchange's own wall clock.
+        exchange's own wall clock. The handshakes each take
+        ``min(30 s, timeout_s)`` of it (#420), which for a turn budget
+        under 60 s can together exceed that margin: there it is the
+        lifetime clock, not a handshake's own timeout, that ends a wedged
+        agent.
         """
         from paa.acp.client import AcpClient, handshake_timeout_for
 
@@ -340,7 +344,9 @@ class AcpExchangeFacade:
             handshake_timeout = handshake_timeout_for(timeout_s)
             await client.initialize(timeout_seconds=handshake_timeout)
             if resume_session_id:
-                session_id = await client.load_session(resume_session_id)
+                session_id = await client.load_session(
+                    resume_session_id, timeout_seconds=handshake_timeout
+                )
             else:
                 session_id = await client.new_session(timeout_seconds=handshake_timeout)
             stop = await client.prompt(

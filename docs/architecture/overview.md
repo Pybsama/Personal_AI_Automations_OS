@@ -82,7 +82,7 @@ Runtime.build()
   └─ ChiefOrchestrator
 ```
 
-`src/paa/runtime.py:1452`.
+`src/paa/runtime.py:1453`.
 
 ### 2. Optional backends degrade; they never raise
 
@@ -93,7 +93,7 @@ Each is attempted inside `_try_vector` / `_try_graph` / `_try_queue` /
 in-process fallback with a logged warning. The runtime must boot on a laptop
 with only core dependencies installed.
 
-`src/paa/runtime.py:1719`, `:1743`, `:1784`, `:2020`.
+`src/paa/runtime.py:1720`, `:1743`, `:1753`, `:2021`.
 
 ### 3. No generative reasoning in the control path
 
@@ -130,7 +130,7 @@ so the privacy boundary is auditable. The model seam is the narrow
 `ModelLike.complete_structured(prompt, schema)` protocol; `RouterModelAdapter`
 is the only place that knows about `EscalatingModelRouter`.
 
-`src/paa/models/router.py:123`, `src/paa/runtime.py:180`.
+`src/paa/models/router.py:123`, `src/paa/runtime.py:181`.
 
 ## The task lifecycle (every arrow writes a ledger event first)
 
@@ -147,7 +147,7 @@ TASK_REQUESTED → TASK_QUEUED → CONTEXT_HYDRATED → PLAN_COMPILED
 `README.md:224`. `EXECUTION_COMPLETED` fires **per step**, not per task, and is
 not terminal (`docs/adr/0010`).
 
-Orchestrator phases (`src/paa/agents/orchestrator.py:437`):
+Orchestrator phases (`src/paa/agents/orchestrator.py:428`):
 
 1. `run` — project the lineage; if terminal, return immediately.
 2. `_hydrate` — build the context packet (planner context builder); may park on
@@ -159,7 +159,7 @@ Orchestrator phases (`src/paa/agents/orchestrator.py:437`):
    `max_step_retries`).
 6. `_commit` — `MUTATION_COMMITTED` (terminal).
 
-`src/paa/pipelines/builtin.py:656`–`862`.
+`src/paa/pipelines/builtin.py:845`–`862`.
 
 ## Delegation safety
 
@@ -170,7 +170,7 @@ waiters can exist — the RFC's safety property is preserved by construction,
 not by prohibiting peer calls.
 
 `src/paa/agents/base.py:22`, `src/paa/agents/delegation.py:48`,
-`src/paa/agents/orchestrator.py:745`.
+`src/paa/agents/orchestrator.py:750`.
 
 ## Configuration philosophy
 

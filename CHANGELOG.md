@@ -71,6 +71,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   swapped for a symlink, FIFO, socket or directory between the `lstat` and the read is refused
   instead of read unbounded, followed, or blocked on (#348).
 
+- The MCP proxy configs the recorder generates (`mcp-servers.json` / `opencode-mcp.json`, behind
+  `paa thread run --record` and the evals launchers) name the running process's own `paa` import
+  root on the proxy's command line, ahead of the current directory. The vendor spawns the proxy
+  with the workspace as its cwd, and under `python -c` the cwd is first on `sys.path`, so a `paa/`
+  package planted in an untrusted workspace could previously become the policy proxy (#415).
+
 ### Changed
 
 - The composition manager runs its independent delegations concurrently instead of one after
@@ -81,6 +87,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   first `await`), a refused delegation drains its in-flight siblings to their journalled outcomes
   and then propagates its control error to the root, and the aggregate reports children in
   delegation order whatever order they finish in (#405).
+- The daemon's dispatch loop runs a claimed batch's tasks concurrently instead of one after
+  another: a batch of `claim_batch=4` independent lineages no longer serialises into 4x the
+  latency of the slowest sandbox step. Each message still settles on its own — `ack` after its
+  run, `nack` with the growing backoff on failure — and the model router's
+  `max_concurrent_streams` semaphore still bounds concurrent model calls across the lineages
+  (#406).
 - Docs deduplication: `docs/plans and audits/` is renamed to `docs/plans-and-audits/` (no spaces);
   the stale `MCP_AND_PLUGINS.md` snapshot in it is replaced by a redirect note to the maintained
   `docs/MCP_AND_PLUGINS.md`; `docs/plans/archive/w6-w7-w9-legacy-copy.md` is deleted in favour of
@@ -93,6 +105,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   id the agent does not know fails the run instead of silently starting fresh. The `builtin.acp-client`
   pipeline gets the same handle as a `session_id` param, and every exchange's id rides its
   `acp.exchange` journal row and result (#416).
+- `paa thread run --record` hands the segment's run dir to the harness as an MCP config pointing
+  at `paa record proxy`: claude-code receives it through `--mcp-config` and opencode through
+  `OPENCODE_CONFIG`. Codex has no verified MCP config flag, so its recorded segments stay
+  observed. The config builders live in `paa.recorder.core`, shared with the evals launchers (#415).
+- `paa acp serve` declares its v1 contract as chat-only: `--help` says so, and the `initialize`
+  reply carries `agentCapabilities._meta = {"mode": "chat-only", "workspaceTools": false}`. The
+  session cwd jails `fs/read_text_file` reads, but prompt turns wire no coder file-write, shell or
+  git tools (#419).
 
 ### Fixed
 
@@ -124,7 +144,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   (a `RecursionError`). Such a frame is dropped with a one-line note on stderr (its type, never
   its content) and the loop keeps serving, instead of cancelling the live run and failing every
   pending ctx call (#352).
+- When two or more messages in a claimed batch fail to settle (the queue substrate refusing an
+  `ack`/`nack` under disk pressure), the daemon's dispatch pass now logs a
+  `daemon.batch_settlement_failed` line for *every* failing outcome before surfacing the first to
+  the supervisor — previously only the first refusal was logged and the rest of the multi-failure
+  pass stayed silent (#406).
 
+- `paa memory facts <entity>` now distinguishes an unknown entity from an entity with no facts:
+  an unresolvable name prints `unknown entity: <name>` and exits 1, while a resolved entity with
+  zero facts still prints `no facts` and exits 0. Previously both cases printed `no facts` and
+  exited 0, so a typo could not be told apart from an empty result without inspecting output.
+  Scripts that relied on exit 0 for an unknown entity must handle the new exit 1 (#325).
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
@@ -154,6 +184,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `Runtime.close()` releases the sandbox backend: a backend exposing `aclose`/`close` (sync or
   async) is closed before the database, contained to a `runtime.close_error` warning so it can
   never block the rest of teardown (#349).
+- The `TaskRouter` is consulted at task intake instead of being registered and never invoked:
+  when a submit names no target agent and no modality and enough agents are registered for
+  routing to be a real choice, the router classifies the request before the first event, and its
+  modality and decomposition are journaled as `routing` on the `TASK_REQUESTED` record (caller
+  metadata cannot forge one). A named target, an explicit modality, a router that declines or
+  one that cannot answer all fall back to the deterministic keyword heuristic and journal no
+  routing record, so a submit still always succeeds; a placeholder model answer (an echo or
+  offline stand-in's minimal schema instance) is treated as degraded, never as a classification.
+  The submit door opens its own usage window (`runtime.submit_usage`) so the intake consult's
+  spend is priced at the lineage that burned it (#404).
 - `paa pipeline run` refuses an explicit `--mode` or `--yes` on any pipeline other than
   `coder.tool-loop` (exit 1, naming the flags) before anything runs; the flags were silently
   ignored there (#353).
@@ -185,6 +225,40 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   attempt on every sweep. A step whose retry budget was already spent fails explicitly on resume,
   and a replay snapshot written before this change is treated as a cache miss and the lineage is
   replayed from genesis (#323).
+- In `paa tui` chat, a `/naming` switch no longer drops the workspace work and task doors: the
+  rebuilt wiring now carries every field the switch does not change (the sandbox and the
+  `allow_weak_isolation` opt-in included), as a `/model` switch already did, so a new field
+  can no longer be lost on either switch (#427).
+- An external child (an ACP or COMMAND harness) no longer starts from a bare goal string: its
+  work order is composed from the delegation's goal, the lineage's hydrated context packet (the
+  same `CONTEXT_HYDRATED` material the in-process planner receives, at most 8 elements) and a
+  bounded recall over the memory hub (at most 5 facts, the same `FactRepository` rungs the coder's
+  `recall_facts` tool walks), capped at 4000 characters. A lineage that never hydrated, a
+  hand-wired host with no memory hub, or a hub or ledger outage degrade to the goal alone — the
+  composition never raises and a cancellation during it leaves no child-start row behind (#408).
+- `paa acp client` no longer handshakes on a fixed 10-second clock: `initialize` and `session/new`
+  now take `min(30 s, --timeout)`, so an agent with a slow cold start can boot inside the budget
+  the operator asked for; the `builtin.acp-client` pipeline derives the same clock from its
+  `timeout_s`. A `--timeout` that is zero, negative or non-finite is refused with exit 2 before
+  any sandbox, runtime or agent is built (#420).
+- A task that declares no workspace runs its steps in a per-lineage scratch directory under the
+  system temp dir. Those directories (and the correlation ids keyed them by) are no longer
+  retained for the process lifetime: the directory is removed when a run ends its lineage in a
+  terminal phase, and the worker caps what it retains at 128 with an LRU that never evicts a jail
+  a step is still running in or a run still holds — so a long-lived daemon no longer accumulates
+  one directory per task. A cancelled or parked run keeps its jail, because recovery re-queues
+  the lineage and the resumed steps need the earlier steps' files; such a jail is bounded by the
+  cap. `daemon.started` now carries a `cleanup` field stating who owns the lifecycle and that
+  platform temp-dir cleanup is only the fallback for a directory leaked by a crash (#412).
+- A plan step may declare `subtasks: [{agent, goal}, ...]` (at most 3) and `WorkerCell` now
+  produces each one through `Agent.delegate` before the step's own command runs, so the subagent
+  registry, budget reservation, recursion guard and ACP/COMMAND adapters are reachable from a
+  wired run; a refused, failed or malformed subtask is the step's own failure, journaled per
+  attempt, never skipped. The planner's prompt offers the declaration **only when the run may
+  fan out** — the mandate's `spawn_children` set and the modality's recursion ceiling admitting a
+  child at depth 2 — because the default grant (implicit, `spawn_children` false) and the default
+  STANDARD modality both refuse a worker's child, and a model invited to declare what the mediator
+  must refuse failed its task on every retry (#402).
 
 ### Removed
 

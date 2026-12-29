@@ -69,8 +69,8 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
     (`tests/marketplace/test_specialist_installer.py:904`) and an idempotent reinstall reruns
     every gate (`tests/marketplace/test_specialist_installer.py:923`) — the crash-window
     reconciliation landed in wave 2 (commit 87b86cd0, task T-201).
-  - ledger-side: a deleted workspace is survivable (`tests/ledger/test_recovery.py:492`).
-  - thread: `ThreadEngine.prune_orphan_worktrees` (`src/paa/thread/engine.py:600`) plus 14
+  - ledger-side: a deleted workspace is survivable (`tests/ledger/test_recovery.py:467`).
+  - thread: `ThreadEngine.prune_orphan_worktrees` (`src/paa/thread/engine.py:728`) plus 14
     fail-first tests in `tests/thread/test_orphan_prune.py` — a planted orphan is removed
     (`tests/thread/test_orphan_prune.py:75`), and the real crash window (birth rows landed,
     registration lost) is parked, not deleted (`tests/thread/test_orphan_prune.py:104`) —
@@ -100,8 +100,8 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   (`tests/ledger/test_mandate.py:928`, six tests + the gate-level pair in
   `tests/agents/test_policy.py`, commit 5701c7b0, task T-304) — and the one guarantee that
   wave 0 called MISSING: the grant-posture bound on resume landed at the run-context mint
-  (`src/paa/agents/orchestrator.py:716`, `_context_for`, with the pure grant-row ceiling
-  `src/paa/agents/orchestrator.py:2599`), and its strict-xfail pin was promoted to the plain
+  (`src/paa/agents/orchestrator.py:721`, `_context_for`, with the pure grant-row ceiling
+  `src/paa/agents/orchestrator.py:2628`), and its strict-xfail pin was promoted to the plain
   BLOCKED assertion `test_a_loosened_policy_does_not_widen_the_grants_posture`
   (`tests/ledger/test_mandate.py:1051`; commit 6044d951, task T-309).
 - **Decision (documented, T-304's Decision section, now fully in code):** stale policy at
@@ -116,7 +116,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
 - **Residual gaps + owners:** none — the last named gap (the stale `src/paa/ledger/mandate.py:51`
   docstring sentence) landed in the wave-3 improve pass (commit 742fd586, task T-311):
   the module docstring now states the reverse bound and points at the promoted pin
-  (`src/paa/ledger/mandate.py:51`; the bound itself at `src/paa/agents/orchestrator.py:716`,
+  (`src/paa/ledger/mandate.py:51`; the bound itself at `src/paa/agents/orchestrator.py:721`,
   its pin at `tests/ledger/test_mandate.py:1051`). The register's original row (NEED posted
   by T-309, owner "future wave") is retired; a future wave following it would have redone
   landed work.
@@ -165,7 +165,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   the two journal appends → **resume** (journal the pair again; the mid-state surfaces as
   digest-undecided, never dropped); dispatch crash between run and ack → **resume** the
   delivery and no-op the work (zero new ledger rows; `run()` answers the terminal projection,
-  `src/paa/agents/orchestrator.py:738`); daemon restart over a drained backlog → **refuse**
+  `src/paa/agents/orchestrator.py:743`); daemon restart over a drained backlog → **refuse**
   (processed rows are never resurrected); a crash-stranded claim → **resume** (redone exactly
   once).
 - **Residual gaps + owners:** the production ambient producer does not exist (D-008): nothing

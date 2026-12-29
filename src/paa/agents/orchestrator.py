@@ -59,10 +59,12 @@ from paa.pipelines.base import GateQuestion, PipelineTask
 from paa.pipelines.builtin import (
     BuiltinPipelineFacade,
     BuiltinPlanExecuteCritique,
+    MemoryHub,
     StageAgents,
 )
 
 if TYPE_CHECKING:
+    from paa.ambient.notify import PushNotifier
     from paa.context.allocator import AllocationResult
     from paa.ledger.store import LedgerStore
 
@@ -248,6 +250,8 @@ class ChiefOrchestrator:
         package_trust_boundary: PackageTrustBoundary | None = None,
         thread_engine: Any = None,
         fact_repository: FactRepository | None = None,
+        memory_hub: MemoryHub | None = None,
+        push_notifier: PushNotifier | None = None,
     ) -> None:
         self._ledger = ledger
         self._queue = queue
@@ -290,7 +294,18 @@ class ChiefOrchestrator:
         # wired to the memory hub", and the child prompt composes from the
         # lineage packet and the goal alone, never a raise.
         self._fact_repository = fact_repository
+        # Optional ambient push notifier (ADR-0061 §6, issue #433): emits
+        # ``needs_approval`` when a human gate is newly opened.
+        self._push_notifier = push_notifier
         self._agent_manifest_ids: dict[str, str] = {}
+        # The memory substrate behind the facade's recall/remember doors
+        # (#407): injected rather than reached for, the same discipline as
+        # every other collaborator — the orchestrator does not know what a
+        # MemoryHub is made of, only that the facade it mints serves the
+        # memory hub when one is wired. ``None`` (a hand-wired host, a test)
+        # keeps the mint at the built-in's five and the doors refuse by
+        # grant, exactly as they did before the hub existed.
+        self._memory_hub = memory_hub
 
         self._agents: dict[str, Agent] = {}
         for agent in (
@@ -710,10 +725,10 @@ class ChiefOrchestrator:
             # answer: fail open rather than refusing the submit over a
             # classifier.
             modality = heuristic
+        raw = value.get("sub_requests") or ()  # a bare str is not a list: iterating yields chars
         sub_requests = [
             part
-            for part in (value.get("sub_requests") or [])
-            if isinstance(part, str) and part.strip()
+            for part in raw if isinstance(raw, list) and isinstance(part, str) and part.strip()
         ]
         routing: dict[str, Any] = {}
         source = value.get("source")
@@ -893,7 +908,7 @@ class ChiefOrchestrator:
             return TaskOutcome(agent_ctx.correlation_id, state.phase, state, exc.to_payload())
         finally:
             self._delegations.discard(agent_ctx.correlation_id)
-            self._discard_dispatch_lineage_state(agent_ctx.correlation_id)
+            self._discard_dispatch_lineage_state(correlation_id, lineage_over=state.is_terminal)
 
         return TaskOutcome(agent_ctx.correlation_id, state.phase, state)
 
@@ -921,25 +936,32 @@ class ChiefOrchestrator:
             yield
 
     def _facade(self, agent_ctx: AgentContext) -> BuiltinPipelineFacade:
-        """Mint the capability facade for one run — the host grants (ADR-0051)."""
-        return BuiltinPipelineFacade(self, self._pipeline.stages, agent_ctx)
+        """Mint the capability facade for one run — the host grants (ADR-0051).
+
+        The memory hub rides every mint (#407): a run whose host wired the
+        runtime's memory substrate gets the doors served, and the default
+        ask grows the two memory capabilities with it.
+        """
+        return BuiltinPipelineFacade(
+            self, self._pipeline.stages, agent_ctx, memory=self._memory_hub
+        )
 
     async def _context_for(self, state: TaskProjection) -> AgentContext:
         profile = MODALITY_PROFILES[state.modality]
         metadata: dict[str, Any] = {}
+        # Inline import on purpose (the orchestrator→reasoning edge): once per run.
+        from paa.agents.reasoning import SUBTASKS_ALLOWED_KEY, WORKSPACE_METADATA_KEY
         if state.workspace_path:
-            # The declared-workspace contract's missing producer half: the
-            # task's workspace (journaled by ``submit`` in the TASK_REQUESTED
-            # payload, projected here) reaches the worker through
-            # ``AgentContext.metadata`` under WORKSPACE_METADATA_KEY, which
-            # ``AgentContext.child()`` copies and ``WorkerCell`` reads.
-            # Inline import on purpose: this module does not otherwise
-            # import reasoning.py, and a module-level import would add an
-            # orchestrator→reasoning edge for one constant; this runs once
-            # per run, not per step.
-            from paa.agents.reasoning import WORKSPACE_METADATA_KEY
-
+            # The declared-workspace contract's producer half: the task's workspace
+            # (journaled by ``submit``, projected here) reaches the worker through
+            # ``AgentContext.metadata`` (``child()`` copies it, ``WorkerCell`` reads it).
             metadata[WORKSPACE_METADATA_KEY] = state.workspace_path
+        # The grant's word on a second delegation level (issue #402): the planner is
+        # invited to declare ``subtasks`` only when a child at depth 2 is admissible.
+        seed = await self._dispatch_mandate_seed(uuid.UUID(state.correlation_id))
+        metadata[SUBTASKS_ALLOWED_KEY] = bool(
+            seed and seed.spawn_children and profile.recursion_ceiling >= 2
+        )
         return AgentContext(
             correlation_id=uuid.UUID(state.correlation_id),
             session_id=uuid.UUID(state.session_id) if state.session_id else None,
@@ -1285,6 +1307,9 @@ class ChiefOrchestrator:
         """
         questions = await self.gate_history(ctx.correlation_id)
         discriminator = self._gate_discriminator(questions, role)
+        already_open = any(
+            not q.answered and q.discriminator == discriminator for q in questions
+        )
         await self.emit(
             ctx.correlation_id,
             EventType.AWAITING_HUMAN_ATTESTATION,
@@ -1294,6 +1319,27 @@ class ChiefOrchestrator:
             role=role,
             discriminator=discriminator,
         )
+        if not already_open and self._push_notifier is not None:
+            from paa.models.base import redact
+
+            reason = payload.get("reason")
+            detail = f" ({redact(reason)})" if isinstance(reason, str) and reason else ""
+            try:
+                await self._push_notifier.notify_async(
+                    "needs_approval",
+                    (
+                        f"Approval needed for {ctx.correlation_id} "
+                        f"[{role.value} {discriminator}]{detail}"
+                    ),
+                    correlation_id=str(ctx.correlation_id),
+                )
+            except Exception as exc:
+                log.warning(
+                    "orchestrator.push_failed",
+                    case="needs_approval",
+                    correlation_id=str(ctx.correlation_id),
+                    error=type(exc).__name__,
+                )
         return discriminator, await project(self._ledger, ctx.correlation_id)
 
     #: The private name the gate-identity tests call directly; the pipeline
@@ -1690,29 +1736,29 @@ class ChiefOrchestrator:
         self._budget_ledgers: dict[uuid.UUID, BudgetLedger] = {}
         self._live_delegated_children: dict[uuid.UUID, int] = {}
 
-    def _discard_dispatch_lineage_state(self, correlation_id: uuid.UUID) -> None:
+    def _discard_dispatch_lineage_state(
+        self, correlation_id: uuid.UUID, *, lineage_over: bool = True
+    ) -> None:
         """Drop one finished lineage's dispatch state, with the graph."""
         self._dispatch_mandates.pop(correlation_id, None)
         self._budget_ledgers.pop(correlation_id, None)
         self._live_delegated_children.pop(correlation_id, None)
         # Issue #412: the worker's per-lineage scratch jail rides the same
-        # discard — the run that owned this lineage is over, so the fallback
-        # jail a workspace-less step ran in goes with the rest of the
-        # per-lineage state instead of living in ``WorkerCell._scratch`` (and
-        # on disk) for the process lifetime. This is the *closing* half of
-        # the seam: the run's opening retain is ``_retain_worker_scratch``,
-        # taken at the run door's start, so the release below also drops the
-        # mid-run protection it armed. The worker is reached through
-        # the registry and checked by type because a host may register any
-        # Agent under ``worker`` (the fakes in this module's own tests do),
-        # and only the WorkerCell owns scratch to release; the inline import
-        # mirrors ``_context_for``'s, keeping this module free of a
-        # module-scope edge to reasoning.py for one seam.
+        # discard as the rest of the lineage's dispatch state. This is the
+        # *closing* half of the seam: the run's opening retain is
+        # ``_retain_worker_scratch``, taken at the run door's start, and the
+        # release below drops that mid-run protection on every exit. The jail
+        # itself goes only when ``lineage_over`` (the run ended the lineage
+        # in a terminal phase): a cancelled or parked run is not the
+        # lineage's end, and the resumed run needs the files its completed
+        # steps wrote. The worker is reached through the registry and
+        # checked by type — a host may register any Agent under ``worker``
+        # — and the inline import mirrors ``_context_for``'s (no module edge).
         from paa.agents.reasoning import WorkerCell
 
         worker = self._agents.get("worker")
         if isinstance(worker, WorkerCell):
-            worker.release_scratch(str(correlation_id))
+            worker.release_scratch(str(correlation_id), lineage_over=lineage_over)
 
     async def _dispatch_mandate_seed(
         self, correlation_id: uuid.UUID
@@ -2153,13 +2199,13 @@ class ChiefOrchestrator:
         honestly.
 
         Degrade, never raise — the rule the recall rung below states, for
-        the read it guards: this projection is a ledger read awaited after
-        the ``SUBAGENT_CHILD_STARTED`` row is journaled and outside the
-        adapter try that writes the terminal fate, so an outage here would
-        refuse the delegation with a started row and no terminal fate — the
-        exact outcome the guarded rungs exist to prevent. A read that
-        fails costs the prompt its packet section, never the delegation
-        its child.
+        the read it guards. The prompt composes *before* the
+        ``SUBAGENT_CHILD_STARTED`` row is journaled, so neither an outage
+        nor a cancellation here (a ``BaseException`` the guards do not
+        catch) leaves a started row with no terminal fate — the shape the
+        adapter try's own cancellation handler exists to prevent. A read
+        that fails costs the prompt its packet section, never the
+        delegation its child.
         """
         from paa.models.base import redact
 
@@ -2409,10 +2455,10 @@ class ChiefOrchestrator:
         if linked_thread_id is not None:
             started_payload["thread_id"] = linked_thread_id
 
-        # Ledger before side effect: the child-start row commits before the
-        # adapter is even resolved, so a crash here leaves a lineage that
-        # says a child was launched and nothing about its fate yet — the
-        # recoverable shape, not a silent one.
+        # Ledger before side effect: the start row commits before the adapter is
+        # resolved. The work order composes first — a read, not a side effect —
+        # so a cancellation during it leaves no started row without a fate.
+        task_prompt = await self._child_task_prompt(payload, ctx)
         await self.emit(
             ctx.correlation_id,
             EventType.SUBAGENT_CHILD_STARTED,
@@ -2432,7 +2478,7 @@ class ChiefOrchestrator:
             mandate=mandate,
             obligations=decision.enforcement,
             adapter_kind=adapter_kind,
-            task_prompt=await self._child_task_prompt(payload, ctx),
+            task_prompt=task_prompt,
             timeout_s=decision.enforcement.wall_clock_limit_s,
             env_release=self._release_env_for(manifest),
             task_context=workspace_str,

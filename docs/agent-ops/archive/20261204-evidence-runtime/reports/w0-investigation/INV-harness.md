@@ -307,7 +307,7 @@ this report says so plainly and does not count them as real harness support.
 - **Evidence:**
   - `grep -rn "review|critique|analy" src/paa/pipelines` finds only: the **in-loop model critic**
     `_critique` (a `CRITIC` agent inside `builtin.plan-execute-critique` that returns PASS/FAIL and
-    can retry the step) `[VERIFIED src/paa/pipelines/builtin.py:835-851]`, and the **capability
+    can retry the step) `[VERIFIED src/paa/pipelines/builtin.py:838-854]`, and the **capability
     review** at package-install time (a human gate over a declaration, not a diff review)
     `[VERIFIED src/paa/pipelines/packages.py:241-345]`. Neither is P1.4: the critic is *in* the
     loop (not a second harness inspecting the final diff) and is a model that can be retried
@@ -315,7 +315,7 @@ this report says so plainly and does not count them as real harness support.
     capability review is pre-execution and about capabilities, not the diff.
   - `grep -rn "review" src/paa/evals` → 1 hit (a docstring). The eval report has no review row.
   - The `builtin.plan-execute-critique` critique is explicitly a *step* critique with retry
-    `[VERIFIED builtin.py:794,835-851]`; the spec's P1.4 is a *final-diff* review whose result is
+    `[VERIFIED builtin.py:797,835-851]`; the spec's P1.4 is a *final-diff* review whose result is
     **evidence, not authorization** — a different thing.
   - No `EventType` for a review finding; no report field; no CLI door.
 

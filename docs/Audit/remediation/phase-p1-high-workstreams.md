@@ -41,7 +41,7 @@ Effort: 5-6 days (highest risk; platform-dependent testing). Owns the Windows/WS
 | `src/paa/agents/policy.py:280` | traversal gate cannot see the plan shapes it is documented to scan (unquoted and single-backslash paths) | - |
 | `src/paa/agents/reasoning.py:459` | task workspace never reaches the worker sandbox; steps run in the server process's cwd | - |
 | `src/paa/agents/reasoning.py:459` | WorkerCell sandbox workspace reads a metadata key nobody ever sets; jail silently becomes the host process CWD | - |
-| `src/paa/agents/specialists/coding.py:121` | specialist's model call drops all routing context, breaking escalation policy and audit attribution | - |
+| `src/paa/agents/specialists/coding.py:148` | specialist's model call drops all routing context, breaking escalation policy and audit attribution | - |
 
 1. `context_agents.py:384` - translate FACT ids to ENTITY ids at the planner/graph
    boundary (or accept both id kinds explicitly). Contract test: planner output -> non-empty
@@ -53,7 +53,7 @@ Effort: 5-6 days (highest risk; platform-dependent testing). Owns the Windows/WS
    with the workspace as cwd.
 4. `reasoning.py:459` (metadata key) - wire the producer that sets the documented key or
    read the single shared constant. One source of truth, one test.
-5. `src/paa/agents/specialists/coding.py:121` - propagate routing context into the specialist's model call
+5. `src/paa/agents/specialists/coding.py:148` - propagate routing context into the specialist's model call
    and the audit attribution payload. Test: captured request carries the context.
 
 Effort: 4-5 days.
@@ -123,10 +123,10 @@ trip and still rejects everything downstream. Effort: 0.5 day.
 
 | Location | Defect | Status |
 |---|---|---|
-| `src/paa/skills/adapters/mcp.py:765` | `_invocation_env` writes revealed secret values into the sandbox child's environment, contradicting the chain's own value-never-leaks inv... | - |
+| `src/paa/skills/adapters/mcp.py:930` | `_invocation_env` writes revealed secret values into the sandbox child's environment, contradicting the chain's own value-never-leaks inv... | - |
 | `src/paa/skills/usa.py:239` | Unified Skill Adapter bypasses the schema gate's unsupported-keyword refusal; `validate_tool_output`/`validate` are dead code | - |
 
-1. `src/paa/skills/adapters/mcp.py:765` - `_invocation_env` must never place revealed secret values into the child
+1. `src/paa/skills/adapters/mcp.py:930` - `_invocation_env` must never place revealed secret values into the child
    environment; enforce the never-leaks invariant with an env-scan test.
 2. `src/paa/skills/usa.py:239` - route `validate_tool_output` through the same unsupported-keyword refusal
    as the schema gate. Test: unsupported keyword through the adapter.
@@ -184,10 +184,10 @@ Effort: 1 day.
 | `src/paa/acp/server.py:286` | session/cancel racing the prompt task's first step leaves the session/prompt request unanswered forever | - |
 | `src/paa/docssite/links.py:601` | markdown link to an absolute or root-escaping destination crashes the render with unhandled ValueError (and diverges from the markdown-li... | - |
 | `src/paa/improvement/meta.py:66` | incremental prototype update is not a running mean; diverges from `fit()` on identical data | - |
-| `src/paa/pipelines/registry.py:497` | `_scan_installed` silently collapses multiple installed versions; lexicographic sort can register the OLDER one | - |
-| `src/paa/runtime.py:276` | `Runtime.close()` never releases the model layer's HTTP sessions: `EscalatingModelRouter` has no `aclose`, so the teardown entry is a per... | - |
+| `src/paa/pipelines/registry.py:479` | `_scan_installed` silently collapses multiple installed versions; lexicographic sort can register the OLDER one | - |
+| `src/paa/runtime.py:277` | `Runtime.close()` never releases the model layer's HTTP sessions: `EscalatingModelRouter` has no `aclose`, so the teardown entry is a per... | - |
 
-1. `src/paa/pipelines/registry.py:497` - register all installed versions or select by explicit rule
+1. `src/paa/pipelines/registry.py:479` - register all installed versions or select by explicit rule
    (highest semver). Test: two installed versions.
 2. `acp/server.py:286` - answer the session/prompt request when cancel races the first
    step. Test: cancel before first step.
@@ -195,7 +195,7 @@ Effort: 1 day.
    warnings, not unhandled ValueError. Test: root-escaping destination.
 4. `improvement/meta.py:66` - true running mean, equivalent to `fit()` on identical data.
    Equivalence test.
-5. `runtime.py:276` - `EscalatingModelRouter.aclose()` called from `Runtime.close()`.
+5. `runtime.py:277` - `EscalatingModelRouter.aclose()` called from `Runtime.close()`.
    Leak test asserts sessions closed.
 6. `scripts/test-env.sh:32` - keep the redislite server alive beyond the heredoc
    (background process, trap-based cleanup) so "redis: up" is real. Script-level test.

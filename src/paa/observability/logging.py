@@ -139,6 +139,15 @@ def configure_logging(
     logging.basicConfig(
         level=level, format="%(message)s", stream=stream or sys.stderr, force=True
     )
+    # httpx logs every request line at INFO with the full URL, and the Telegram
+    # Bot API carries the bot token in the URL path (``/bot<token>/``), so at
+    # the default level each ambient poll and push would print the credential
+    # to stderr/journald — which the ambient settings promise never happens.
+    # The request line is not worth the secret: the library stays at WARNING
+    # unless the operator asked for DEBUG.
+    logging.getLogger("httpx").setLevel(
+        logging.WARNING if level > logging.DEBUG else logging.NOTSET
+    )
 
 
 def quiet_for_conversation(settings: Any) -> None:

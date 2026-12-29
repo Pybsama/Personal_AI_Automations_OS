@@ -116,7 +116,8 @@ class BindingContext:
     segment identities (for env markers the harness can attribute its
     output to), the bounded task brief delegated command children carry,
     and the one explicit Codex approval preset opt-in. A thread segment
-    passes no task brief: the workspace's ``TASK.md`` stays the work order.
+    passes no task brief: the engine materializes the workspace's ``TASK.md``
+    work order before the segment spawns.
     A binding that needed more than this would not be a harness.
     """
 
@@ -225,7 +226,7 @@ def _marker_env(context: BindingContext) -> dict[str, str]:
 #: carries no task of its own (a thread segment): the workspace's
 #: ``TASK.md`` is the work order — the same contract the evals launcher
 #: drives (``evals/harnesses/claude_code.py``). The binding adds no brief
-#: of its own; the handoff packet is already in the workspace.
+#: of its own; the engine materializes TASK.md before the segment spawns.
 _ONE_SHOT_PROMPT = (
     "Read TASK.md in the current directory, complete the task it describes "
     "by editing files in place, then exit."
@@ -364,6 +365,11 @@ def _opencode_env(context: BindingContext) -> dict[str, str]:
     if context.record_run_dir is not None:
         env["OPENCODE_CONFIG"] = str(context.record_run_dir / OPENCODE_MCP_CONFIG_NAME)
     return env
+
+
+def _opencode_acp_argv(context: BindingContext) -> tuple[str, ...]:
+    """OpenCode's native ACP server command, matching ``paa.acp.opencode``."""
+    return (_vendor_bin("opencode"), "acp")
 
 
 @dataclass(frozen=True, slots=True)
@@ -764,6 +770,11 @@ CLAUDE_CODE = HarnessBinding(
         "native shell tool (Bash) executes host commands the recorder does not see",
         "network egress: the model API and any URL a tool fetches leave unmediated",
         "package managers reachable through the native shell (npm, pip)",
+        (
+            "if driven via ACP, client advertises fs.readTextFile only; writes and terminals are "
+            "unmediated unless the agent asks permission "
+            "(CLI posture: --permission-mode acceptEdits)"
+        ),
     ),
     verified=True,
     verified_at="2026-12-18",
@@ -810,6 +821,11 @@ CODEX = HarnessBinding(
         "native shell executes inside codex's own sandbox policy, which PAA does not witness",
         "network egress: the model API and any URL a tool fetches leave unmediated",
         "package managers reachable through the model's shell (npm, pip)",
+        (
+            "if driven via ACP, client advertises fs.readTextFile only; writes and terminals are "
+            "unmediated unless the agent asks permission (CLI posture: -s workspace-write default; "
+            "--approve-for-me opt-in unverified on codex-cli 0.179.0, #421)"
+        ),
     ),
     verified=True,
     verified_at="2026-12-18",
@@ -856,9 +872,35 @@ OPENCODE = HarnessBinding(
         "native shell tool executes host commands the recorder does not see",
         "network egress: the configured provider API and any URL a tool fetches leave unmediated",
         "package managers reachable through the native shell (npm, pip)",
+        (
+            "ACP client advertises fs.readTextFile only; opencode acp writes and terminals are "
+            "unmediated unless the agent asks permission (approval posture: unverified — "
+            "opencode acp 1.19.6's permission ask for a write was not exercised against the "
+            "pinned build, #304)"
+        ),
     ),
     verified=True,
     verified_at="2026-12-18",
+)
+
+#: ``opencode-acp``: OpenCode's native ACP server entrypoint (``opencode acp``),
+#: sharing the verified 1.19.6 facts, XDG allowlist, bypass paths, and T1 cap
+#: with ``OPENCODE`` until live ACP mediation is integration-proven (ADR-0060 §5).
+OPENCODE_ACP = HarnessBinding(
+    name="opencode-acp",
+    description=(
+        "OpenCode 1.19.6: native ACP server (opencode acp); "
+        "mediation is not yet integration-proven, tier cap T1"
+    ),
+    argv_factory=_opencode_acp_argv,
+    env_factory=_marker_env,
+    host_path_argv=True,
+    env_allowlist=OPENCODE.env_allowlist,
+    version_range=OPENCODE.version_range,
+    evidence_tier_cap=OPENCODE.evidence_tier_cap,
+    known_bypass_paths=OPENCODE.known_bypass_paths,
+    verified=OPENCODE.verified,
+    verified_at=OPENCODE.verified_at,
 )
 
 #: ``fake-recorded``: the offline fake harness whose contained runs are
@@ -887,6 +929,47 @@ FAKE_RECORDED = HarnessBinding(
     verified=True,  # repo-owned facts: the recorder integration test re-proves them
 )
 
+
+def _codex_acp_argv(context: BindingContext) -> tuple[str, ...]:
+    """Fail-closed resolver for the unpinned ``codex-acp`` adapter (#303)."""
+    from paa.acp.codex import resolve_codex_acp_command
+
+    return resolve_codex_acp_command()
+
+
+#: ``codex-acp``: unverified fail-closed placeholder for the Codex ACP bridge
+#: (#303). Per ADR-0060 §5, no third-party npm/Go version or SHA-256 digest is
+#: fabricated here: ``verified=False`` refuses launch under ``require_verified``,
+#: and :func:`paa.acp.codex.resolve_codex_acp_command` refuses launch until both
+#: version and SHA-256 digest pins are verified against an actual release.
+#: The verified ``codex`` command binding remains the fallback.
+CODEX_ACP = HarnessBinding(
+    name="codex-acp",
+    description=(
+        "Codex ACP adapter (unpinned/unverified — ADR-0060 §5 fail-closed placeholder; "
+        "use 'codex' exec fallback until version and SHA-256 digest are verified)"
+    ),
+    argv_factory=_codex_acp_argv,
+    env_factory=_marker_env,
+    host_path_argv=True,
+    env_allowlist=("OPENAI_API_KEY", "CODEX_HOME"),
+    version_range="",
+    evidence_tier_cap="T1",
+    known_bypass_paths=(
+        (
+            "adapter package version and SHA-256 digest are unpinned and unverified; "
+            "fails closed under require_verified and resolve_codex_acp_command (ADR-0060 §5)"
+        ),
+        (
+            "ACP client advertises fs.readTextFile only; writes and terminals are unmediated "
+            "unless the agent asks permission"
+        ),
+        "network egress: the model API and any URL a tool fetches leave unmediated",
+    ),
+    verified=False,
+    verified_at=None,
+)
+
 #: The registry itself. Grow-by-one-row: adding a real harness is a named
 #: binding here plus whatever facts its row can verify — nothing else in
 #: the control plane changes.
@@ -896,7 +979,9 @@ _REGISTRY: dict[str, HarnessBinding] = {
     FAKE_RECORDED.name: FAKE_RECORDED,
     CLAUDE_CODE.name: CLAUDE_CODE,
     CODEX.name: CODEX,
+    CODEX_ACP.name: CODEX_ACP,
     OPENCODE.name: OPENCODE,
+    OPENCODE_ACP.name: OPENCODE_ACP,
 }
 
 

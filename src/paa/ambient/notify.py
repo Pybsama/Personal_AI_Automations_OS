@@ -7,13 +7,13 @@ tasks), the tasks the intake guard created, and the approvals the operator
 owes. Push is the exception, not the rule: reserved for exactly three
 cases (blocked-on-you, failure, needs-approval), each individually
 config-gated, all subject to quiet hours, and all dead while the master
-switch is off. :func:`should_push` is the whole policy — a pure, total
-function of the case, the config and the moment — and :func:`build_digest`
-is a pure fold over the ambient event stream
+switch is off. :func:`should_push` is the whole policy — a pure, total function of the
+case, the config and the moment — :func:`emit_push` / :class:`PushNotifier`
+gate outbound channel sends through it, and :func:`build_digest` is a pure
+fold over the ambient event stream
 (:class:`~paa.core.types.TriggerReceivedPayload` /
 :class:`~paa.core.types.EligibilityDecidedPayload`), the same shapes the
-intake guard journals. Neither touches a channel, a clock it was not
-handed, or a task queue.
+intake guard journals.
 
 What the fold refuses to do is lose a row: a trigger whose decision has
 not landed (a crash between the two journal appends) and a decision whose
@@ -24,11 +24,22 @@ refusal.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import asyncio
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
 
+import structlog
+
+from paa.ambient.channels import (
+    CHANNEL_UNCONFIGURED,
+    TRANSPORT_ERROR,
+    ChannelAdapter,
+    HttpxTelegramTransport,
+    SendResult,
+    TelegramAdapter,
+)
 from paa.ambient.intake import DECISION_TASK_CREATED
 from paa.ambient.producer import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_REJECTED
 from paa.ambient.schedule import in_quiet_hours
@@ -37,13 +48,20 @@ from paa.core.types import EligibilityDecidedPayload, TriggerReceivedPayload
 
 __all__ = [
     "PUSH_CASES",
+    "PUSH_SUPPRESSED_BY_POLICY",
     "Digest",
     "DigestCreatedEntry",
     "DigestRefusedEntry",
     "DigestUndecidedEntry",
+    "PushNotifier",
+    "PushOutcome",
+    "build_default_push_notifier",
     "build_digest",
+    "emit_push",
     "should_push",
 ]
+
+log = structlog.get_logger(__name__)
 
 #: The three push cases of ADR-0061 §6. The digest is the default outbound;
 #: these are the cases loud enough to interrupt, and each is individually
@@ -87,6 +105,168 @@ def should_push(
     return not in_quiet_hours(
         settings.quiet_hours_start, settings.quiet_hours_end, moment
     )
+
+
+#: Refusal reason recorded when :func:`should_push` suppresses a push event.
+PUSH_SUPPRESSED_BY_POLICY: Final = "suppressed_by_policy"
+
+
+@dataclass(frozen=True, slots=True)
+class PushOutcome:
+    """Outcome of attempting to emit one push notification.
+
+    ``reason`` is ``None`` exactly when ``pushed`` is ``True``; otherwise it
+    names why the push did not go out (``suppressed_by_policy``,
+    ``channel_unconfigured``, or ``transport_error``).
+    """
+
+    case: str
+    pushed: bool
+    reason: str | None = None
+    send_result: SendResult | None = None
+
+
+def emit_push(
+    case: str,
+    message: str,
+    settings: AmbientSettings,
+    *,
+    channel: ChannelAdapter | None = None,
+    correlation_id: str | None = None,
+    now: datetime | None = None,
+) -> PushOutcome:
+    """Evaluate :func:`should_push` and dispatch ``message`` over ``channel``.
+
+    Never raises on channel transport failures: a push notification is an
+    operator alert and must not crash the daemon or orchestrator path that
+    emitted it.
+    """
+    moment = now if now is not None else datetime.now(UTC)
+    if not should_push(case, settings, now=moment):
+        log.debug(
+            "ambient.push_suppressed",
+            case=case,
+            correlation_id=correlation_id,
+        )
+        return PushOutcome(
+            case=case,
+            pushed=False,
+            reason=PUSH_SUPPRESSED_BY_POLICY,
+        )
+    if channel is None:
+        log.debug(
+            "ambient.push_unconfigured",
+            case=case,
+            correlation_id=correlation_id,
+        )
+        return PushOutcome(
+            case=case,
+            pushed=False,
+            reason=CHANNEL_UNCONFIGURED,
+        )
+    try:
+        result = channel.send(message)
+    except Exception as exc:
+        log.warning(
+            "ambient.push_transport_error",
+            case=case,
+            correlation_id=correlation_id,
+            error=type(exc).__name__,
+        )
+        return PushOutcome(
+            case=case,
+            pushed=False,
+            reason=TRANSPORT_ERROR,
+        )
+    if not result.delivered:
+        log.warning(
+            "ambient.push_failed",
+            case=case,
+            correlation_id=correlation_id,
+            reason=result.reason,
+        )
+        return PushOutcome(
+            case=case,
+            pushed=False,
+            reason=result.reason,
+            send_result=result,
+        )
+    log.info(
+        "ambient.push_sent",
+        case=case,
+        correlation_id=correlation_id,
+        channel=channel.channel,
+    )
+    return PushOutcome(
+        case=case,
+        pushed=True,
+        reason=None,
+        send_result=result,
+    )
+
+
+class PushNotifier:
+    """Production seam binding :func:`emit_push` to settings and a channel.
+
+    Constructed at composition roots (``Runtime.build`` / ``Daemon``) and
+    injected into producers (dispatch failure path, stall watchdog, human
+    gate opener) so every push passes through :func:`should_push`.
+    """
+
+    def __init__(
+        self,
+        settings: AmbientSettings,
+        channel: ChannelAdapter | None = None,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._settings = settings
+        self._channel = channel
+        self._clock = clock
+
+    def notify(
+        self,
+        case: str,
+        message: str,
+        *,
+        correlation_id: str | None = None,
+    ) -> PushOutcome:
+        """Emit one push event for ``case``, respecting policy and quiet hours."""
+        now = self._clock() if self._clock is not None else None
+        return emit_push(
+            case,
+            message,
+            self._settings,
+            channel=self._channel,
+            correlation_id=correlation_id,
+            now=now,
+        )
+
+    async def notify_async(
+        self,
+        case: str,
+        message: str,
+        *,
+        correlation_id: str | None = None,
+    ) -> PushOutcome:
+        """Async variant of :meth:`notify` offloading channel I/O to a thread."""
+        return await asyncio.to_thread(
+            self.notify,
+            case,
+            message,
+            correlation_id=correlation_id,
+        )
+
+
+def build_default_push_notifier(settings: AmbientSettings) -> PushNotifier:
+    """Build the default Telegram-backed :class:`PushNotifier` from settings.
+
+    Constructs :class:`HttpxTelegramTransport` only when ``bot_token`` is
+    configured so an unconfigured channel stays structurally offline.
+    """
+    tg = settings.telegram
+    transport = HttpxTelegramTransport(bot_token=tg.bot_token) if tg.bot_token else None
+    return PushNotifier(settings, TelegramAdapter(tg, transport=transport))
 
 
 # ---------------------------------------------------------------------------

@@ -14,11 +14,14 @@ runs the argv of the **verified thread-harness binding** the manifest names
 unknown or unverified row refuses before anything spawns), in the workspace
 the host declared on the context (``task_context`` carries the jailed path;
 the host mints it, the adapter only resolves and refuses its absence), with
-**exactly** ``ctx.env_release`` as the child environment — forwarded verbatim
-or not at all, never widened. The adapter owns only the mechanics: negotiate
-protocol version + capabilities, open one session, drive one prompt turn,
-stream updates, honour the wall clock, and tear the process down
-(``cancel()`` → ``close()`` → whole-tree kill) on every exit.
+the binding's own ``env_for(context)`` (thread markers plus the binding's
+allowlisted vendor state roots) merged with ``ctx.env_release`` as the child
+environment — the binding's validated form winning for any name both
+allowlist, never inheriting unrelated host variables. The adapter owns
+only the mechanics: negotiate protocol version + capabilities, open one
+session, drive one prompt turn, stream updates, honour the wall clock, and
+tear the process down (``cancel()`` → ``close()`` → whole-tree kill) on every
+exit.
 
 The outcome vocabulary is the protocol's own, mapped honestly — never invent
 a completion:
@@ -67,6 +70,7 @@ import asyncio
 import contextlib
 import hashlib
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,7 +89,7 @@ if TYPE_CHECKING:  # pragma: no cover - import for type checking only
     from paa.coder.permissions import ToolPermissionPolicy
     from paa.ledger.store import LedgerStore
     from paa.sandbox.base import Sandbox
-    from paa.thread.harness import HarnessBinding
+    from paa.thread.harness import BindingContext, HarnessBinding
     from paa.thread.harness_runner import HarnessRunner
 
 __all__ = [
@@ -244,6 +248,16 @@ class AcpSubagentAdapter:
         binding = self._verified_binding(ctx)
         workspace = self._workspace_of(ctx)
         budget_s = self._wall_clock_of(ctx)
+        # The child env is built here, not read raw from ``ctx.env_release``:
+        # the release rides first and the binding's validated resolution
+        # overlays it (see ``_child_env_for``), and the runner uses the
+        # override verbatim — so the form the binding validated is the form
+        # that rides the version probe and the child alike. Building it
+        # before ``prepare`` keeps a binding refusal (a relative XDG host
+        # path, say) ahead of any spawn, the probe included.
+        child_env = self._child_env_for(
+            binding, self._binding_context_for(ctx, workspace), ctx
+        )
         from paa.thread.harness_runner import HarnessLaunchRequest
 
         prepared = await runner.prepare(
@@ -258,7 +272,7 @@ class AcpSubagentAdapter:
                 segment_id=ctx.invocation_id,
                 timeout_s=budget_s,
                 memory_mb=self.memory_mb,
-                env_override=dict(ctx.env_release),
+                env_override=child_env,
             )
         )
         started_at = self.clock()
@@ -272,7 +286,11 @@ class AcpSubagentAdapter:
         factory = self.client_factory
         if factory is None:
             factory = make_acp_client_factory(self.policy, self.ledger)
+        from paa.acp.client import AcpClient
+
         client = factory(prepared.argv)
+        if isinstance(client, AcpClient) and client.correlation_id is None:
+            client.bind_correlation_id(_invocation_correlation_uuid(ctx.correlation_id))
         session_id: str | None = None
         turn_in_flight = False
         turn_answered = False
@@ -429,6 +447,73 @@ class AcpSubagentAdapter:
                 manifest_id=ctx.manifest.id,
             )
         return float(ctx.timeout_s)
+
+    @staticmethod
+    def _binding_context_for(ctx: InvocationContext, workspace: Path) -> BindingContext:
+        """Build the binding context carrying the invocation's identities.
+
+        The thread slot carries the ThreadEngine thread the orchestrator linked
+        under the parent task when one exists — the id the harness markers
+        attribute the run to — and else the correlation id, an attribution
+        marker with no thread record; the invocation id rides the segment
+        slot. The runner fills its own context's thread slot from the same
+        identities for the argv (#300), so the markers and the argv never
+        name different threads for one launch.
+        """
+        from paa.thread.harness import BindingContext
+
+        return BindingContext(
+            workspace=workspace,
+            thread_id=ctx.thread_id or ctx.correlation_id,
+            segment_id=ctx.invocation_id,
+        )
+
+    @staticmethod
+    def _child_env_for(
+        binding: HarnessBinding,
+        binding_context: BindingContext,
+        ctx: InvocationContext,
+    ) -> dict[str, str]:
+        """Build the child env with authoritative binding attribution markers.
+
+        ``binding.env_for`` supplies the binding-allowlisted vendor state
+        roots and attribution markers (``PAA_THREAD_ID`` /
+        ``PAA_THREAD_SEGMENT``). ``ctx.env_release`` may supply
+        manifest-allowlisted values, but the binding's own resolution is
+        overlaid after it — a name both the manifest releases and the binding
+        allowlists (the opencode XDG state roots, say) rides the validated
+        form ``env_for`` built (expanded, absolute, vendor-defaulted), never
+        the raw host string the release carries — and the binding's
+        ``env_factory`` markers are overlaid last of all so
+        ``ctx.env_release`` cannot overwrite attribution. A ``ThreadError``
+        from ``binding.env_for`` (for example, a relative ``XDG_*`` host
+        path) refuses before spawn with ``ADAPTER_BINDING_REFUSED``.
+        """
+        from paa.thread.errors import ThreadError
+
+        try:
+            env = binding.env_for(binding_context)
+        except ThreadError as exc:
+            raise PaaError(
+                "the ACP manifest's harness binding refused its child environment",
+                reason=ADAPTER_BINDING_REFUSED,
+                manifest_id=ctx.manifest.id,
+                binding_id=binding.name,
+                original=exc.message,
+            ) from exc
+        markers = (
+            dict(binding.env_factory(binding_context))
+            if binding.env_factory is not None
+            else {}
+        )
+        # The release rides first: names only the manifest allowlists keep
+        # the released value, while every name the binding itself allowlists
+        # is re-overlaid with the form ``env_for`` validated (a host
+        # ``~/.config`` literal expanded, a set-but-blank root replaced by
+        # the vendor default) instead of the raw host string the release
+        # carried. The markers ride last of all, so attribution stays
+        # authoritative over both.
+        return {**ctx.env_release, **env, **markers}
 
     # -- the wall clock --------------------------------------------------------
 
@@ -615,3 +700,16 @@ def _bounded(text: str) -> str:
 
 def _bounded_text(text: str) -> str:
     return text[:_MAX_RESULT_CHARS]
+
+
+def _invocation_correlation_uuid(raw: str) -> uuid.UUID:
+    """Turn an invocation correlation string into a stable ledger UUID.
+
+    Valid UUID strings round-trip verbatim so ledger queries by the
+    spawning invocation's UUID match directly; arbitrary string labels
+    derive deterministically via UUIDv5 in a dedicated ACP namespace.
+    """
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        return uuid.uuid5(uuid.NAMESPACE_URL, f"paa:acp-invocation:{raw}")

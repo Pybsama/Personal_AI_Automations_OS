@@ -85,6 +85,19 @@ def test_help_aliases_resolve_on_all_surfaces(spelling: str) -> None:
         assert resolve_command(f"/{spelling}", surface) == "help"
 
 
+def test_the_agent_handoff_is_a_chat_only_command() -> None:
+    """``/agent`` (#424) is dispatched by ChatApp alone, so it is catalogued for CHAT.
+
+    The palette recurrence lock in ``test_chat_app.py`` requires the chat
+    palette's slash set to equal ``SLASH_COMMANDS``; a palette spec without a
+    catalogue row breaks it.
+    """
+    assert resolve_command("agent", Surface.CHAT) == "agent"
+    assert resolve_command("/agent", Surface.CHAT) == "agent"
+    assert resolve_command("agent", Surface.PLAIN) is None
+    assert resolve_command("agent", Surface.DASHBOARD) is None
+
+
 def test_double_slash_is_never_a_command() -> None:
     for surface in Surface:
         assert resolve_command("//help", surface) is None

@@ -52,7 +52,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 
 1. **README quick-start walk**: `uv pip install -e ".[dev]"` (dev extra includes api/tui/attest — chat/serve/verify all work; `paa` script entry pyproject.toml:104) → `paa init` (writes 6 keys; scaffold offer printed not run) → `paa doctor` (all rows traced) → `paa submit` → `paa ledger <id>` → `paa recover` → `paa serve`. Friction points recorded as F-17-01, F-17-03, F-17-11.
 2. **`paa serve`**: `_settings_or_refuse` (src/paa/cli/main.py:1417-1432) → `_resolve_bind_host` loopback double-door (src/paa/cli/main.py:1320-1359) → runtime build → `Daemon.start` (boot recovery then 5 supervised loops) → uvicorn config/serve → `finally: daemon.stop(); rt.close()`; KeyboardInterrupt → "shutting down". No pid/lock anywhere (F-17-05).
-3. **Daemon loops**: dispatch claim/ack/nack (daemon.py:150-171), ingestion + embedding drain (173–191), maintenance preview-then-delete discipline (351–483), reflection lock-serialized after prune (212–264), allocation gated default-off (266–311).
+3. **Daemon loops**: dispatch claim/ack/nack (daemon.py:162-183), ingestion + embedding drain (173–191), maintenance preview-then-delete discipline (351–483), reflection lock-serialized after prune (212–264), allocation gated default-off (266–311).
 4. **`paa init`**: settings refusal → runtime built *before* any write → checklist in roadmap order → per-entry env-vs-.env precedence → append/replace writers (`_format_value` quoting, header, blank-line rule) → OSError caught → scaffold offer. Exit contract 0/1/2.
 5. **`paa doctor`**: live substrate rows (type names of rt.db/vector/graph/queue/router), sandbox `diagnose()`-before-isolation ordering, mandate basis counts via `events_since(limit=100_000)`, chat-model registry lookup (env-or-dotenv key check — F-17-01), mcp token env, Textual presence probe with markup escape.
 6. **Task surface**: submit (mandate explicit, PaaError→1, run outcome printed, **no exit on failed outcome** — F-17-04), run/status/ledger (hex-spelling coercion via `correlation_id_uuid`), rollback (0/1/2 contract, RollbackRefused→2), gate, recover (boot sweep, no prompt).
@@ -84,7 +84,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: correctness / reliability
 - Component: cli/acp.py + acp/client.py
-- Location: src/paa/cli/acp.py:198-219 (`acp.close()` only on the success path, outside any try/finally); src/paa/acp/client.py:430-458 (`call()` raises `TimeoutError`, nothing torn down); src/paa/sandbox/subprocess_backend.py:871,1065 (`start_new_session=True` — the child is a detached session leader, so parent exit kills nothing).
+- Location: src/paa/cli/acp.py:198-219 (`acp.close()` only on the success path, outside any try/finally); src/paa/acp/client.py:438-466:430-458 (`call()` raises `TimeoutError`, nothing torn down); src/paa/sandbox/subprocess_backend.py:871,1065 (`start_new_session=True` — the child is a detached session leader, so parent exit kills nothing).
 - Root cause: the CLI's `_run()` has `finally: await runtime.close()` but the `AcpClient` (owning the SandboxSession) is not closed in that finally; `close()` is reached only when `initialize`/`new_session`/`prompt` all return.
 - Trigger: `paa acp client -- <agent> --prompt "…" --timeout 5` against any agent that takes longer than the budget (or whose pipe breaks mid-handshake).
 - Expected: the CLI tears the session down (whole-tree kill, the C5.2 contract ADR-0053 §5 relies on) before exiting nonzero.
@@ -112,7 +112,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: consistency / correctness
 - Component: cli/main.py, cli/pipeline.py
-- Location: src/paa/cli/main.py:181-188 (submit prints yellow `phase:` + error, raises nothing), main.py:195-200 (run), src/paa/cli/pipeline.py:428-432 (task pipeline door); contrast src/paa/cli/record.py:263-264, observe.py:197-198, thread.py:210-212 (`0` only for a clean subject), and `TaskOutcome.ok` = `phase is COMMITTED` (src/paa/agents/orchestrator.py:214-215).
+- Location: src/paa/cli/main.py:181-188 (submit prints yellow `phase:` + error, raises nothing), main.py:195-200 (run), src/paa/cli/pipeline.py:428-432 (task pipeline door); contrast src/paa/cli/record.py:263-264, observe.py:197-198, thread.py:199-201 (`0` only for a clean subject), and `TaskOutcome.ok` = `phase is COMMITTED` (src/paa/agents/orchestrator.py:217-218).
 - Root cause: the task door treats "drove the task to a terminal state" as success; every evidence surface (observe/record/eval/thread) explicitly takes the opposite, documented rule — "exit 0 only for a clean exit; a crashed subject is a successful observation".
 - Trigger: `paa submit "…" && next-step` in a script, where the task ends FAILED/BLOCKED/AWAITING_HUMAN.
 - Expected: one convention. Either submit exits 1 on `not outcome.ok` (like record/observe/thread, whose docstrings state the rule) or the task door documents why its exit is the command's fate, not the subject's.
@@ -126,7 +126,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed (absence) / likely (damage)
 - Category: correctness / operations
 - Component: cli/main.py serve + daemon.py
-- Location: src/paa/cli/main.py:1149-1219 (serve: settings → bind → build → `daemon.start()` → uvicorn); src/paa/daemon.py:112-134 (start/stop — no lock, no pid file; repo-wide grep for pidfile/flock/lockf finds only `recorder/record.py:442` and Docker).
+- Location: src/paa/cli/main.py:1149-1219 (serve: settings → bind → build → `daemon.start()` → uvicorn); src/paa/daemon.py:123-145 (start/stop — no lock, no pid file; repo-wide grep for pidfile/flock/lockf finds only `recorder/record.py:442` and Docker).
 - Root cause: the daemon was written as an in-process component of one `paa serve`; the only accidental guard against two instances is uvicorn's port collision, which any change of `PAA_API_PORT`/`--port` bypasses.
 - Trigger: operator starts `paa serve` twice (second terminal, different port, or systemd + manual).
 - Expected: a second instance refuses with "already running (pid X)" or takes over via a lock, per the skill's daemon-lifecycle checklist.
@@ -140,7 +140,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: correctness / ux
 - Component: api/app.py
-- Location: src/paa/api/app.py:86-120 (`status="ok"` hardcoded at :83); src/paa/daemon.py:155-157 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
+- Location: src/paa/api/app.py:86-120 (`status="ok"` hardcoded at :83); src/paa/daemon.py:167-169 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
 - Root cause: health reports static backend type names and panel data; there is no channel from the daemon's supervision state into the response.
 - Trigger: dispatch loop crash-looping (e.g. queue backend down); queued tasks pile up while `/health` returns 200 ok with a rising `open_tasks`.
 - Expected: at minimum a `degraded` status or a `daemon` field when a supervised loop is failing.
@@ -154,7 +154,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: consistency / security (defense-in-depth)
 - Component: cli/observe.py vs cli/record.py
-- Location: src/paa/cli/observe.py:41-60 + 174–186 (`_RESERVED_CHILD_ENV` refuses PATH/LD_PRELOAD/… with exit 2); src/paa/cli/record.py:182-188 (parses `--env` with no reserved check); src/paa/recorder/core.py:256-257 (`env = child_env_for_run(...); env.update(child_env)` — user keys override the sandbox-built env).
+- Location: src/paa/cli/observe.py:41-60 + 174–186 (`_RESERVED_CHILD_ENV` refuses PATH/LD_PRELOAD/… with exit 2); src/paa/cli/record.py:182-188 (parses `--env` with no reserved check); src/paa/recorder/core.py:257-258:256-257 (`env = child_env_for_run(...); env.update(child_env)` — user keys override the sandbox-built env).
 - Root cause: the two wrap doors were written with different validation; the recorder's core does not re-impose the reserved set.
 - Trigger: `paa record run --env LD_PRELOAD=/tmp/x -- some-harness`.
 - Expected: the same refusal both surfaces describe ("the sandbox owns PATH, HOME, temp and loader variables").
@@ -168,7 +168,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: consistency
 - Component: cli (cross-command)
-- Location: refusal→2: thread.py:270-272,318–320,361–363,386–388; eval.py:73-75,132–159,192–194; improve.py:169-173,233–235; src/paa/cli/record.py:246-253,315-320,377-379; observe.py:197-204,201–203; attest.py:194-206,230–242; pipeline publish (main.py:2025-2032). refusal→1: main.py:268-270 (submit mandate), main.py:368-374 (ledger anomaly), skills.py:160-163; usage→1: coder.py:159-207 (unknown mode/modality/missing prompt — undocumented), src/paa/cli/pipeline.py:156-209 (`--set` errors→1 where `new` documents usage=2), chat.py:364-370 (--console/--plain conflict→2).
+- Location: refusal→2: thread.py:271-273,318–320,361–363,386–388; eval.py:73-75,132–159,192–194; improve.py:169-173,233–235; src/paa/cli/record.py:246-253,315-320,377-379; observe.py:197-204,201–203; attest.py:194-206,230–242; pipeline publish (main.py:2025-2032). refusal→1: main.py:268-270 (submit mandate), main.py:368-374 (ledger anomaly), skills.py:160-163; usage→1: coder.py:161-214:159-207 (unknown mode/modality/missing prompt — undocumented), src/paa/cli/pipeline.py:156-209 (`--set` errors→1 where `new` documents usage=2), chat.py:364-370 (--console/--plain conflict→2).
 - Root cause: each wave set its own local contract (some documented in docstrings and pinned by tests — rollback 0/1/2 in src/paa/cli/main.py:506-536; thread "observe/record rule" in thread.py:31-33), but no shared rule was ever stated for the whole CLI, and `paa agent` never states one.
 - Trigger: any script branching on exit codes across commands.
 - Expected: one stated convention (e.g. typer's 2=usage; 1=refused/failed subject) in the CLI's module docstring, honored everywhere.
@@ -183,7 +183,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Category: ux
 - Component: cli/main.py
 - Location: src/paa/cli/main.py:170 (`mod = ComplexityModality(modality.upper()) if modality else None` — unguarded inside `_do()`).
-- Root cause: the enum coercion was never given the treatment `paa agent --modality` gets (coder.py:130-139 catches and names the valid values).
+- Root cause: the enum coercion was never given the treatment `paa agent --modality` gets (coder.py:132-141:130-139 catches and names the valid values).
 - Trigger: `paa submit "x" --modality STANDRD`.
 - Expected: `unknown modality 'STANDRD' — expected one of SIMPLE, STANDARD, COMPLEX, MAX`, exit 1 (or 2).
 - Actual: `ValueError: 'STANDRD' is not a valid ComplexityModality` traceback.
@@ -232,7 +232,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: likely
 - Category: correctness / reliability
 - Component: acp/server.py
-- Location: src/paa/acp/server.py:395-425 (`on_delta` runs inside the turn's try; a `BrokenPipeError` from `_send` is caught by `except Exception` at :400, whose handler calls `_answer`→`_send` again — re-raising out of the task); :448–472 (`quiesce()` awaits tasks unguarded; `_shutdown` runs `quiesce` before the `end_session` loop, so a raising task aborts teardown mid-way and the remaining sessions never get `CHAT_SESSION_ENDED acp-eof` rows).
+- Location: src/paa/acp/server.py:480-522 (`on_delta` runs inside the turn's try; a `BrokenPipeError` from `_send` is caught by `except Exception` at :400, whose handler calls `_answer`→`_send` again — re-raising out of the task); :448–472 (`quiesce()` awaits tasks unguarded; `_shutdown` runs `quiesce` before the `end_session` loop, so a raising task aborts teardown mid-way and the remaining sessions never get `CHAT_SESSION_ENDED acp-eof` rows).
 - Trigger: the editor closes the pipe while a turn is streaming (the skill's "client vanishes mid-task").
 - Expected: best-effort, total teardown — cancel turns, end every session, then die quietly.
 - Actual: cleanup is best-effort *up to the first write failure*; subsequent sessions' end rows are skipped and the CLI exits with a traceback (runtime.close() still runs via cli/acp.py:116-117).
@@ -298,7 +298,8 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Component: cli/main.py
 - Location: src/paa/cli/main.py:280-496 (rollback acts immediately; its safety is the journal + idempotency stated at :280–293).
 - Trigger: the skill's destructive-ops checklist (recover/drain/prune/rollback).
-- Expected: for the one command whose whole job is settling effects, a `--dry-run` (report what would settle) costs little and matches the daemon's own preview-then-delete discipline (daemon.py:403).
+- Expected: for the one command whose whole job is settling effects, a `--dry-run` (report what would settle) costs little and matches the daemon's own preview-then-delete discipline (daemon.py:424).
+- Expected: for the one command whose whole job is settling effects, a `--dry-run` (report what would settle) costs little and matches the daemon's own preview-then-delete discipline (daemon.py:390-421).
 - Actual: recover/drain/prune answers are fine (recover re-runs the standard boot sweep; drain is claim-based; prune is daemon-only with a preview-first tick), but rollback has no preview.
 - Recommended fix: add `--dry-run` reusing the refusal-style reporting.
 - Missing test: n/a (enhancement).

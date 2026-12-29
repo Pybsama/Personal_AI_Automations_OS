@@ -32,7 +32,7 @@ import math
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
@@ -75,6 +75,7 @@ from paa.storage.relational.base import RelationalBackend
 
 if TYPE_CHECKING:
     from paa.agents.base import Agent
+    from paa.ambient.notify import PushNotifier
     from paa.ledger.replay import TaskProjection
     from paa.models.router import EscalatingModelRouter
 
@@ -1600,6 +1601,18 @@ class Runtime:
                 embedder=embedder,
                 ledger=ledger,
             )
+            # The memory hub behind the facade's recall/remember doors
+            # (#407): the runtime's creator and database behind the same
+            # doors the coder tools use, threaded into the orchestrator so
+            # every facade it mints serves them. Degrades to None — the
+            # doors then refuse by grant and nothing else changes.
+            memory_hub = _build_memory_hub(
+                db,
+                memory_creator,
+                settings,
+                vector_store=vector_store,
+                embedder=embedder,
+            )
 
             recovery = RecoveryEngine(
                 ledger,
@@ -1670,8 +1683,10 @@ class Runtime:
             # (#408): the same FactRepository the coder's recall_facts tool
             # reads, built over the same db the ledger writes — the
             # orchestrator gets the door, never the substrate.
+            from paa.ambient.notify import build_default_push_notifier
             from paa.memory.facts import FactRepository
 
+            push_notifier = build_default_push_notifier(settings.ambient)
             orchestrator = ChiefOrchestrator(
                 ledger,
                 context_builder=agents["context_builder_planner"],
@@ -1692,6 +1707,8 @@ class Runtime:
                 package_trust_boundary=specialist_boundary,
                 thread_engine=thread_engine,
                 fact_repository=FactRepository(db),
+                memory_hub=memory_hub,
+                push_notifier=push_notifier,
             )
 
             runtime = cls(
@@ -1714,6 +1731,13 @@ class Runtime:
                 specialist_registry=specialist_registry,
                 usage_recorder=usage_recorder,
             )
+            # The coding specialist's executor is bound here, late (#410's
+            # construction-order cycle, resolved by #305's binding): the
+            # catalogue cannot exist at ``_build_agents`` time — its tools
+            # reach ``rt.submit`` / ``rt.run`` and the live ledger, i.e.
+            # this runtime the orchestrator was built around — so
+            # ``_bind_coding_specialist`` hands the specialist the runtime's
+            # tools factory once the runtime exists.
             _bind_coding_specialist(runtime)
             if run_recovery:
                 await runtime.boot_recovery()
@@ -1730,6 +1754,17 @@ class Runtime:
             with contextlib.suppress(Exception):
                 await db.close()
             raise
+
+    @property
+    def push_notifier(self) -> PushNotifier | None:
+        """The shared ambient push notifier wired into the orchestrator."""
+        # ``getattr`` with a default rather than direct attribute access:
+        # hosts and tests may hand the runtime a duck-typed orchestrator
+        # whose ``_push_notifier`` was never set — the annotation is the
+        # callers' contract, and the read itself must not crash a stub.
+        return cast(
+            "PushNotifier | None", getattr(self.orchestrator, "_push_notifier", None)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2004,6 +2039,42 @@ def _build_memory_creator(
         ledger=ledger,
         drain_max_per_second=settings.memory.drain_max_per_second,
     )
+
+
+def _build_memory_hub(
+    db: RelationalBackend,
+    creator: Any,
+    settings: Settings,
+    *,
+    vector_store: Any = None,
+    embedder: Any = None,
+) -> Any:
+    """Compose the memory hub behind the facade's memory doors (#407).
+
+    The hub is the runtime's own substrate — the configured creator, the
+    database, a signal repository over the deployment's blob store, and the
+    vector/embedder pair for recall's fallback tier — so the facade's doors
+    serve the same memory the chat loop and the coder tools read and write,
+    not a parallel store. Degrade-never-raise like every factory here: a
+    hub that cannot be composed is a hub the runtime does not hand out, and
+    the facades then omit the two memory capabilities and refuse them by
+    grant — which is the pre-hub behaviour, not a failed boot.
+    """
+    try:
+        from paa.memory.hub import MemoryHub
+        from paa.storage.coldlake import get_blob_store
+        from paa.storage.coldlake.signals import SignalRepository
+
+        return MemoryHub(
+            db,
+            creator=creator,
+            signals=SignalRepository(db, get_blob_store(settings.storage)),
+            vector_store=vector_store,
+            embedder=embedder,
+        )
+    except Exception as exc:
+        log.warning("runtime.memory_hub_unavailable", error=redact(str(exc)))
+        return None
 
 
 async def _acquire_sandbox(settings: Settings, *, unattended: bool = False) -> Any:

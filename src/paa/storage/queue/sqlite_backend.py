@@ -109,21 +109,21 @@ _RECLAIM_TO_READY_SQL = """
 UPDATE queue_messages
 SET status = 'ready', attempts = ?, visible_after = ?, claimed_by = NULL,
     claimed_at = NULL, last_error = 'visibility timeout elapsed without ack'
-WHERE id = ?
+WHERE id = ? AND status = 'claimed' AND attempts = ? AND visible_after <= ?
 """
 
 _RECLAIM_TO_DEAD_SQL = """
 UPDATE queue_messages
 SET status = 'dead', attempts = ?, completed_at = ?,
     last_error = 'visibility timeout elapsed without ack; attempts exhausted'
-WHERE id = ?
+WHERE id = ? AND status = 'claimed' AND attempts = ? AND visible_after <= ?
 """
 
 _NACK_SQL = """
 UPDATE queue_messages
 SET attempts = ?, status = ?, visible_after = ?, completed_at = ?, last_error = ?,
     claimed_by = NULL, claimed_at = NULL
-WHERE id = ?
+WHERE id = ? AND status IN ('ready', 'claimed') AND attempts = ?
 """
 
 _ACQUIRE_LOCK_SQL = """
@@ -376,7 +376,8 @@ class SqliteMessageQueue(MessageQueue):
             if row is None or row["status"] in ("done", "dead"):
                 return None
 
-            attempts = int(row["attempts"]) + 1
+            observed_attempts = int(row["attempts"])
+            attempts = observed_attempts + 1
             exhausted = attempts >= int(row["max_attempts"])
             if exhausted:
                 status, visible_after, completed_at = "dead", now, to_iso(now)
@@ -385,10 +386,20 @@ class SqliteMessageQueue(MessageQueue):
                 visible_after = now + timedelta(seconds=max(0.0, retry_delay_seconds))
                 completed_at = None
 
-            await conn.execute(
+            async with conn.execute(
                 _NACK_SQL,
-                (attempts, status, to_iso(visible_after), completed_at, detail, message_id),
-            )
+                (
+                    attempts,
+                    status,
+                    to_iso(visible_after),
+                    completed_at,
+                    detail,
+                    message_id,
+                    observed_attempts,
+                ),
+            ) as cur:
+                if cur.rowcount == 0:
+                    return None
 
         updated = _row_to_message(row).model_copy(
             update={"attempts": attempts, "visible_after": visible_after}
@@ -436,26 +447,34 @@ class SqliteMessageQueue(MessageQueue):
             if not rows:
                 return 0
 
-            revive: list[tuple[object, ...]] = []
-            bury: list[tuple[object, ...]] = []
+            redelivered = 0
+            dead_lettered = 0
             for row in rows:
-                attempts = int(row["attempts"]) + 1
+                observed_attempts = int(row["attempts"])
+                attempts = observed_attempts + 1
                 if attempts >= int(row["max_attempts"]):
-                    bury.append((attempts, now_iso, row["id"]))
+                    async with conn.execute(
+                        _RECLAIM_TO_DEAD_SQL,
+                        (attempts, now_iso, row["id"], observed_attempts, now_iso),
+                    ) as cur:
+                        if cur.rowcount > 0:
+                            dead_lettered += 1
                 else:
-                    revive.append((attempts, now_iso, row["id"]))
+                    async with conn.execute(
+                        _RECLAIM_TO_READY_SQL,
+                        (attempts, now_iso, row["id"], observed_attempts, now_iso),
+                    ) as cur:
+                        if cur.rowcount > 0:
+                            redelivered += 1
 
-            if revive:
-                await conn.executemany(_RECLAIM_TO_READY_SQL, revive)
-            if bury:
-                await conn.executemany(_RECLAIM_TO_DEAD_SQL, bury)
-
-        log.warning(
-            "queue.reclaimed_expired",
-            redelivered=len(revive),
-            dead_lettered=len(bury),
-        )
-        return len(rows)
+        total = redelivered + dead_lettered
+        if total:
+            log.warning(
+                "queue.reclaimed_expired",
+                redelivered=redelivered,
+                dead_lettered=dead_lettered,
+            )
+        return total
 
     # -- inspection --------------------------------------------------------
 

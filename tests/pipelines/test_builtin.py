@@ -8,11 +8,25 @@ What these tests pin that tests/agents/test_orchestrator.py does not:
   satisfying the frozen :class:`~paa.pipelines.base.Pipeline` protocol;
 * the facade the host mints refuses the capabilities the built-in does not
   ask for (ADR-0051's only door), rather than erroring some other way;
+* the facade's own static served table (#411): the built-in's ask is
+  within it, the two stub doors the table leaves out are the two that
+  raise ``CapabilityNotServedError`` unconditionally, and the memory
+  doors (#407) are in it because the facade serves them when a hub is
+  wired — the table the pipeline registry checks a local manifest's
+  truthy ask against at registration, so an ask the facade-to-be cannot
+  honour is refused at the door rather than failing mid-run with
+  ``-32017``;
 * the failure path still records the pre-run ``attempts`` count the old
   inline code read when a stage raised — the subtlety the extraction
   preserves through the per-run task's projection writes;
 * P1.5's exit criterion: swapping a stage slot (the critic) changes
   behaviour, with no code change — the layer-2 overlay.
+* #407: the facade serves ``recall``/``remember`` from the runtime's memory
+  hub when the host wires one — the same FactRepository/MemoryCreator doors
+  the coder tools use — and the grant set grows with the substrate, never
+  ahead of it: unwired refuses by grant, a declared grant without the
+  substrate refuses as unserved, a worker step on the door reads and writes
+  the hub, and the chat door reads what the facade remembered.
 """
 
 from __future__ import annotations
@@ -20,31 +34,52 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from paa.agents.base import Agent, AgentContext, AgentMessage, AgentResult, MessageType
 from paa.agents.orchestrator import ChiefOrchestrator, TaskRequest
+from paa.chat.loop import ChatTurnFacade
+from paa.chat.session import ChatSessionJournal
+from paa.config import ChatSettings, ContextSettings
+from paa.core.errors import PaaError
 from paa.core.types import AgentRole, EventType, PermissionMode, new_correlation_id
 from paa.ledger.events import LedgerEvent
 from paa.ledger.recovery import RecoveryEngine, RecoveryOutcome
 from paa.ledger.replay import TaskPhase, TaskProjection, project
 from paa.ledger.store import LedgerStore
+from paa.memory.creator import MemoryCreator, SignalEnvelope
+from paa.memory.facts import FactRepository
+from paa.memory.hub import MemoryHub
 from paa.pipelines.base import (
     Capability,
+    CapabilityFacade,
     CapabilityNotGrantedError,
     GateQuestion,
+    InvalidCallParamsError,
     Pipeline,
+    PipelineResult,
+    PipelineStatus,
+    PipelineTask,
 )
 from paa.pipelines.builtin import (
+    _BUILTIN_CAPABILITIES,
     _MAX_FINDING_CHARS,
     BuiltinPipelineFacade,
     BuiltinPlanExecuteCritique,
+    CapabilityNotServedError,
     StageAgents,
     _ledger_safe,
 )
-from paa.storage.relational.database import Database
+from paa.storage.coldlake.cas import ContentAddressedStore
+from paa.storage.coldlake.signals import SignalRepository
+
+if TYPE_CHECKING:
+
+    from paa.storage.relational.database import Database
+
 from tests.conftest import RecordingRequeuer
 
 
@@ -64,7 +99,9 @@ class _NoHost:
     """A host stub: the grant-gate tests never reach a host service."""
 
 
-def _orchestrator(ledger: LedgerStore, **agent_overrides: Any) -> ChiefOrchestrator:
+def _orchestrator(
+    ledger: LedgerStore, *, memory_hub: MemoryHub | None = None, **agent_overrides: Any
+) -> ChiefOrchestrator:
     agents: dict[str, Agent] = {
         "context_builder": _FakeAgent(
             AgentRole.CONTEXT_BUILDER_PLANNER, {"routing_directive": "PROCEED_TO_PLANNER"}
@@ -89,6 +126,7 @@ def _orchestrator(ledger: LedgerStore, **agent_overrides: Any) -> ChiefOrchestra
         worker=agents.get("worker"),
         critic=agents.get("critic"),
         permission_mode=PermissionMode.AUTO,
+        memory_hub=memory_hub,
     )
 
 
@@ -419,6 +457,57 @@ class TestTheFacade:
         replay_facade = orch._facade(ctx)
         replayed = [await replay_facade.random() for _ in range(4)]
         assert replayed == first
+
+
+class TestTheServedTable:
+    """#411 — the facade's static served table, and the built-in's own ask.
+
+    The table is the claim the pipeline registry checks a local
+    manifest's truthy ask against at registration, so it has to state
+    exactly what the class serves: every capability with a real door is
+    in it, and the stub doors that raise
+    :class:`CapabilityNotServedError` unconditionally are out of it. The
+    built-in's own ask (the orchestrator's default mint) passing the
+    table is the built-in passing its own validation — a stage that grew
+    a new reach fails loudly at the table first now, not only at the
+    grant door.
+    """
+
+    def test_the_builtin_ask_is_within_the_table(self) -> None:
+        assert _BUILTIN_CAPABILITIES <= BuiltinPipelineFacade.SERVED_CAPABILITIES
+
+    def test_the_table_is_exactly_the_served_doors(self) -> None:
+        """The table is precisely the doors the class can serve.
+
+        The equality matters more than the subset: a table that
+        accidentally *grows* a stub door's capability would start
+        refusing nothing and lying that it is served, and a table that
+        drops a real door would refuse an ask the facade honours. The
+        pin is the whole closed set, so either drift is a red test.
+
+        ``recall``/``remember`` are in the set (#407): the facade serves
+        them when the host wired a :class:`MemoryHub`, exactly the
+        nuance ``sub_run`` carries — the class serves the door, the
+        substrate is the mint's — so the registry admits a manifest that
+        asks for them, and a mint with no hub refuses at the door as
+        unserved (``TestTheMemoryHubDoors`` below). The two unconditional
+        stub doors, ``think``/``use_skill``, are the two left out; their
+        ``-32017`` refusals are pinned in ``tests/pipelines/test_compose.py``'s
+        ``TestGrantedButUnservedDoors`` — this table is the third leg,
+        the one the registry's registration check stands on (#411).
+        """
+        assert frozenset(
+            {
+                Capability.CALL_AGENT,
+                Capability.GATE,
+                Capability.PLAN_SUBMIT,
+                Capability.POLICY_CHECK,
+                Capability.COMMIT,
+                Capability.SUB_RUN,
+                Capability.RECALL,
+                Capability.REMEMBER,
+            }
+        ) == BuiltinPipelineFacade.SERVED_CAPABILITIES
 
 
 class _RecordingHost:
@@ -1030,3 +1119,594 @@ def test_resource_usage_payload_carries_the_backend_fact_additively() -> None:
     )
     assert "backend" not in junk
     assert "isolation_level" not in junk
+
+
+class TestTheMemoryHubDoors:
+    """#407: the facade serves recall/remember from the runtime's memory hub.
+
+    The memory substrate here is the real one — SQLite, the real
+    MemoryCreator, a real cold-lake ``SignalRepository`` over a local CAS —
+    so the doors are exercised against the same substrate the chat loop and
+    the coder tools read and write, which is the whole point of the fix: one
+    hub, many doors.
+    """
+
+    def _hub(self, tmp_path: Path, db: Database) -> MemoryHub:
+        return MemoryHub(
+            db,
+            creator=MemoryCreator(db),
+            signals=SignalRepository(db, ContentAddressedStore(tmp_path / "cold")),
+        )
+
+    async def _seed(
+        self, db: Database, subject: str, predicate: str, obj: str
+    ) -> None:
+        """Seed one fact through the creator the coder tool drives.
+
+        The structured ``facts`` payload is the extraction door the creator
+        exposes to structured channels; the coder's own path (free text
+        through the cold lake) lands in the same extraction rules, so
+        seeding through the creator is seeding through the coder door's
+        substrate, not a parallel one.
+        """
+        await MemoryCreator(db).process_signal(
+            SignalEnvelope(
+                id=f"seed:{subject}",
+                channel="test",
+                payload={"facts": [{"subject": subject, "predicate": predicate, "object": obj}]},
+                raw=f'{{"facts": [{{"subject": "{subject}"}}]}}',
+                persisted=False,
+            )
+        )
+
+    def _facade(
+        self, hub: MemoryHub | None, ctx: AgentContext | None = None
+    ) -> BuiltinPipelineFacade:
+        return BuiltinPipelineFacade(
+            _NoHost(),
+            StageAgents(),
+            ctx
+            if ctx is not None
+            else AgentContext(
+                correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+            ),
+            memory=hub,
+        )
+
+    async def test_recall_reads_the_facts_the_coder_door_wrote(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """The facade's recall returns what the substrate holds."""
+        await self._seed(db, "Aurora", "status", "swift")
+        facade = self._facade(self._hub(tmp_path, db))
+        facts = await facade.recall("Aurora")
+        assert [(f["entity"], f["predicate"], f["object_value"]) for f in facts] == [
+            ("Aurora", "status", "swift")
+        ]
+        # The shape is the coder tool's fact shape, verbatim.
+        assert set(facts[0]) == {"entity", "predicate", "object_value", "confidence", "domain"}
+        assert facts[0]["confidence"] > 0.0  # decayed, not invented
+
+    async def test_remember_persists_a_fact_the_chat_door_recalls(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Cross-door consistency: the chat door reads what this door wrote.
+
+        The chat facade is built exactly the way ``tests/chat/conftest.py``
+        builds it — same creator class, same cold-lake repository, same
+        settings shape — so its recall is the chat door's recall, not a
+        reimplementation of one.
+        """
+        facade = self._facade(self._hub(tmp_path, db))
+        await facade.remember({"text": "Project Borealis is active"})
+
+        session = uuid.uuid4()
+        chat_facade = ChatTurnFacade(
+            session_id=session,
+            turn_id="cross-door",
+            journal=ChatSessionJournal(ledger, session),
+            ledger=ledger,
+            model=_NeverConsulted(),
+            creator=MemoryCreator(db),
+            facts=FactRepository(db),
+            db=db,
+            settings=ChatSettings(),
+            permission_mode=PermissionMode.ASK,
+            signals=SignalRepository(db, ContentAddressedStore(tmp_path / "cold")),
+            context_settings=ContextSettings(),
+        )
+        recalled = await chat_facade.recall("Project Borealis")
+        statements = [fact["statement"] for fact in recalled]
+        assert "Project Borealis is active" in statements
+
+    async def test_the_doors_refuse_by_grant_when_no_hub_is_wired(self) -> None:
+        """Unwired: the default ask stays the five, and the doors refuse."""
+        facade = self._facade(None)
+        assert set(facade._grants) == set(_BUILTIN_CAPABILITIES)
+        for call, capability in (
+            (lambda: facade.recall("Aurora"), Capability.RECALL),
+            (lambda: facade.remember({"text": "x is y"}), Capability.REMEMBER),
+        ):
+            with pytest.raises(CapabilityNotGrantedError) as raised:
+                await call()
+            assert raised.value.capability == capability.value
+
+    async def test_a_declared_memory_grant_without_a_hub_refuses_as_unserved(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """Granted-but-unserved says *unserved*, never a fake absence."""
+        ctx = AgentContext(
+            correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+        )
+        facade = BuiltinPipelineFacade(
+            _NoHost(),
+            StageAgents(),
+            ctx,
+            capabilities=frozenset({Capability.RECALL, Capability.REMEMBER}),
+        )
+        for call, capability in (
+            (lambda: facade.recall("Aurora"), Capability.RECALL),
+            (lambda: facade.remember({"text": "x is y"}), Capability.REMEMBER),
+        ):
+            with pytest.raises(CapabilityNotServedError) as raised:
+                await call()
+            assert raised.value.capability == capability.value
+            # The refusal carries the granted set, the -32006 shape, so the
+            # caller can adapt rather than guess.
+            assert raised.value.details["granted"] == ["recall", "remember"]
+
+    async def test_the_memory_grants_follow_the_substrate(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """The default ask grows to the memory pair iff the hub is wired.
+
+        An explicit ``capabilities`` set is a declaration and is honoured
+        exactly as given: the hub behind the facade does not widen it, the
+        same way the manager's ``sub_run`` ask is the declaration, never the
+        host's generosity.
+        """
+        wired = self._facade(self._hub(tmp_path, db))
+        assert set(wired._grants) == set(_BUILTIN_CAPABILITIES) | {
+            Capability.RECALL,
+            Capability.REMEMBER,
+        }
+        ctx = AgentContext(
+            correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+        )
+        declared = BuiltinPipelineFacade(
+            _NoHost(),
+            StageAgents(),
+            ctx,
+            capabilities=frozenset(_BUILTIN_CAPABILITIES),
+            memory=self._hub(tmp_path, db),
+        )
+        assert set(declared._grants) == set(_BUILTIN_CAPABILITIES)
+
+    async def test_the_doors_validate_their_params(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """A wired door still refuses a bad call as a bad call."""
+        facade = self._facade(self._hub(tmp_path, db))
+        for bad_query in ("", "   ", "\x00Aurora"):
+            with pytest.raises(InvalidCallParamsError):
+                await facade.recall(bad_query)
+        # A non-int ``k`` — the float a JSON hand-off produces, and the bool
+        # Python counts as an int — is refused at the door rather than
+        # slicing FactRepository's keyword tiers with a ``TypeError`` (the
+        # coder ``recall_facts`` tool meets the same value with
+        # ``_clamp_int``'s int coercion before it reaches the repository).
+        bad_ks: tuple[Any, ...] = (2.5, 2.0, "4", None, True)
+        for bad_k in bad_ks:
+            with pytest.raises(InvalidCallParamsError):
+                await facade.recall("Aurora", k=bad_k)
+        for bad_fact in ({}, {"text": ""}, {"text": "   "}, {"text": 7}):
+            with pytest.raises(InvalidCallParamsError):
+                await facade.remember(bad_fact)
+
+    async def test_a_worker_step_on_the_door_reads_and_writes_the_hub(
+        self, tmp_path: Path, db: Database
+    ) -> None:
+        """A pipeline's worker step uses the door, and the hub serves it.
+
+        The frozen ``Pipeline`` contract is the point: any pipeline — the
+        built-in's stages, an overlay, a dispatched sub-agent's runner —
+        drives its steps through the facade it is handed, and this one's
+        single worker step both recalls what the hub holds and remembers
+        what the step concluded, through the door and nowhere else.
+        """
+        await self._seed(db, "Aurora", "status", "swift")
+        facade = self._facade(self._hub(tmp_path, db))
+        pipeline: Pipeline = _WorkerStepThatRecalls()
+        task = PipelineTask(
+            correlation_id=facade.correlation_id,
+            session_id=None,
+            goal="use the memory hub",
+        )
+        result = await pipeline.run(task, facade)
+        assert result.status is PipelineStatus.COMPLETED
+        assert result.metrics["facts_read"] == 1
+        # The step's remember landed in the hub: the same door reads it back.
+        recalled = await facade.recall("Pipeline Omega")
+        assert [(f["entity"], f["object_value"]) for f in recalled] == [
+            ("Pipeline Omega", "complete")
+        ]
+
+    async def test_the_orchestrator_serves_the_hub_through_its_own_mint(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """The facade the orchestrator actually mints carries the doors.
+
+        A full task still walks its usual lifecycle to ``COMMITTED`` with
+        the memory grants present — the built-in's stages use none of them,
+        so the wider ask changes nothing the lineage records — and the very
+        facade the run was driven through then reads the hub.
+        """
+        await self._seed(db, "Aurora", "status", "swift")
+        orch = _orchestrator(ledger, memory_hub=self._hub(tmp_path, db))
+        cid = await orch.submit(TaskRequest(goal="use the hub"))
+        outcome = await orch.run(cid)
+        assert outcome.phase is TaskPhase.COMMITTED
+
+        facade = orch._facade(
+            AgentContext(correlation_id=cid, permission_mode=PermissionMode.AUTO)
+        )
+        facts = await facade.recall("Aurora")
+        assert [f["object_value"] for f in facts] == ["swift"]
+
+
+class _WorkerStepThatRecalls:
+    """A one-step pipeline whose worker step works through the memory doors.
+
+    Satisfies the frozen :class:`~paa.pipelines.base.Pipeline` protocol the
+    way the built-in does (identity, declared ask, one ``run``), so the
+    facade it is handed is the same door the built-in's stages ride on.
+    """
+
+    name = "test.worker-step-recalls"
+    version = "1.0.0"
+    requires_runtime = ">=4.1,<5"
+    required_permissions: frozenset[Any] = frozenset()
+    capabilities = frozenset({Capability.RECALL, Capability.REMEMBER})
+
+    async def run(self, task: PipelineTask, ctx: CapabilityFacade) -> PipelineResult:
+        facts = await ctx.recall("Aurora")
+        if not facts:
+            return PipelineResult(
+                status=PipelineStatus.FAILED, summary="the hub held nothing to read"
+            )
+        await ctx.remember({"text": "Pipeline Omega is complete"})
+        return PipelineResult(
+            status=PipelineStatus.COMPLETED,
+            summary="worker step read and wrote the memory hub",
+            metrics={"facts_read": len(facts)},
+        )
+
+
+class _NeverConsulted:
+    """A ChatModel stub that fails loudly if the chat door consults a model.
+
+    The cross-door test only recalls; a reply here would mean the test
+    stopped testing the memory path and started testing a model seam.
+    """
+
+    async def reply(self, prompt: str, *, on_delta: Any = None) -> Any:
+        raise AssertionError("the chat door's recall never consults the model")
+
+
+class _MediatingHost:
+    """A host whose sole service is mediation (issue #403's step door).
+
+    Every delegation is recorded and answered by name; nothing else the
+    built-in pipeline calls from ``_execute_steps`` is more than a stub
+    that satisfies the call sites (emit/message/project).
+    """
+
+    name = "builtin"
+
+    def __init__(self, answer: AgentResult[Any] | None = None) -> None:
+        self.answer = answer or AgentResult.success({"delegated": True})
+        self.mediations: list[dict[str, Any]] = []
+        self.emits: list[EventType] = []
+
+    async def mediate_delegation(
+        self,
+        *,
+        sender: str,
+        target: str,
+        intent: MessageType,
+        payload: dict[str, Any],
+        ctx: AgentContext,
+    ) -> AgentResult[Any]:
+        self.mediations.append(
+            {
+                "sender": sender,
+                "target": target,
+                "intent": intent,
+                "payload": dict(payload),
+                "ctx": ctx,
+            }
+        )
+        return self.answer
+
+    async def emit(self, correlation_id: uuid.UUID, event_type: EventType, **kw: Any) -> None:
+        self.emits.append(event_type)
+
+    def message(
+        self, state: TaskProjection, ctx: AgentContext, intent: MessageType, payload: dict[str, Any]
+    ) -> AgentMessage:
+        return AgentMessage(
+            task_id=ctx.task_id,
+            correlation_id=ctx.correlation_id,
+            sender=self.name,
+            recipient=intent.value,
+            intent=intent,
+            payload=payload,
+        )
+
+    async def project(self, correlation_id: uuid.UUID) -> TaskProjection:
+        return TaskProjection(correlation_id=str(correlation_id))
+
+
+class _RecordingWorker(Agent):
+    """A worker stage that records its steps instead of answering canned."""
+
+    def __init__(self) -> None:
+        super().__init__(name=AgentRole.WORKER.value)
+        self.role = AgentRole.WORKER
+        self.steps: list[dict[str, Any]] = []
+
+    async def handle(self, message: AgentMessage, ctx: AgentContext) -> AgentResult[Any]:
+        self.steps.append(dict(message.payload.get("step", {})))
+        return AgentResult.success({"patch": "", "step_index": message.payload.get("index")})
+
+
+def _step_facade(
+    host: _MediatingHost, worker: Agent, *, builder: Agent | None = None
+) -> tuple[BuiltinPipelineFacade, AgentContext]:
+    """The facade mirrors the pipeline's stage slots, hydration included."""
+    ctx = AgentContext(
+        correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+    )
+    facade = BuiltinPipelineFacade(
+        host,
+        StageAgents(worker=worker, worker_context_builder=builder),
+        ctx,
+        capabilities=frozenset({Capability.CALL_AGENT}),
+    )
+    return facade, ctx
+
+
+def _execution_message(ctx: AgentContext, step: dict[str, Any]) -> AgentMessage:
+    return AgentMessage(
+        task_id=ctx.task_id,
+        correlation_id=ctx.correlation_id,
+        sender="pipeline",
+        recipient="worker",
+        intent=MessageType.EXECUTION_REQUEST,
+        payload={"step": step, "index": 0},
+    )
+
+
+class TestStepAgentRouting:
+    """A plan step executes on the agent it names (issue #403).
+
+    ``_execute_steps`` used to call ``ctx.call_agent(AgentRole.WORKER, ...)``
+    for every step, so a step that said ``agent: "coding"`` ran on WorkerCell
+    and the manifest registry's per-agent capability checks never ran. The
+    facade's step door keeps WORKER the default and routes every other name
+    through the host's mediation — the sole agent→agent path — so a step's
+    named agent actually executes it, and an unresolvable name is the step's
+    own named failure, never a silent worker substitution.
+    """
+
+    async def test_a_step_name_dispatches_through_mediation_not_the_worker(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        facade, ctx = _step_facade(host, worker)
+
+        result = await facade.call_step_agent(
+            "coding", _execution_message(ctx, {"index": 0, "action": "fix it"}), ctx
+        )
+
+        assert result.ok, result.error
+        assert [m["target"] for m in host.mediations] == ["coding"]
+        assert worker.steps == [], "the worker stage must not run a named agent's step"
+
+    async def test_the_default_and_worker_names_stay_on_the_worker_stage(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        facade, ctx = _step_facade(host, worker)
+        step = {"index": 0, "action": "a"}
+
+        for name in ("", "worker"):
+            await facade.call_step_agent(name, _execution_message(ctx, step), ctx)
+
+        assert host.mediations == [], "a default step never pays a mediation"
+        assert len(worker.steps) == 2, "every default step runs on the worker stage"
+
+    async def test_the_step_action_rides_the_delegation_goal(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        facade, ctx = _step_facade(host, _RecordingWorker())
+
+        await facade.call_step_agent(
+            "coding",
+            _execution_message(ctx, {"index": 0, "action": "fix the login bug"}),
+            ctx,
+        )
+
+        payload = host.mediations[0]["payload"]
+        assert payload["goal"] == "fix the login bug"
+
+    async def test_a_mediation_refusal_is_the_steps_failure_never_a_fallback(
+        self,
+    ) -> None:
+        host = _MediatingHost(
+            AgentResult.failure("no agent 'ghost' is resolvable from this host")
+        )
+        worker = _RecordingWorker()
+        facade, ctx = _step_facade(host, worker)
+
+        result = await facade.call_step_agent(
+            "ghost", _execution_message(ctx, {"index": 0, "action": "a"}), ctx
+        )
+
+        assert result.ok is False
+        assert "ghost" in str(result.error)
+        assert worker.steps == [], "a refused name must not silently fall back to WORKER"
+
+    async def test_execute_steps_routes_a_step_that_names_an_agent(
+        self,
+    ) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host, stages=StageAgents(worker=worker), max_step_retries=0
+        )
+        facade, ctx = _step_facade(host, worker)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[
+                {"index": 0, "action": "first", "agent": "coding"},
+                {"index": 1, "action": "second"},
+            ],
+        )
+
+        await pipeline._execute_steps(state, facade)
+
+        assert [m["target"] for m in host.mediations] == ["coding"]
+        assert worker.steps == [{"index": 1, "action": "second"}]
+
+    async def test_execute_steps_names_a_non_string_agent_field(self) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host, stages=StageAgents(worker=worker), max_step_retries=0
+        )
+        facade, ctx = _step_facade(host, worker)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "a", "agent": 7}],
+        )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(state, facade)
+        assert "must name an agent" in str(raised.value)
+
+    async def test_a_malformed_agent_field_is_refused_before_the_step_dispatches_anything(
+        self,
+    ) -> None:
+        """The merged order — #413's hydration under #403's routing.
+
+        The step's ``agent`` is read and validated before anything is
+        dispatched for the step, so a malformed plan is refused as that:
+        the worker context builder is never consulted, nothing is emitted
+        for the step and nobody is mediated to — rather than surfacing as
+        a hydration or execution failure of a step that never was.
+        """
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        builder = _RecordingWorker()  # any Agent double that records dispatches
+        pipeline = BuiltinPlanExecuteCritique(
+            host,
+            stages=StageAgents(worker=worker, worker_context_builder=builder),
+            max_step_retries=0,
+        )
+        facade, ctx = _step_facade(host, worker)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "a", "agent": 7}],
+        )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(state, facade)
+
+        assert "must name an agent" in str(raised.value)
+        assert builder.steps == []
+        assert worker.steps == []
+        assert host.mediations == []
+        assert host.emits == []
+
+    async def test_a_named_agent_step_skips_the_worker_packet(
+        self,
+    ) -> None:
+        """The packet's only reader is the worker stage, so only worker
+        steps hydrate: a step routed to a named agent is mediated with no
+        packet, and the builder is never consulted for it."""
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        builder = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host,
+            stages=StageAgents(worker=worker, worker_context_builder=builder),
+            max_step_retries=0,
+        )
+        facade, ctx = _step_facade(host, worker, builder=builder)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[
+                {"index": 0, "action": "refactor", "agent": "coding"},
+                {"index": 1, "action": "build", "agent": "worker"},
+            ],
+        )
+
+        await pipeline._execute_steps(state, facade)
+
+        assert builder.steps == [{"index": 1, "action": "build", "agent": "worker"}], (
+            "only the worker step hydrates"
+        )
+        assert "context_packet" not in host.mediations[0]["payload"]
+
+    async def test_a_failed_context_gate_does_not_refuse_a_named_agent_step(
+        self,
+    ) -> None:
+        """Hydration's refusals are the sandbox worker's; a named-agent step
+        that never reads the packet is mediated regardless."""
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+
+        class _RefusingBuilder(_RecordingWorker):
+            async def handle(
+                self, message: AgentMessage, ctx: AgentContext
+            ) -> AgentResult[Any]:
+                return AgentResult.failure(
+                    PaaError("vacant"),
+                    telemetry={"hydration_required": True, "vacant_slots": ["ws"]},
+                )
+
+        refusing = _RefusingBuilder()
+        pipeline = BuiltinPlanExecuteCritique(
+            host,
+            stages=StageAgents(worker=worker, worker_context_builder=refusing),
+            max_step_retries=0,
+        )
+        facade, ctx = _step_facade(host, worker, builder=refusing)
+        state = TaskProjection(
+            correlation_id=str(ctx.correlation_id),
+            plan_steps=[{"index": 0, "action": "refactor", "agent": "coding"}],
+        )
+
+        await pipeline._execute_steps(state, facade)
+
+        assert [m["target"] for m in host.mediations] == ["coding"]
+
+    async def test_execute_steps_names_a_foreign_facade(self) -> None:
+        host = _MediatingHost()
+        worker = _RecordingWorker()
+        pipeline = BuiltinPlanExecuteCritique(
+            host, stages=StageAgents(worker=worker), max_step_retries=0
+        )
+
+        class _ForeignFacade:
+            agent_ctx = AgentContext(
+                correlation_id=new_correlation_id(), permission_mode=PermissionMode.AUTO
+            )
+
+        with pytest.raises(PaaError) as raised:
+            await pipeline._execute_steps(TaskProjection(correlation_id="x"), _ForeignFacade())
+        assert "host-minted" in str(raised.value)

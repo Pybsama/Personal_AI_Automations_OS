@@ -76,7 +76,9 @@ You are a greeter. Say hello to the named person.
 """
 
 # A local manifest the fork seed has to survive: quoted keys, a str param,
-# concrete limits, a narrowed capability ask, and a T2 evidence tier.
+# concrete limits, a served memory ask (the facade serves ``remember`` when
+# a hub is wired, #407/#411) plus a falsy (narrowed) one, and a T2
+# evidence tier.
 _LOCAL_MANIFEST = """\
 [pipeline]
 name = "local.quoted-demo"

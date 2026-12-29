@@ -42,21 +42,27 @@ model (`src/paa/agents/orchestrator.py:9`, `policy.py:7`).
 
 ### `orchestrator.py` — Chief Orchestrator
 `run(cid)` projects the lineage; if terminal, returns immediately
-(`src/paa/agents/orchestrator.py:437`). Phases:
-- `_hydrate` (`src/paa/pipelines/builtin.py:883`) — context builder; parks on
-  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:842`).
-- `_plan` (`src/paa/pipelines/builtin.py:959`) — planner; SIMPLE bypasses model
-  (`src/paa/pipelines/builtin.py:965`); validates `max_plan_nodes()`
-  (`src/paa/pipelines/builtin.py:513`).
-- `_check_policy` (`src/paa/pipelines/builtin.py:527`) — policy agent; blocked → `POLICY_BLOCKED`/
+(`src/paa/agents/orchestrator.py:428`). Phases:
+  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:1107`).
+  (`src/paa/pipelines/builtin.py:1230`); validates `max_plan_nodes()`
+(`src/paa/agents/orchestrator.py:476`). Phases:
+- `_hydrate` (`src/paa/pipelines/builtin.py:1177`) — context builder; parks on
+  `AWAITING_HUMAN_ATTESTATION` if density insufficient (`src/paa/pipelines/builtin.py:1107`).
+- `_plan` (`src/paa/pipelines/builtin.py:1253`) — planner; SIMPLE bypasses model
+  (`src/paa/pipelines/builtin.py:1230`); validates `max_plan_nodes()`
+  (`src/paa/pipelines/builtin.py:778`).
+- `_check_policy` (`src/paa/pipelines/builtin.py:792`) — policy agent; blocked → `POLICY_BLOCKED`/
   `SECURITY_VIOLATION`; human gate → `AWAITING_HUMAN_ATTESTATION`; else
-  `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:694`).
-- `_execute_steps` (`src/paa/pipelines/builtin.py:993`) — per step: `EXECUTION_STARTED` → worker → critic
+  `POLICY_CLEARED` (`src/paa/pipelines/builtin.py:959`).
+- `_execute_steps` (`src/paa/pipelines/builtin.py:1287`) — per step: `EXECUTION_STARTED` → worker → critic
   → `EXECUTION_COMPLETED`/`VALIDATION_FAILED`; retry up to `max_step_retries`
-  (default 2, `src/paa/agents/orchestrator.py:197`).
-- `_commit` (`src/paa/pipelines/builtin.py:702`) — `MUTATION_COMMITTED` (terminal).
+  (default 2, `src/paa/agents/orchestrator.py:200`). The worker runs an unnamed
+  step; a step naming an agent dispatches through the host's delegation
+  mediation (`call_step_agent`, `src/paa/pipelines/builtin.py:622`).
+  (default 2, `src/paa/agents/orchestrator.py:200`).
+- `commit` (`src/paa/pipelines/builtin.py:977`) — `MUTATION_COMMITTED` (terminal).
 
-`mediate_delegation()` (`src/paa/agents/orchestrator.py:577`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:793`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:882`) runs
+`mediate_delegation()` (`src/paa/agents/orchestrator.py:582`) enforces delegation graph bounds. `clear_human_gate()` (`src/paa/agents/orchestrator.py:798`) — only external callers clear gates. `boot()` (`src/paa/agents/orchestrator.py:887`) runs
 recovery.
 
 ### `reasoning.py` — planner, critic, router, worker
@@ -101,7 +107,7 @@ from DB (:243), anti-goals (cosine ≥0.82 or phrase match, `:270`). Risk score
 `PlannerContextBuilder` (`:457`) — all domains, dispatched at hydrate;
 `WorkerContextBuilder` (`:506`) — drops narrative domains, fails on vacant
 slots (`hydration_required`, `:551`), dispatched by the built-in pipeline
-before each execution step (`builtin.py:1035`). Both use
+before each execution step (`builtin.py:1338`). Both use
 `BoundedContextGatherer` + `QueryExpander`.
 
 ## Inputs and outputs
@@ -111,6 +117,7 @@ before each execution step (`builtin.py:1035`). Both use
 | `ChiefOrchestrator.submit(request)` | `TaskRequest` | `CorrelationId` | writes `TASK_REQUESTED`/`TASK_QUEUED`; enqueues |
 | `ChiefOrchestrator.run(cid)` | correlation id | `TaskOutcome` | writes phase events; may run sandbox |
 | `Agent.run(message, ctx)` | `AgentMessage`, `AgentContext` | `AgentResult` | permission check; token spend |
+| `CodingSpecialist.handle(message, ctx)` | delegation {goal} | `AgentResult` {text, tool_calls, tool_results} | executes proposed calls through the coder gate order |
 | `PolicyRiskAgent.handle(message, ctx)` | plan + goal | `PolicyVerdict` dict | reads DB rules + vectors |
 | `WorkerCell.handle(message, ctx)` | step (+ `context_packet`) | `AgentResult` {patch, stdout} | runs sandboxed process |
 | `WorkerCell.handle(message, ctx)` | step (may declare `subtasks`) | `AgentResult` {patch, stdout} | runs sandboxed process; produces the declared delegations through the mediator |
@@ -120,18 +127,18 @@ before each execution step (`builtin.py:1035`). Both use
 
 | Component | Relationship | Why | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:627`, `:956`, `:1013`, `:1055`, `:1144`, `:1202` |
-| `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:745` |
+| `ChiefOrchestrator` → all agents | calls `agent.run(message, ctx)` | Drive lifecycle phases | `src/paa/pipelines/builtin.py:892`, `:1221`, `:1278`, `:1358`, `:1447`, `:1505` |
 | `WorkerCell` → mediator | `delegate()` for declared subtasks | The producer that makes the machinery reachable from a wired run (#402) | `reasoning.py:699` |
-| `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:121`, `:246`, `:313` |
-| `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:180` |
+| `Agent` → `DelegationRegistry` | `delegate()` | Orchestrator owns delegation graph | `agents/base.py:373`, `src/paa/agents/orchestrator.py:577` |
+| `Reasoning agents` → `ModelLike` | `complete_structured()` | Model seam | `reasoning.py:101`, `:246`, `:313` |
+| `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:181` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |
 | `Context builders` → `Database`/vector/graph | fetch facts/semantic/graph | Build context packet | `context_agents.py:177`, `:277`, `:426` |
-| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1982` |
+| `Runtime.build` | constructs all agents | Composition root | `runtime.py:1997` |
 
 ## Runtime behavior
 
-- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1982`).
+- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:1997`).
 - Each `Agent.run()` is async, applies cross-cutting guarantees, returns
   `AgentResult`.
 - Delegation is mediated, non-blocking at topology level (DAG wait graph).
@@ -145,24 +152,25 @@ before each execution step (`builtin.py:1035`). Both use
 - Critic deterministic failure → short-circuits, no model call
   (`reasoning.py:323`).
 - Policy block → `POLICY_BLOCKED`/`SECURITY_VIOLATION` event; terminal phase
-  (`src/paa/pipelines/builtin.py:630-637`).
-- Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:826`).
+  (`src/paa/pipelines/builtin.py:895-902`).
+- Step exhaustion → `PaaError` → `EXECUTION_FAILED` (`src/paa/pipelines/builtin.py:1091`).
 
 ## Modification impact
 
 - Changing an agent's `handle()` signature breaks the `Agent` ABC contract
   (`src/paa/agents/base.py:298`).
 - Adding a delegation requires `can_delegate = True` and orchestrator
-  registration (`agents/base.py:308`, `src/paa/agents/orchestrator.py:230`).
+  registration (`agents/base.py:308`, `src/paa/agents/orchestrator.py:231`).
 - Changing `TERMINAL_EVENTS` affects recovery scanning (`core/types.py:273`,
   `ledger/store.py:304`).
 - Tests: `tests/agents/` (70 tests per README).
 
 ## Known gaps
 
-- `src/paa/agents/specialists/` is an empty package (`AGENTS.md:146`).
+- `src/paa/agents/specialists/` ships the `coding` pilot specialist (`AGENTS.md:330`),
+  whose tool_calls are bound to an executor by `Runtime.build` (issue #410).
 - Router is optional; when absent, `_classify()` heuristic picks modality
-  (`src/paa/agents/orchestrator.py:398`).
+  (`src/paa/agents/orchestrator.py:403`).
 - Deterministic planner fallback is crude (splits on conjunctions).
 
 ## Related documents

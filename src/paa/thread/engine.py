@@ -10,9 +10,10 @@ One class holds the sequencing, and the sequencing is the whole design:
   born, which is true and recoverable, rather than a file no lineage
   vouches for.
 * **run a segment** — close anything a crash left dangling (as
-  ``interrupted``, honestly), assemble the handoff packet, persist it,
-  journal ``THREAD_SEGMENT_STARTED`` **before the harness spawns**, run
-  the bound command, journal ``THREAD_SEGMENT_ENDED``, close the segment.
+  ``interrupted``, honestly), materialize the workspace's ``TASK.md`` work
+  order, assemble the handoff packet, persist it, journal
+  ``THREAD_SEGMENT_STARTED`` **before the harness spawns**, run the bound
+  command, journal ``THREAD_SEGMENT_ENDED``, close the segment.
 * **swap** — journal ``THREAD_HARNESS_SWAPPED`` between the stints, then
   run under the new binding. The swap is three ledger rows (ended,
   swapped, started), which is what makes it a *transition* in the record
@@ -62,6 +63,7 @@ if nothing happened".
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -556,6 +558,132 @@ def _interrupt_workspace_state(
     return state
 
 
+def _write_task_file(thread: ThreadRecord, workspace: Path) -> Path:
+    """Materialize the workspace's ``TASK.md`` — the work order the brief names.
+
+    Every vendor binding's one-shot brief for a thread segment tells its
+    CLI to read ``TASK.md`` in the current directory
+    (:data:`paa.thread.harness._ONE_SHOT_PROMPT`); until this writer existed
+    nothing in the control plane wrote the file, so the spawned child was
+    pointed at a file that did not exist — a stint with no work order that
+    exits 0 having done nothing (#414). The work order the file carries is
+    the thread's **title** — the same objective every handoff packet hoists
+    as its first-class element — in the evals task-file shape (a ``# Task:``
+    heading, then the intent), because that is the shape the vendor CLIs
+    are already told to read (``evals/harnesses/claude_code.py``).
+
+    Written as **bytes** through an exclusive, no-follow open of a unique
+    temp file, then :func:`os.replace` — the package's atomic discipline
+    (:func:`~paa.thread.record.save_thread`,
+    :func:`save_manifest_artifact`, ``save_packet``): a crash mid-write
+    leaves either the whole previous file or the whole new one, never a
+    truncated ``TASK.md`` whose loss the STARTED manifest would bless as
+    the baseline. ``replace`` renames the temp over the target's own
+    directory entry — it never writes *through* a destination link — and
+    the binary handle (no text mode anywhere) keeps ``\n`` from becoming
+    ``\r\n`` on Windows, where the crash-truth manifest digests the
+    on-disk bytes — phantom carriage returns would be drift nobody wrote.
+
+    A ``TASK.md`` that is a symbolic link — **dangling or live** — is a
+    loud refusal, not a write the link redirects: ``exists()`` follows a
+    link and reports ``False`` for a dangling one, and a bare
+    ``write_bytes`` open follows it too, so the host-privileged engine
+    would create the file at the link's target — an arbitrary path
+    outside the workspace and outside the jail the child itself is held
+    to. The orphan sweep's rule holds for the writer too: a symlink is
+    never followed and never written through.
+
+    Write-if-absent: an operator-authored ``TASK.md`` (or one a previous
+    stint wrote, or one the operator refined between stints) is never
+    overwritten — the file the brief points at is the work order whoever
+    put it there; the engine materializes only what is missing. The
+    content is a pure function of the thread record (no clock, no random
+    input), so the write is idempotent and a crash between it and the
+    stint's rows leaves bytes the record alone vouches for — the same
+    projection shape the thread file itself has, which is why it carries
+    no ledger row of its own: the STARTED row's start manifest commits to
+    the bytes as they stand.
+
+    A workspace that cannot hold the file is a loud refusal, not a degraded
+    spawn: the child would be told to read a file that cannot exist, which
+    is the very lie this writer exists to remove.
+    """
+    task_file = workspace / "TASK.md"
+    # The symlink refusal runs *before* the exists() gate: exists() follows
+    # the link, so a dangling TASK.md (a link whose target sits outside the
+    # workspace — the shape a cloned third-party repo can plant) answers
+    # False there, and the write would land wherever the link points.
+    # is_symlink() lstats the entry itself, dangling or not, so one check
+    # refuses both shapes. The refusal precedes the STARTED row exactly as
+    # the vanished-workspace refusal does: a refused work order is the only
+    # new fact, never a journal row for a stint that never started.
+    if task_file.is_symlink():
+        raise ThreadError(
+            "the workspace's TASK.md work order is a symbolic link — the "
+            "engine never writes through a link, dangling or not, because "
+            "the write would land wherever the link points: an arbitrary "
+            "path outside the workspace and outside the jail the child "
+            "itself is held to",
+            thread_id=thread.id,
+            workspace=str(workspace),
+            path=str(task_file),
+        )
+    if task_file.exists():
+        return task_file
+    body = (
+        f"# Task: {thread.title}\n"
+        "\n"
+        f"The work order of thread {thread.id}: the objective its record "
+        "carries, verbatim.\n"
+    )
+    # O_EXCL so a hostile actor cannot pre-plant a link (or a file) at the
+    # unique temp name and have the engine write through it; O_NOFOLLOW so
+    # the open itself refuses a link at the final component. Both are
+    # belt to the replace: the rename moves the temp over the target's own
+    # directory entry and never traverses a destination link.
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    tmp = task_file.with_name(f"{task_file.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    payload = body.encode("utf-8")
+    created = False
+    try:
+        fd = os.open(tmp, flags)
+        # From here the temp file is this writer's own: only the paths past
+        # a successful open may clean it up, never a refusal that found
+        # something already planted at the unique name.
+        created = True
+        try:
+            handle = os.fdopen(fd, "wb")
+        except OSError:
+            # fdopen failed before taking ownership: the descriptor is
+            # still ours to close, not leaked for the GC to find.
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(payload)
+        os.replace(tmp, task_file)
+    except OSError as exc:
+        if created:
+            # Best-effort residue cleanup; a failed write must not leave a
+            # temp file the next manifest capture counts as content.
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+        raise ThreadError(
+            "the workspace cannot hold the TASK.md work order the segment's "
+            "brief points at — refusing rather than spawn a child told to "
+            "read a file that cannot exist",
+            thread_id=thread.id,
+            workspace=str(workspace),
+            error=str(exc),
+        ) from exc
+    return task_file
+
+
 class ThreadEngine:
     """The lifecycle: create, run a segment, swap, list, show.
 
@@ -924,6 +1052,12 @@ class ThreadEngine:
 
         segment_id = uuid.uuid4().hex
         workspace = Path(thread.workspace)
+        # The work order exists before the vendor reads it (#414): the
+        # binding's one-shot brief points the child at TASK.md, so the file
+        # must exist before the spawn. Written BEFORE the manifest capture
+        # below, so the engine's own write is part of the baseline the stint
+        # starts from — never drift an interrupted close could name.
+        _write_task_file(thread, workspace)
         launch_request = HarnessLaunchRequest(
             harness_name=harness_name,
             workspace=workspace,

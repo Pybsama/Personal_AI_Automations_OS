@@ -31,7 +31,7 @@ off `PermissionMode` (AUTO/ASK/SUPERVISED/LOCKDOWN/SAFE/HIGH_RISK,
 `src/paa/core/types.py:532`, `_MODE_GRANTS` beneath it); the
 mediated recorder/coder surface keys off its own lowercase modes
 (ask/accept_edits/plan/bypass, `POLICY_MODES` in
-`src/paa/recorder/core.py:91`). A profile that named only one taxonomy
+`src/paa/recorder/core.py:92:91`). A profile that named only one taxonomy
 would leave the mediated surface profile-blind. Both taxonomies get a
 mapping, and the second is mirrored by a test
 (`test_recorder_modes_mirror_policy_modes`), never by an import — the
@@ -117,7 +117,7 @@ table at `src/paa/ledger/profiles.py:125`.
 
    | door | enforcement | wire/exit |
    |---|---|---|
-   | task submission | terminal `POLICY_BLOCKED`, discriminator `profile-admission`, before any planner/model call (`src/paa/agents/orchestrator.py:546`) | terminal lineage BLOCKED |
+   | task submission | terminal `POLICY_BLOCKED`, discriminator `profile-admission`, before any planner/model call (`src/paa/agents/orchestrator.py:500`) | terminal lineage BLOCKED |
    | facade capabilities | the profile leg of the grant intersection, ceiling ∅ (`src/paa/pipelines/base.py:308`) → `require()` fails | −32006 |
    | MCP tool calls | `_policy_ceiling` profile arm (`src/paa/mcp/server.py:876`) → the existing ceiling-difference branch | −32002 (the operator's posture refused the call — the honest code there; −32006 would tell a pipeline author their manifest was wrong when it was the profile) |
    | `paa record run` | the wrap door refuses (`src/paa/cli/record.py:230`): mediating a harness is agent execution | exit 1 |
@@ -134,8 +134,8 @@ table at `src/paa/ledger/profiles.py:125`.
    (`deterministic_rule` | `human_gate`), `action`, `target` (with the
    plan digest, content-addressing the decision's subject) always, and
    `profile` / `profile_digest` / `profile_version` iff a profile is
-   configured on the run (`src/paa/pipelines/builtin.py:82`,
-   `:96`). Absent keys mean "no profile", so old events replay
+   configured on the run (`src/paa/pipelines/builtin.py:84`,
+   `:185`). Absent keys mean "no profile", so old events replay
    identically (the fold reads only `decision`/`reason`). The `v: 1`
    stamp reconciles the MCP payload (which already carried it) with the
    builtin emitters (which did not) — ADR-0046's rule, now uniform. The

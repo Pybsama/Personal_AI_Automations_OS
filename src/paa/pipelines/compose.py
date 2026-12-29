@@ -78,7 +78,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from paa.agents.base import AgentContext, AgentMessage, MessageType
+from paa.agents.base import AgentContext, AgentMessage, AgentResult, MessageType
 from paa.core.errors import BudgetExceededError, PaaError, RecursionGuardError
 from paa.core.types import (
     AgentRole,
@@ -919,6 +919,30 @@ class CompositionHost:
 
     def stage_question(self, questions: list[Any], role: AgentRole) -> Any:
         return None
+
+    async def mediate_delegation(
+        self,
+        *,
+        sender: str,
+        target: str,
+        intent: MessageType,
+        payload: dict[str, Any],
+        ctx: AgentContext,
+    ) -> AgentResult[Any]:
+        """A composition run delegates to no agents: its one door is ``sub_run``.
+
+        The :class:`~paa.pipelines.builtin.PipelineHost` protocol grew this
+        member for the built-in's step-agent routing (issue #403), and this
+        host refuses it the way it refuses every task-lineage service: a
+        composition is a pipeline lineage whose workers run as host-minted
+        runners, never as agent-to-agent delegations — a second door here
+        would bypass the runner table's selection and budgeting.
+        """
+        raise PaaError(
+            "a composition run delegates to no agents; its only door is sub_run",
+            actual=self._name,
+            target=target,
+        )
 
 
 def default_host_runners(registry: PipelineRegistry) -> dict[str, ChildRunner]:
