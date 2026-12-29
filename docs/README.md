@@ -52,7 +52,7 @@ Primary entry points:
 * `paa memory <subcommand>` — facts/search/signals/drain/world-model (`cli/main.py:1622`)
 * `paa observe -- <cmd>` — run any CLI under observation, leave the T1 evidence bundle (`src/paa/cli/observe.py:136`)
 * `paa record run -- <cmd>` — the flight recorder: the harness under the evidence boundary, tool calls through the MCP policy proxy, the attested bundle at close (`src/paa/cli/record.py:83`)
-* `paa record verify <run-dir>` — the flight record's own chain: schema, sequence, every link (`src/paa/cli/record.py:538`)
+* `paa record verify <run-dir>` — the flight record's own chain: schema, sequence, every link (`src/paa/cli/record.py:534`)
 * `paa attest build` / `paa verify` — the attested change bundle and its offline verifier (H3.1): mandate, diff, commands, tests, approvals, hash chain, Ed25519 signature (`src/paa/cli/attest.py:124`)
 * `paa chat` — the chat surface: TUI, or `--plain` (`src/paa/cli/chat.py:334`)
 * `paa mcp serve` — the stdio MCP server (`src/paa/cli/mcp.py:152`)

@@ -36,6 +36,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   `allow_weak_isolation=True` on the Python doors — taken with a structured
   `*.weak_isolation_opt_in` warning. The Loop Console's install door and the unattended doors
   (`paa serve`, `paa acp`, `paa mcp`) carry no opt-in and refuse (#313).
+- `build_child_env` — the one place every sandbox backend builds a child's environment — now
+  refuses a `SandboxSpec.env` key it does not own instead of letting it overwrite the sandbox's
+  value: a `RESERVED_CHILD_ENV` name in any case (`PATH`, `HOME`, the temp and loader variables,
+  `PYTHONPATH`/`PYTHONHOME`/`PYTHONSTARTUP`, and now `PYTHONUSERBASE`, which relocates the user
+  site directory for a non-venv child interpreter), and any name that is not a portable
+  identifier — blank, padded, or carrying `=` (`{"PATH=": v}` is `PATH=v` to the Docker `--env`
+  channel, which splits at the first `=` and keeps the last duplicate). The refusal is a
+  `SandboxError` naming the keys, never their values. `paa observe --env` and `paa record run
+  --env` decide with the same predicate and refuse such a key at the door as a usage error (#338).
 
 - The gVisor runtime for sandbox workers (`runsc`) no longer sets `--host-uds=all`. If you copied
   `deploy/docker/daemon.json`, remove that argument from `/etc/docker/daemon.json` and restart

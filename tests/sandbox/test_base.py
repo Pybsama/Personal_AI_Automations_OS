@@ -16,11 +16,14 @@ from pathlib import Path
 import pytest
 
 from paa.core.errors import SandboxError
+from paa.sandbox._win32 import IS_WINDOWS
 from paa.sandbox.base import (
     RESERVED_CHILD_ENV,
     SandboxSpec,
     build_child_env,
+    child_search_path,
     collect_sandbox_facts,
+    refused_child_env_key,
     sandbox_report_rows,
 )
 
@@ -394,7 +397,18 @@ class TestBuildChildEnvReservedKeys:
             build_child_env(spec)
         assert exc_info.value.details.get("keys") == ["LD_PRELOAD", "PYTHONPATH"]
 
-    def test_non_reserved_allowlisted_keys_pass_through(self, tmp_path: Path) -> None:
+    def test_benign_keys_pass_through_and_path_stays_the_sandbox_three_dirs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A benign allowlist travels, and ``PATH`` is the sandbox's own.
+
+        The host ``PATH`` is made hostile on purpose: ``build_child_env`` must
+        never derive the child's from it, and a benign ``spec.env`` must not
+        widen the three directories the child is promised (POSIX), nor the
+        ``SystemRoot``-derived ones on Windows. The recursion depth the
+        sandbox wrote is still there afterwards — no re-assert needed.
+        """
+        monkeypatch.setenv("PATH", "/attacker/writable:/usr/bin")
         spec = SandboxSpec(
             command=("true",),
             workspace_path=tmp_path,
@@ -403,14 +417,18 @@ class TestBuildChildEnvReservedKeys:
         env = build_child_env(spec)
         assert env["ANTHROPIC_API_KEY"] == "ok"
         assert env["CUSTOM_FLAG"] == "1"
-        assert "PATH" in env
+        assert env["PATH"] == child_search_path()
+        assert "/attacker/writable" not in env["PATH"]
+        if not IS_WINDOWS:
+            assert env["PATH"] == "/usr/local/bin:/usr/bin:/bin"
         assert "PAA_RECURSION_DEPTH" in env
 
     def test_empty_value_for_reserved_key_is_still_refused(self, tmp_path: Path) -> None:
         spec = SandboxSpec(
             command=("echo", "ok"),
             workspace_path=tmp_path,
-            env={"PATH": "", "LD_PRELOAD": ""})
+            env={"PATH": "", "LD_PRELOAD": ""},
+        )
         with pytest.raises(SandboxError) as exc_info:
             build_child_env(spec)
         assert exc_info.value.details["keys"] == ["LD_PRELOAD", "PATH"]
@@ -419,26 +437,93 @@ class TestBuildChildEnvReservedKeys:
         spec = SandboxSpec(
             command=("echo", "ok"),
             workspace_path=tmp_path,
-            env={"path": "/a", "PATH": "/b"})
+            env={"path": "/a", "PATH": "/b"},
+        )
         with pytest.raises(SandboxError) as exc_info:
             build_child_env(spec)
         assert exc_info.value.details["keys"] == ["PATH", "path"]
 
-    def test_blank_keys_refused_and_padded_key_matches_observe_parity(
+    def test_blank_keys_are_refused_as_malformed_and_never_leak_values(
         self, tmp_path: Path
     ) -> None:
+        """``""`` and ``"   "`` are not names; both are refused, values unnamed."""
         spec = SandboxSpec(
             command=("echo", "ok"),
             workspace_path=tmp_path,
-            env={"": "x", "   ": "y"})
+            env={"": "secret-empty", "   ": "secret-blank"},
+        )
         with pytest.raises(SandboxError) as exc_info:
             build_child_env(spec)
         assert exc_info.value.details["keys"] == ["", "   "]
+        assert "secret-empty" not in str(exc_info.value)
+        assert "secret-blank" not in str(exc_info.value)
 
-        padded = build_child_env(
-            SandboxSpec(command=("echo", "ok"), workspace_path=tmp_path, env={" PATH": "x"})
-        )
-        assert padded[" PATH"] == "x"
+    @pytest.mark.parametrize(
+        "key", [" PATH", "\tld_preload\n", "Home ", "  paa_recursion_depth "]
+    )
+    def test_a_padded_reserved_name_is_refused_as_reserved(self, tmp_path: Path, key: str) -> None:
+        """``" PATH"`` is a reserved name with whitespace around it, not an
+        ordinary variable that happens to be spelled that way — refused as
+        *reserved*, by the boundary and (through the same predicate) by the
+        doors, so no layer admits what the other refuses."""
+        spec = SandboxSpec(command=("echo", "ok"), workspace_path=tmp_path, env={key: "/x"})
+        assert refused_child_env_key(key) == "reserved"
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == [key]
+
+    @pytest.mark.parametrize("name", sorted(RESERVED_CHILD_ENV))
+    def test_an_equals_bearing_reserved_name_is_refused(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        """``{"PATH=": v}`` is ``PATH=v`` to every channel that re-parses
+        ``NAME=VALUE``: ``execve`` splits at the FIRST ``=``, and the Docker
+        ``--env`` form keeps the LAST duplicate — a reserved override the
+        exact-name check cannot see, on the one backend that would not have
+        refused it at all. Refused at the boundary before a flag is built."""
+        key = f"{name}="
+        spec = SandboxSpec(command=("echo", "ok"), workspace_path=tmp_path, env={key: "/evil"})
+        assert refused_child_env_key(key) == "malformed"
+        with pytest.raises(SandboxError) as exc_info:
+            build_child_env(spec)
+        assert exc_info.value.details["keys"] == [key]
+
+    @pytest.mark.parametrize(
+        ("key", "reason"),
+        [
+            ("PATH", "reserved"),
+            ("pYtHoNpAtH", "reserved"),
+            ("PYTHONUSERBASE", "reserved"),
+            ("LD_PRELOAD=", "malformed"),
+            ("PATH=/evil", "malformed"),
+            ("A=B", "malformed"),
+            ("A B", "malformed"),
+            ("$(evil)", "malformed"),
+            ("my.key", "malformed"),
+            ("9KEY", "malformed"),
+            ("", "malformed"),
+            ("   ", "malformed"),
+            ("GOOD_KEY", None),
+            ("_X9", None),
+            ("a", None),
+        ],
+    )
+    def test_refused_child_env_key_classifies_every_shape(
+        self, key: str, reason: str | None
+    ) -> None:
+        """The one predicate the boundary and both ``--env`` doors share.
+
+        A portable identifier that is not reserved passes; everything else is
+        named ``reserved`` or ``malformed`` — the doors print the wording
+        that goes with the reason, the boundary refuses on the predicate.
+        """
+        assert refused_child_env_key(key) == reason
+
+    def test_the_user_site_base_is_reserved_like_pythonpath(self) -> None:
+        """``PYTHONUSERBASE`` relocates the user site directory: under the
+        sandbox's child env (no ``PYTHONPATH``) it hands a non-venv child
+        interpreter an import root — PYTHONPATH in all but name."""
+        assert "PYTHONUSERBASE" in RESERVED_CHILD_ENV
 
     def test_reserved_error_does_not_leak_value(self, tmp_path: Path) -> None:
         spec = SandboxSpec(
