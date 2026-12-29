@@ -60,10 +60,10 @@ No tracked files were modified during this audit.
 | Capability | Status | Evidence and conclusion |
 |---|---|---|
 | Built-in task lifecycle | **Working** | `src/paa/agents/orchestrator.py:803` hosts the run; since P1.2 the strategy is `BuiltinPlanExecuteCritique` (`src/paa/pipelines/builtin.py:1064-1476`) over the frozen facade — hydrate → plan → policy → execute/critique/retry → commit. |
-| Runtime composition | **Working** | `src/paa/runtime.py:549-2216` wires the built-in runtime; since the 2026-11-28 round, the core runtime selects pipelines itself (`Runtime.submit(pipeline=...)`, `src/paa/runtime.py:735`) and `builtin.manager` composes registered workers through the shared host-runner table (`src/paa/pipelines/compose.py:948`). |
+| Runtime composition | **Working** | `src/paa/runtime.py:549-2223` wires the built-in runtime; since the 2026-11-28 round, the core runtime selects pipelines itself (`Runtime.submit(pipeline=...)`, `src/paa/runtime.py:735`) and `builtin.manager` composes registered workers through the shared host-runner table (`src/paa/pipelines/compose.py:948`). |
 | Planner/worker/policy/critic chain | **Working** | `src/paa/pipelines/builtin.py:1064-1476`; tests in `tests/agents/test_orchestrator.py:121-1388` cover ordering, policy blocking, retry, gates, and resumed steps. |
 | Deterministic permissions and risk checks | **Working** | `src/paa/agents/policy.py:123-184`; policy is model-independent and covers permissions, lockdown/network, irreversible operations, protected paths, operator rules, and anti-goals. |
-| Worker sandbox and validation | **Working on the built-in path** | `src/paa/runtime.py:2077-2089` composes `CriticValidatorAdapter`, `DeterministicValidationEngine`, sandbox, and `WorkerCell`. |
+| Worker sandbox and validation | **Working on the built-in path** | `src/paa/runtime.py:2084-2096` composes `CriticValidatorAdapter`, `DeterministicValidationEngine`, sandbox, and `WorkerCell`. |
 | Append-only ledger | **Working** | `src/paa/ledger/store.py:102-166` performs idempotency, state versioning, hash chaining, event insertion, and head projection atomically. |
 | Replay and recovery | **Working for ledger-aware orchestrator tasks** | `src/paa/ledger/recovery.py:1068-1124` and `src/paa/ledger/recovery.py:1142-1342`; `tests/ledger/test_recovery.py:71-431` covers recovery, idempotence, gates, drift rollback, and process death. |
 | Delegation/recursion protection | **Working** | `src/paa/agents/base.py` and orchestrator delegation mediation around `src/paa/agents/orchestrator.py:587`. |

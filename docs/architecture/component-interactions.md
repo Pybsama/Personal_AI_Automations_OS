@@ -225,10 +225,10 @@ paa agent "prompt" (cli/coder.py:44)
   step's declared `subtasks` each ride that door before the step's own sandbox
   command (`agents/reasoning.py:699`, issue #402).
 - **Storage substrates degrade, never raise:** `_try_vector/_try_graph/_try_queue`
-  catch all exceptions and return `None` with a warning (`runtime.py:1753-1776`).
+  catch all exceptions and return `None` with a warning (`runtime.py:1760-1783`).
 - **Sandbox probe is bounded at 40s:** `_acquire_sandbox` uses
   `asyncio.wait_for(..., timeout=_SANDBOX_PROBE_BOUND_SECONDS)` then falls
-  back to subprocess (`runtime.py:2057`).
+  back to subprocess (`runtime.py:2064`).
 - **API is an edge layer only:** `create_app` parses/validates and delegates to
   `Runtime`; it holds no application state and makes no model calls
   (`api/app.py:60`).

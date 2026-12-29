@@ -34,12 +34,14 @@ Programmatic: `Runtime.build()` (`src/paa/runtime.py:1463`):
 4. Model router built (or a `model_adapter` injected); `RouterModelAdapter`
    wraps it.
 5. Optional backends: `_try_vector`, `_try_graph`, `_try_queue` — degrade, never
-   raise (`runtime.py:1753-1776`).
+   raise (`runtime.py:1760-1783`).
 6. `_build_agents()` constructs planner, policy, worker, critic, context
-   builders, router (`runtime.py:2119`).
-7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:2057`).
+   builders, router (`runtime.py:2126`).
+7. `_acquire_sandbox()` — 40s bounded probe, falls back to subprocess (`runtime.py:2064`).
+9. The coding specialist's tool_calls executor is bound once the runtime
 8. `ChiefOrchestrator` assembled with all collaborators (`runtime.py:1686`).
-9. `boot_recovery()` runs `RecoveryEngine.boot_sweep()` before accepting work
+   exists (`runtime.py:1734`).
+10. `boot_recovery()` runs `RecoveryEngine.boot_sweep()` before accepting work
    (`runtime.py:1379`).
 
 CLI one-shot commands build a `Runtime`, do one thing, print, and close

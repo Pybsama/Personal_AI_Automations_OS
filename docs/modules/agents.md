@@ -114,6 +114,7 @@ before each execution step (`builtin.py:1335`). Both use
 | `ChiefOrchestrator.submit(request)` | `TaskRequest` | `CorrelationId` | writes `TASK_REQUESTED`/`TASK_QUEUED`; enqueues |
 | `ChiefOrchestrator.run(cid)` | correlation id | `TaskOutcome` | writes phase events; may run sandbox |
 | `Agent.run(message, ctx)` | `AgentMessage`, `AgentContext` | `AgentResult` | permission check; token spend |
+| `CodingSpecialist.handle(message, ctx)` | delegation {goal} | `AgentResult` {text, tool_calls, tool_results} | executes proposed calls through the coder gate order |
 | `PolicyRiskAgent.handle(message, ctx)` | plan + goal | `PolicyVerdict` dict | reads DB rules + vectors |
 | `WorkerCell.handle(message, ctx)` | step (+ `context_packet`) | `AgentResult` {patch, stdout} | runs sandboxed process |
 | `WorkerCell.handle(message, ctx)` | step (may declare `subtasks`) | `AgentResult` {patch, stdout} | runs sandboxed process; produces the declared delegations through the mediator |
@@ -130,11 +131,11 @@ before each execution step (`builtin.py:1335`). Both use
 | `RouterModelAdapter` | wraps `EscalatingModelRouter` | Bridge `ModelLike` → router | `src/paa/runtime.py:179` |
 | `PolicyRiskAgent` → `Database` | `fetch_all(hot_serving_policy_rules)` | Operator rules | `policy.py:273` |
 | `Context builders` → `Database`/vector/graph | fetch facts/semantic/graph | Build context packet | `context_agents.py:177`, `:277`, `:426` |
-| `Runtime.build` | constructs all agents | Composition root | `runtime.py:2119` |
+| `Runtime.build` | constructs all agents | Composition root | `runtime.py:2126` |
 
 ## Runtime behavior
 
-- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:2119`).
+- Initialized by `Runtime.build()` → `_build_agents()` (`runtime.py:2126`).
 - Each `Agent.run()` is async, applies cross-cutting guarantees, returns
   `AgentResult`.
 - Delegation is mediated, non-blocking at topology level (DAG wait graph).
@@ -163,7 +164,8 @@ before each execution step (`builtin.py:1335`). Both use
 
 ## Known gaps
 
-- `src/paa/agents/specialists/` is an empty package (`AGENTS.md:146`).
+- `src/paa/agents/specialists/` ships the `coding` pilot specialist (`AGENTS.md:330`),
+  whose tool_calls are bound to an executor by `Runtime.build` (issue #410).
 - Router is optional; when absent, `_classify()` heuristic picks modality
   (`src/paa/agents/orchestrator.py:418`).
 - Deterministic planner fallback is crude (splits on conjunctions).

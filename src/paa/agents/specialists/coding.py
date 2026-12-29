@@ -11,6 +11,23 @@ through the shared coder loop (:class:`~paa.coder.pipeline.CoderLoopFacade` +
 unexecuted single-turn proposal. Permission policy, confirmation (fail-closed
 by default), hooks, and ledger journaling (``CallJournal`` +
 ``LedgerToolJournal``) all ride the single shared facade seam.
+
+**Proposals meet an executor (issue #410, carried through the loop).** A
+turn that carries ``tool_calls`` is never handed back as a proposal: the
+loop executes each call — permission (deny wins, PLAN refuses every mutating
+tool) → the confirm leg on ASK → ``tool.run`` — or refuses it by name, and
+the per-call outcomes fold into the ``AgentResult`` as ``tool_results``
+(``executed`` / ``denied`` / ``failed``, each with the call's result or
+refusal), so the delegating caller sees what the specialist could and could
+not do. A host may inject its own gate object (``permissions``, which the
+facade clamps to the mutating floor); otherwise the gate is built per
+delegation from the delegation's permission mode. A specialist that can
+produce no tool catalogue refuses a proposing turn by name (``no_executor``)
+rather than returning proposals nobody runs — the failure is loud precisely
+because the pre-#410 contract let a proposal look like work. Routing, guards
+and the rollback emit are unchanged; the ADR's own cost list is one enum
+member, one registration, one package, one emit site, and the 50-task routing
+test.
 """
 
 from __future__ import annotations
@@ -29,13 +46,14 @@ from paa.coder.agent import MUTATING_RUNTIME_TOOLS
 from paa.coder.hooks import HookRegistry
 from paa.coder.journal import LedgerToolJournal
 from paa.coder.loop import ConfirmCallback, ModelTurn, Tool, ToolCall
-from paa.coder.model_adapter import turn_schema
+from paa.coder.model_adapter import _as_object, turn_schema
 from paa.coder.permissions import DEFAULT_MUTATING_TOOLS, ToolPermissionPolicy
 from paa.coder.permissions import PermissionMode as CoderPermissionMode
 from paa.coder.pipeline import CoderLoopFacade, CoderToolLoopPipeline
 from paa.coder.runtime_tools import READ_ONLY_TOOLS
 from paa.coder.session import Session
 from paa.coder.workspace import Workspace
+from paa.core.errors import PaaError
 from paa.core.types import AgentRole, PermissionMode
 from paa.pipelines.base import PipelineTask
 from paa.pipelines.journal import CallJournal
@@ -151,8 +169,12 @@ class _ModelLikeToolAdapter:
                 name = entry.get("name")
                 if not isinstance(name, str) or not name:
                     continue
-                args = entry.get("arguments")
-                arguments = dict(args) if isinstance(args, dict) else {}
+                # Decoded before the gate (issue #410): a provider that
+                # string-ifies ``arguments`` would otherwise hand the policy
+                # an empty dict, and every argument-pattern rule would
+                # silently stop matching — the same coercion the seam
+                # adapter applies.
+                arguments = _as_object(entry.get("arguments"))
                 call_id = entry.get("call_id")
                 if not isinstance(call_id, str) or not call_id:
                     call_id = f"step{self._step}-call{idx}"
@@ -166,9 +188,18 @@ class CodingSpecialist(Agent):
     """A leaf coding specialist executing via ``CoderLoopFacade`` + ``CoderToolLoopPipeline``.
 
     ``model`` is optional: with no model the specialist still answers
-    deterministically from the delegation payload. With a model, it runs the
-    shared coder loop under the caller's routing context and permission mode,
-    defaulting confirmation to fail-closed (``_deny_confirm``).
+    deterministically from the delegation payload (an empty packet — no
+    ``goal`` key — is a valid input and returns an empty-goal result rather
+    than raising). With a model, it runs the shared coder loop under the
+    caller's routing context and permission mode, defaulting confirmation to
+    fail-closed (``_deny_confirm``); ``ModelTurn.tokens`` is always 0 on
+    this seam, so runs are bounded by ``max_steps``, never ``max_tokens``.
+    A turn carrying ``tool_calls`` either meets an executor — a tool
+    catalogue (``tools`` or a runtime-bound factory) plus the gate, the
+    coder's own collaborators — and runs each call through permission →
+    confirm → execute with the outcomes in ``tool_results``, or — with no
+    catalogue to draw on — is refused by name (``no_executor``) so a
+    proposal is never mistaken for work.
     """
 
     role: AgentRole = AgentRole.CODING_SPECIALIST
@@ -182,6 +213,7 @@ class CodingSpecialist(Agent):
         ledger: Any = None,
         orchestrator: Any = None,
         tools: Mapping[str, Tool] | None = None,
+        permissions: ToolPermissionPolicy | None = None,
         tools_factory: Callable[[Path | None], dict[str, Tool]] | None = None,
         workspace: Path | None = None,
         permission_mode: CoderPermissionMode | None = None,
@@ -198,12 +230,33 @@ class CodingSpecialist(Agent):
         self._tools_factory = tools_factory
         self._workspace_path = workspace
         self._permission_mode = permission_mode
+        # The host's own gate (issue #410), injected exactly like the model
+        # and never constructed here: when given it is the policy every
+        # call is evaluated by — the facade clamps it in place to the
+        # mutating floor — and ``permission_mode`` is not consulted. ``None``
+        # is the runtime's own posture: the gate is built per delegation from
+        # the delegation's permission mode.
+        self._permissions = permissions
         self._confirm = confirm
         self._hooks = hooks
         self._max_steps = max(1, max_steps)
         self._transcript_dir = transcript_dir
         self._blob_store = blob_store
         self._model_router = model_router
+
+    @property
+    def executor_wired(self) -> bool:
+        """Whether a tool catalogue can be produced (issue #410's wiring fact).
+
+        The executor is a catalogue the loop can draw on: a dict injected at
+        construction, or the runtime-bound factory ``bind_runtime`` attaches
+        once the ``Runtime`` exists. A specialist with neither refuses a
+        proposing turn by name (``no_executor``, see :meth:`handle`) rather
+        than returning proposals nobody runs; the gate itself is never the
+        missing piece — it is built per delegation, or injected as
+        ``permissions``.
+        """
+        return self._tools is not None or self._tools_factory is not None
 
     def bind_runtime(
         self,
@@ -297,7 +350,7 @@ class CodingSpecialist(Agent):
             if ledger is not None
             else None
         )
-        policy = ToolPermissionPolicy(
+        policy = self._permissions or ToolPermissionPolicy(
             mode=coder_mode,
             allow=[*READ_ONLY_TOOLS],
             mutating_tools=(*DEFAULT_MUTATING_TOOLS, *MUTATING_RUNTIME_TOOLS),
@@ -333,7 +386,42 @@ class CodingSpecialist(Agent):
         else:
             text = default_text
 
+        # Issue #410's named refusal: a turn that proposed calls while no
+        # catalogue could be produced (no injected tools, no factory, or a
+        # factory that came back empty) is refused by name, naming the calls
+        # it declined to run — the loop's one step above answered each with
+        # its own ``no such tool``, but a proposal returned as a plain
+        # failed run would read like work that was attempted; this reads as
+        # the wiring gap it is. A text-only turn from the same specialist
+        # is still the pre-#410 shape: nothing was proposed, nothing to run.
+        if not tools and adapter.proposed_calls:
+            log.warning(
+                "coding_specialist.no_executor",
+                goal=goal,
+                proposed=len(adapter.proposed_calls),
+            )
+            return AgentResult.failure(
+                PaaError(
+                    "the coding specialist has no tool executor wired — refusing "
+                    "to return tool_calls nobody runs",
+                    reason="no_executor",
+                    tools=[str(c.get("name")) for c in adapter.proposed_calls],
+                )
+            )
+
         metrics = dict(pipeline_result.metrics)
+        # The per-call outcomes (#410) are the loop's own record of what it
+        # did with each call — executed, denied or failed, with the result
+        # or refusal the model would have read back — so the delegating
+        # caller sees what the specialist could and could not do. Absent
+        # when nothing was called: a text-only turn has no tool results.
+        outcomes = list(facade.outcomes)
+        log.info(
+            "coding_specialist.tool_calls_executed",
+            goal=goal,
+            proposed=len(adapter.proposed_calls),
+            executed=sum(1 for o in outcomes if o["outcome"] == "executed"),
+        )
         return AgentResult.success(
             {
                 "agent": self.name,
@@ -350,5 +438,7 @@ class CodingSpecialist(Agent):
                 "artifacts": [
                     {"kind": a.kind, "sha256": a.sha256} for a in pipeline_result.artifacts
                 ],
+                **({"tool_results": outcomes} if outcomes else {}),
             }
         )
+

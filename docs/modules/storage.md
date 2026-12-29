@@ -85,7 +85,7 @@ DEGRADED/SHEDDING; 11 `StreamName`s; `ORCHESTRATOR_CORE` is control plane.
 
 - Optional backends constructed in `Runtime._try_vector/_try_graph/_try_queue`
   — catch `Exception`, return `None`/fallback, log warning (`runtime.py:1652`).
-- `_acquire_sandbox` 40s bounded probe → subprocess fallback (`runtime.py:1920`).
+- `_acquire_sandbox` 40s bounded probe → subprocess fallback (`runtime.py:2065`).
 - `Database` is single-writer; WAL allows concurrent readers.
 
 ## Failure behavior

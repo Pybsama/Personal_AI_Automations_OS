@@ -1726,6 +1726,13 @@ class Runtime:
                 specialist_registry=specialist_registry,
                 usage_recorder=usage_recorder,
             )
+            # The coding specialist's executor is bound here, late (#410's
+            # construction-order cycle, resolved by #305's binding): the
+            # catalogue cannot exist at ``_build_agents`` time — its tools
+            # reach ``rt.submit`` / ``rt.run`` and the live ledger, i.e.
+            # this runtime the orchestrator was built around — so
+            # ``_bind_coding_specialist`` hands the specialist the runtime's
+            # tools factory once the runtime exists.
             _bind_coding_specialist(runtime)
             if run_recovery:
                 await runtime.boot_recovery()
