@@ -92,11 +92,11 @@ _LOG_READ_CHUNK_BYTES = 65536
 _IMAGE_PRESENCE_TTL_SECONDS = 60.0
 
 #: How long a :meth:`DockerSandbox.healthcheck` answer is reused before the
-#: daemon is probed again. Positive answers match
-#: :data:`_IMAGE_PRESENCE_TTL_SECONDS`; negative answers expire sooner so a
-#: transient socket blip at boot recovers without pinning the backend offline
-#: for the process lifetime.
-_HEALTHCHECK_TTL_SECONDS = 60.0
+#: daemon is probed again. A positive answer folds in the image-presence
+#: probe's answer, so it keeps that TTL (:data:`_IMAGE_PRESENCE_TTL_SECONDS`);
+#: negative answers expire sooner so a transient socket blip at boot recovers
+#: without pinning the backend offline for the process lifetime.
+_HEALTHCHECK_TTL_SECONDS = _IMAGE_PRESENCE_TTL_SECONDS
 _HEALTHCHECK_NEGATIVE_TTL_SECONDS = 10.0
 
 #: Matches the ledger's ``allocated_worker_image`` default so the recorded

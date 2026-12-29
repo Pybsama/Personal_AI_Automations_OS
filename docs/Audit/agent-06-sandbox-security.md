@@ -244,13 +244,13 @@ Tests inspected (see §Tests inspected): tests/sandbox/ (9 files + conftest, 4,4
 - Confidence: confirmed
 - Category: robustness
 - Component: paa.sandbox.docker_backend
-- Location: src/paa/sandbox/docker_backend.py:249-251, 570–573 (`_healthy` cached forever), 668–669 (`_runtime_available` cached once probed)
+- Location: src/paa/sandbox/docker_backend.py:305, 307 (`_healthy` and its stamp), 686–710 (cached under a monotonic TTL since PR #525 / issue #341: 60 s positive, 10 s negative), 805–849 (`_runtime_available` cached once determinate — still open)
 - Trigger: operator registers/unregisters runsc or restarts the daemon while the runtime process is up.
-- Expected: TTL-based re-probe (the image-presence check already uses a TTL, 534–560 — the asymmetry is visible in the same file).
+- Expected: TTL-based re-probe (the image-presence check already uses a TTL, 634–661 — the asymmetry is visible in the same file).
 - Actual: stale states; the failure surfaces as a verbatim daemon error on the next run (honest, but late).
 - Impact: minor; diagnostic staleness, not a containment claim (the run path re-fails loudly).
 - Recommended fix: reuse the image-presence TTL pattern for the runtime probe.
-- Missing test: a TTL-expiry test mirroring `test_the_image_presence_check_is_cached` (test_docker_backend.py:453).
+- Missing test: a TTL-expiry test mirroring `test_the_image_presence_check_is_cached` (test_docker_backend.py:460) — written for `healthcheck` (`test_healthcheck_caches_negative_then_recovers_after_ttl`, test_docker_backend.py:2294), not for the runtime probe.
 
 ## Tests inspected
 

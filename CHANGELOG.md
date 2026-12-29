@@ -37,6 +37,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 - `paa record run` looks a bare harness name up on your `PATH` when the sandbox cannot find it
   (process-isolation backend only), and a command missing from the sandbox `PATH` now says so
   instead of only "failed to start sandboxed session process" (#133).
+- The Docker sandbox backend no longer pins its first `healthcheck()` answer for the process
+  lifetime: a refusal is cached for 10 s and a clean answer for 60 s (both stamped when the probe
+  answers), so a daemon socket blip at boot no longer selects the process backend for a whole
+  `auto` session nor makes every later `run()` raise "docker backend is not available" while
+  Docker is fine (#341).
 
 ### Removed
 

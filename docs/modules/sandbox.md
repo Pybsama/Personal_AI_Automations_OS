@@ -260,8 +260,11 @@ enforcement (ADR-0009); heartbeat liveness with miss tolerance
 - Job Object creation failure → degrades to watchdog, never takes down the run
   (`subprocess_backend.py`).
 - Process start failure → `SandboxError`.
-- Docker/WSL unavailable → `healthcheck()` returns `False` (cached), never
-  raises; `run()` raises `SandboxError` if unavailable.
+- Docker/WSL unavailable → `healthcheck()` returns `False`, never raises; the
+  Docker answer is cached under a monotonic TTL (60 s positive, 10 s
+  negative, stamped when the probe answers — `docker_backend.py:686`), so a
+  daemon blip at boot does not pin the backend offline; `run()` raises
+  `SandboxError` if unavailable.
 - Container start overran the grace → `killed_reason="start_timeout"` and
   `timed_out=False`: the container is killed and the run is **not** a work
   timeout (ADR-0031).
