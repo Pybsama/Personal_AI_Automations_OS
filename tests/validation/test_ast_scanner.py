@@ -981,3 +981,99 @@ def test_os_process_spawning_module_alias_is_denied() -> None:
     assert findings
     assert any(f.severity is Severity.CRITICAL for f in findings)
     assert any("os.posix_spawn" in f.message for f in findings)
+
+
+#: Every process-spawning attribute ``os`` has documented, on any platform:
+#: the eight ``exec*``, the eight ``spawn*`` plus ``spawnv_passfds``, the two
+#: ``posix_spawn*`` calls, ``startfile``, ``system`` and the ``fork`` pair.
+#: Pinned statically because a host that lacks one of them (``startfile``
+#: is Windows/macOS-only, ``spawnv_passfds`` needs a recent glibc) must still
+#: refuse it, and the host's own ``dir(os)`` cannot name what the host lacks.
+_EVERY_OS_PROCESS_SPAWNER: tuple[str, ...] = (
+    *(
+        f"{prefix}{suffix}"
+        for prefix in ("exec", "spawn")
+        for suffix in ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
+    ),
+    "spawnv_passfds",
+    "posix_spawn",
+    "posix_spawnp",
+    "startfile",
+    "system",
+    "fork",
+    "forkpty",
+)
+
+_OS_SPAWNER_PREFIXES: tuple[str, ...] = (
+    "exec",
+    "spawn",
+    "posix_spawn",
+    "fork",
+    "system",
+    "startfile",
+)
+
+
+def test_every_documented_os_spawner_is_in_the_default_policy() -> None:
+    """No ``os`` process spawner Python has documented is unlisted (#339)."""
+    listed = ast_scanner_module._DEFAULT_DENIED_ATTRIBUTES
+
+    missing = sorted(
+        f"os.{name}" for name in _EVERY_OS_PROCESS_SPAWNER if f"os.{name}" not in listed
+    )
+    assert not missing, f"unlisted os process spawners: {missing}"
+
+
+def test_every_os_spawner_the_interpreter_exposes_is_denied() -> None:
+    """The interpreter's own ``os`` surface, enumerated live.
+
+    A spawner this build exposes and the policy does not name is a hole,
+    and this fails the day a new one ships: a variant cannot slip in
+    unlisted, whichever names a hand-written list happens to carry.
+    """
+    import os
+
+    surface = sorted(
+        name for name in dir(os) if name.startswith(_OS_SPAWNER_PREFIXES)
+    )
+    # The enumeration must find the known family at all, or the empty
+    # intersection below would pass for the wrong reason.
+    assert {"system", "execv", "spawnv", "posix_spawn"} <= set(surface)
+    unlisted = [
+        name
+        for name in surface
+        if f"os.{name}" not in ast_scanner_module._DEFAULT_DENIED_ATTRIBUTES
+    ]
+    assert not unlisted, f"os spawners this interpreter exposes but the policy omits: {unlisted}"
+
+
+@pytest.mark.parametrize("func", _EVERY_OS_PROCESS_SPAWNER)
+def test_every_os_spawner_direct_call_is_denied(func: str) -> None:
+    """A direct call to any documented ``os`` spawner is a CRITICAL denial."""
+    source = f"import os\nos.{func}('/bin/sh')\n"
+
+    findings = AstSecurityScanner().scan(source)
+
+    denied = [f for f in findings if f.rule == "denied_call"]
+    assert denied, f"os.{func} is not denied: {[f.rule for f in findings]}"
+    assert denied[0].severity is Severity.CRITICAL
+    assert f"os.{func}" in denied[0].message
+
+
+def test_posixsubprocess_fork_exec_is_denied_in_every_form() -> None:
+    """``_posixsubprocess.fork_exec`` is the C entry point ``subprocess.Popen``
+    itself calls: denying ``subprocess`` and leaving it reachable is the
+    same spawn by another door (#339)."""
+    scanner = AstSecurityScanner()
+    direct = scanner.scan(
+        "import _posixsubprocess\n_posixsubprocess.fork_exec(['sh'], ['sh'], True)\n"
+    )
+    aliased = scanner.scan(
+        "from _posixsubprocess import fork_exec as fe\nfe(['sh'], ['sh'], True)\n"
+    )
+
+    assert "_posixsubprocess" in ast_scanner_module._DEFAULT_DENIED_MODULES
+    for findings in (direct, aliased):
+        assert any(f.severity is Severity.CRITICAL for f in findings), [
+            f.rule for f in findings
+        ]

@@ -52,6 +52,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
 
 - `paa tui`: command errors are shown in the error colour without literal `[red]` tags, and a failed
   `drive` now shows its error (#118).
+- The plan-code AST pre-scan denies every `os` process-spawning attribute (`posix_spawn`,
+  `posix_spawnp`, `startfile`, the `lpe`/`vpe` `exec`/`spawn` variants, `spawnv_passfds`), the
+  C-level `_posixsubprocess.fork_exec`, and the `from os import <spawner> as alias` spelling
+  of each; a test enumerates the interpreter's own `os` surface so a new variant cannot
+  ship unlisted (#339).
 
 ### Added
 
