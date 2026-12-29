@@ -253,7 +253,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   (`tests/agents/test_child_terminal_usage_row.py:208`, commit 720c0ea2); the usage feeder is
   production-reachable (commit 961ac406, T-309); and the fold's `_NO_PHASE_CHANGE` claims
   the fifth child member `SUBAGENT_CHILD_USAGE_LATE`
-  (`src/paa/ledger/replay.py:571`, commit 742fd586, task T-311) — a journaled late-usage row
+  (`src/paa/ledger/replay.py:666`, commit 742fd586, task T-311) — a journaled late-usage row
   now folds without the per-row unknown-event warning, pinned by
   `tests/ledger/test_replay_usage_late.py` (3).
 - **Decision (documented):** **reconcile** — the interrupted pure call re-executes exactly
@@ -264,7 +264,7 @@ heartbeat class (11*) is PINNED and recorded here per the wave-0 investigation's
   settle reads it once).
 - **Residual gaps + owners:** the fold-claim half of the original row has landed (commit
   742fd586, task T-311 — `_NO_PHASE_CHANGE` claims `SUBAGENT_CHILD_USAGE_LATE` at
-  `src/paa/ledger/replay.py:571`, pinned by `tests/ledger/test_replay_usage_late.py`); the
+  `src/paa/ledger/replay.py:666`, pinned by `tests/ledger/test_replay_usage_late.py`); the
   register's original NEED for it is retired. What remains is the emission site: no
   production code journals the `SUBAGENT_CHILD_USAGE_LATE` row yet — honestly stated where
   the contract lives (`src/paa/core/types.py:497` names the emission site as the orchestrator

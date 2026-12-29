@@ -78,7 +78,7 @@ the orchestrator, not in the caller):
 
 ## Replay semantics
 
-`apply_event()` on `HUMAN_GATE_CLEARED` (`ledger/replay.py:262`):
+`apply_event()` on `HUMAN_GATE_CLEARED` (`ledger/replay.py:372`):
 - clears `awaiting_reason`;
 - sets phase to `TaskPhase(payload.get("resume_phase", EXECUTING))` — resumes
   where the gate interrupted, defaulting to execution.

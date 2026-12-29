@@ -321,7 +321,7 @@ Builder/verifier split is careful: observed vs asserted rows, blob-backed citati
 - Confidence: confirmed
 - Category: correctness
 - Component: ledger/replay
-- Location: src/paa/ledger/replay.py:262-265 (`TaskPhase(payload.get("resume_phase", ...))` raises `ValueError` on an unknown string), :12–13 (docstring: "it must never raise on an event it does not recognise"), downstream src/paa/ledger/recovery.py:1139-1150 (lineage becomes UNRECOVERABLE)
+- Location: src/paa/ledger/replay.py:378-380 (`TaskPhase(payload.get("resume_phase", ...))` raises `ValueError` on an unknown string), :12–13 (docstring: "it must never raise on an event it does not recognise"), downstream src/paa/ledger/recovery.py:1139-1150 (lineage becomes UNRECOVERABLE)
 - Root cause: One `match` arm constructs an enum from payload data; every other unknown/malformed input is absorbed.
 - Trigger: A corrupt/foreign/hand-edited `HUMAN_GATE_CLEARED` row (or a future writer bug) with `resume_phase: "GARBAGE"`.
 - Expected: The fold records the anomaly and continues (`unknown_events`), per the totality contract.

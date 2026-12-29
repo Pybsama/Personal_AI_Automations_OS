@@ -156,6 +156,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   into memory at once, so a large restore no longer risks running out of memory at the head-rebuild
   step after the ledger had already been restored (#344). A non-positive `batch_size` is now
   refused before the journal, the lock, or any write exists.
+- A step interrupted mid-attempt no longer restarts its attempt numbering when the task is
+  resumed. The next attempt index per step is now folded from the ledger into
+  `TaskProjection.step_attempts`, so the resumed attempt gets a fresh idempotency key instead of
+  colliding with the pre-crash row and being silently suppressed — the loop that re-ran the same
+  attempt on every sweep. A step whose retry budget was already spent fails explicitly on resume,
+  and a replay snapshot written before this change is treated as a cache miss and the lineage is
+  replayed from genesis (#323).
 
 ### Removed
 
