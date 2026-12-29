@@ -198,6 +198,44 @@ class TestRun:
         assert "recall_k" in run.stdout
         assert "session:" not in run.stdout
 
+    @pytest.mark.parametrize(
+        "extra_args,expected_flag",
+        [
+            (["--mode", "bypass"], "--mode"),
+            (["--mode", "ask"], "--mode"),
+            (["--yes"], "--yes"),
+            (["--mode", "bypass", "--yes"], "--mode and --yes are"),
+        ],
+    )
+    def test_mode_and_yes_refuse_on_non_coder_pipeline(
+        self, extra_args: list[str], expected_flag: str
+    ) -> None:
+        """``--mode`` and ``--yes`` are only honoured by ``coder.tool-loop`` (#353)."""
+        run = runner.invoke(
+            app,
+            ["pipeline", "run", "builtin.chat", "--goal", "hi", *extra_args],
+        )
+        assert run.exit_code == 1
+        assert expected_flag in run.stdout
+        assert "coder.tool-loop" in run.stdout
+        assert "session:" not in run.stdout
+
+    def test_coder_tool_loop_accepts_mode_and_yes(self) -> None:
+        """``coder.tool-loop`` still accepts both ``--mode`` and ``--yes``."""
+        run = runner.invoke(
+            app,
+            [
+                "pipeline", "run", "coder.tool-loop",
+                "--goal", "say done and stop",
+                "--mode", "bypass",
+                "--yes",
+                "--set", "max_steps=2",
+            ],
+        )
+        assert run.exit_code == 0
+        assert "correlation:" in run.stdout
+        assert "session:" in run.stdout
+
     def test_the_observe_registry_door_refuses_an_unparseable_goal(self) -> None:
         """A goal shlex cannot split is the observe door's refusal, not a crash.
 

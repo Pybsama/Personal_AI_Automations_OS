@@ -23,7 +23,8 @@ from structlog.testing import capture_logs
 
 from paa.chat.loop import EchoChatModel
 from paa.config import ChatSettings, ContextSettings
-from paa.core.types import PermissionMode
+from paa.core.types import EventType, PermissionMode
+from paa.ledger.events import LedgerEvent
 from paa.ledger.store import LedgerStore
 from paa.memory.creator import MemoryCreator
 from paa.storage.relational.database import Database, to_iso, utc_now
@@ -158,6 +159,157 @@ class TestExtensionSurfaceWiring:
         )
         assert wiring.extensions is None
         assert wiring.service._extensions is None
+
+
+class TestOpenWorkViews:
+    """The chat commands' read models (#307) — the wiring's substrate views.
+
+    ``open_tasks``/``open_gates`` must serve the same folds ``GET /tasks``
+    and ``GET /gates`` serve, over the wiring's own ledger — including the
+    package-shaped gate payload (``question`` key, no ``reason``), exactly
+    the shape the HTTP listing's regression test pins.
+    """
+
+    @staticmethod
+    def _wiring(db: Database, ledger: LedgerStore) -> ChatWiring:
+        return ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(),
+            model=EchoChatModel(),
+        )
+
+    async def test_open_tasks_and_gates_read_the_ledgers_open_set(
+        self, db: Database, ledger: LedgerStore
+    ) -> None:
+        cid = uuid.uuid4()
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.TASK_REQUESTED,
+                payload={"request": {"goal": "ship the release"}},
+            )
+        )
+        await ledger.append(
+            LedgerEvent.create(
+                cid,
+                EventType.AWAITING_HUMAN_ATTESTATION,
+                agent_role="worker",
+                payload={"question": "which region should the deploy target?"},
+            )
+        )
+        wiring = self._wiring(db, ledger)
+
+        tasks = await wiring.open_tasks()
+        gates = await wiring.open_gates()
+
+        assert [task.correlation_id for task in tasks] == [str(cid)]
+        assert tasks[0].phase == "AWAITING_HUMAN"
+        assert tasks[0].goal == "ship the release"
+        assert [gate.correlation_id for gate in gates] == [str(cid)]
+        assert gates[0].role == "worker"
+        assert gates[0].question == "which region should the deploy target?"
+        assert gates[0].age_seconds >= 0
+
+    async def test_an_empty_open_set_lists_nothing(
+        self, db: Database, ledger: LedgerStore
+    ) -> None:
+        wiring = self._wiring(db, ledger)
+
+        assert await wiring.open_tasks() == []
+        assert await wiring.open_gates() == []
+class TestTaskToolsDoor:
+    """The #306 door's wiring — the review's findings 1 and 2.
+
+    The door first shipped importing a module that does not exist
+    (``paa.api.auth``) and reading an ``settings.api`` sub-object no
+    ``Settings`` ever had, so the feature could not be turned on at all:
+    enabling the flag raised ``ModuleNotFoundError`` at chat startup, and
+    with that fixed the default base URL pointed at port 8420 while
+    ``paa serve`` listens on 8787. These tests build the door through
+    ``ChatWiring.from_runtime`` — the path the shipped tests never took.
+    """
+
+    async def test_the_flag_builds_the_door_against_the_real_bind(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        from paa.chat.task_tools import ChatTaskTools
+
+        wiring = ChatWiring.from_runtime(
+            _runtime(
+                ledger, db, paa_home, api_host="127.0.0.1", api_port=8787, api_token=None
+            ),
+            settings=ChatSettings(task_tools_enabled=True),
+        )
+        assert isinstance(wiring.task_tools, ChatTaskTools)
+        assert wiring.service._task_tools is wiring.task_tools
+        # The flat Settings fields, not a nonexistent ``settings.api``
+        # sub-object: the default base URL is where ``paa serve`` listens.
+        assert wiring.task_tools._base_url == "http://127.0.0.1:8787"
+        # The real token resolver — the same one ``create_app`` uses, so the
+        # door authenticates against the token file the API would check.
+        token = (paa_home / "api-token").read_text(encoding="utf-8").strip()
+        assert token and wiring.task_tools._api_token == token
+
+    async def test_an_explicit_base_url_wins(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        wiring = ChatWiring.from_runtime(
+            _runtime(
+                ledger, db, paa_home, api_host="127.0.0.1", api_port=8787, api_token=None
+            ),
+            settings=ChatSettings(
+                task_tools_enabled=True, api_base_url="http://127.0.0.1:9191"
+            ),
+        )
+        assert wiring.task_tools is not None
+        assert wiring.task_tools._base_url == "http://127.0.0.1:9191"
+
+    async def test_an_ipv6_loopback_bind_is_bracketed_in_the_default_url(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """``::1`` is an allowed ``api_host``; bare, it is not a URL host."""
+        wiring = ChatWiring.from_runtime(
+            _runtime(
+                ledger, db, paa_home, api_host="::1", api_port=8787, api_token=None
+            ),
+            settings=ChatSettings(task_tools_enabled=True),
+        )
+        assert wiring.task_tools is not None
+        assert wiring.task_tools._base_url == "http://[::1]:8787"
+
+    async def test_the_door_is_off_by_default(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        wiring = ChatWiring.from_runtime(
+            _runtime(
+                ledger, db, paa_home, api_host="127.0.0.1", api_port=8787, api_token=None
+            ),
+            settings=ChatSettings(),
+        )
+        assert wiring.task_tools is None
+        assert wiring.service._task_tools is None
+
+    async def test_a_door_failure_degrades_never_raises(
+        self, db: Database, ledger: LedgerStore, tmp_path: Path
+    ) -> None:
+        """The ``_extension_surface`` try-shape: a bad door costs the tools, not the boot.
+
+        A runtime whose settings lack the API bind (the review's finding 2
+        read exactly such a gap) must produce a wiring with no door and a
+        warning — the chat boots exactly as it always did.
+        """
+        with capture_logs() as logs:
+            wiring = ChatWiring.from_runtime(
+                _runtime(ledger, db, tmp_path),
+                settings=ChatSettings(task_tools_enabled=True),
+            )
+        assert wiring.task_tools is None
+        assert wiring.service._task_tools is None
+        assert any(
+            log.get("event") == "chat_tui.task_tools_door_unavailable" for log in logs
+        )
 
 
 class TestQuarantineKpi:

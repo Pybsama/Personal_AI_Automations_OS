@@ -193,7 +193,7 @@ copy-paste suite.
   `_driver_cause` follows exactly that:
 
   ```
-  src/paa/storage/coldlake/minio_backend.py:328
+  src/paa/storage/coldlake/minio_backend.py:329
       cause = exc.__cause__ or exc.__context__
   ```
 

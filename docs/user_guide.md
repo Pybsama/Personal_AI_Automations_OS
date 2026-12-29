@@ -326,7 +326,7 @@ itself.
 | `GET /tasks/{id}` | One task's current state |
 
   The full API surface is [interfaces/api-reference.md](interfaces/api-reference.md).
-- **The TUI** — `paa tui` opens the operator dashboard (task lineages, journal view,
+- **The dashboard** — `paa dashboard` opens the operator dashboard (task lineages, journal view,
   themes). Quit with `q`, `:q`, or `:quit`. Every panel is described in
   [modules/console.md](modules/console.md).
 
@@ -336,7 +336,7 @@ itself.
 > # Linux — two terminals
 > paa serve                      # terminal 1: API + daemon
 > curl http://127.0.0.1:8787/health   # terminal 2
-> paa tui                        # then q to quit
+> paa dashboard                  # then q to quit
 > ```
 
 ---

@@ -10,6 +10,7 @@ refusal that proves the chain is not decorative.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -18,9 +19,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-DOWNLOAD = Path("/home/z/my-project/download")
+REPO = Path(__file__).resolve().parents[1]
+DOWNLOAD = REPO / "download"
 DEMO = DOWNLOAD / "paa-record-demo"
-REPO = Path("/home/z/my-project/paa")
 
 HARNESS = r'''
 import json, os, subprocess, sys
@@ -79,8 +80,23 @@ def git(ws: Path, *args: str) -> None:
     )
 
 
-def main() -> None:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=DOWNLOAD,
+        help="parent directory where paa-record-demo/ is written (default: <repo>/download)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
     import sys as _sys
+
+    global DEMO
+    args = _parse_args(argv)
+    DEMO = args.out.resolve() / "paa-record-demo"
 
     _sys.path.insert(0, str(REPO / "src"))
     os.environ["PAA_SANDBOX__BACKEND"] = "subprocess"
