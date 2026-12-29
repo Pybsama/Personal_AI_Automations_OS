@@ -326,11 +326,11 @@ This sequencing does **not** delete earlier ideas. It prevents a marketplace, al
 | Credential broker v0 + connector manifests + the harness engineer's config gate (ADR-0062) | Tested | 80 (credentials 23 + connectors 26 + harness_engineer 31) |
 
 <!-- STATUS:BEGIN -->
-**Generated status** (`scripts/status.py`): 330 `src/**/*.py` files, 181,592 physical lines; 10,945 tests collected.
+**Generated status** (`scripts/status.py`): 332 `src/**/*.py` files, 183,002 physical lines; 11,009 tests collected.
 Method: physical lines count blank and comment lines (`Path.read_text` + `splitlines` over `src/**/*.py`); collected = `pytest --collect-only -q -o addopts=""`. Outcome counts are not measured here (host-dependent); run `python -m pytest tests/ -q`.
 <!-- STATUS:END -->
 
-The CLI includes `paa init/version/submit/run/status/ledger/rollback/gate/recover/doctor/serve/mode/tui/review/verify/agent/observe/improve/memory/chat/mcp/pipeline/attest/record/eval/thread/acp/skills/profile`. `paa chat` is the conversational surface — a Textual TUI with persistent memory over isolated sessions, with `--plain` for terminals without the extra; `paa mcp serve` exposes memory and chat as MCP tools over stdio for harnesses to spawn. The HTTP interface is loopback FastAPI. The background daemon runs boot recovery, drains the task queue, ingests signals, and runs the decay sweep. `Runtime.build()` in `src/paa/runtime.py` is the composition root. The existing integration suite records coverage for full task lifecycle, crash-and-recover, human-gate persistence, deterministic security blocks, and the token ceiling; consult the tests and roadmap for the exact current proof.
+The CLI includes `paa init/version/submit/run/status/ledger/rollback/gate/recover/doctor/serve/mode/dashboard/review/verify/agent/observe/improve/memory/chat/mcp/pipeline/attest/record/eval/thread/acp/skills/profile`. `paa chat` is the conversational surface — a Textual TUI with persistent memory over isolated sessions, with `--plain` for terminals without the extra; `paa mcp serve` exposes memory and chat as MCP tools over stdio for harnesses to spawn. The HTTP interface is loopback FastAPI. The background daemon runs boot recovery, drains the task queue, ingests signals, and runs the decay sweep. `Runtime.build()` in `src/paa/runtime.py` is the composition root. The existing integration suite records coverage for full task lifecycle, crash-and-recover, human-gate persistence, deterministic security blocks, and the token ceiling; consult the tests and roadmap for the exact current proof.
 
 ## Layout
 

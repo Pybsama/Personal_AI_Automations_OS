@@ -16,7 +16,7 @@ are **never imported at module scope in a core path** (`AGENTS.md:59`).
 | Queue (durable messages) | SQLite | Redis | — (SQLite is the only alternative) | `storage/queue/__init__.py:get_queue` |
 | Cold lake (immutable blobs) | Filesystem CAS | S3 | — (filesystem is the only alternative) | `storage/coldlake/__init__.py:get_blob_store` |
 
-Settings (`src/paa/config.py:79`):
+Settings (`src/paa/config.py:80`):
 - `backend_relational` (`sqlite`\|`postgres`, default `sqlite`)
 - `backend_vector` (`auto`\|`qdrant_local`\|`qdrant_server`\|`numpy`, default `auto`)
 - `backend_graph` (`auto`\|`kuzu`\|`sqlite`, default `sqlite`)
@@ -71,7 +71,8 @@ Write-once intake for raw external events:
 - Idempotent on `(channel, external_id)`; `record()` returns a
   `SignalRecordResult` whose `created` flag reports insert-winner vs
   incumbent atomically — the API derives its `duplicate` flag as
-  `not created` (`api/app.py:358`), so racing redeliveries cannot both
+  `not created` (`api/app.py:380`), so racing redeliveries cannot both
+  `not created` (`api/app.py:364`), so racing redeliveries cannot both
   answer "new" (#292).
 - Oversized payloads (> `DEFAULT_INLINE_THRESHOLD_BYTES = 65536`) offloaded to
   CAS with a `cas://` stub in `raw_payload`.
@@ -82,7 +83,8 @@ Write-once intake for raw external events:
 - Status transitions: `mark_processed`, `mark_malformed`, `mark_quarantined`,
   `release` (back to `unprocessed` only if currently `processing`).
 
-Consumers: API `POST /signals` (`api/app.py:327`), daemon ingestion loop
+Consumers: API `POST /signals` (`api/app.py:349`), daemon ingestion loop
+Consumers: API `POST /signals` (`api/app.py:333`), daemon ingestion loop
 (`daemon.py:239` → `MemoryCreator`).
 
 ## 3. Vector — `src/paa/storage/vector/`
@@ -136,7 +138,8 @@ SHEDDING decision on queue depth; control-plane streams always accepted.
 Consumers: `Runtime` (`src/paa/runtime.py:662`), `ChiefOrchestrator.submit` enqueues
 (`src/paa/agents/orchestrator.py:334`), daemon dispatch claims (`daemon.py:159`),
 recovery requeue (`recovery.py:1333`), API backpressure gate
-(`api/app.py:200`).
+(`api/app.py:204`).
+(`api/app.py:206`).
 
 ## 6. Writes, transactions, and durability
 
@@ -154,7 +157,7 @@ recovery requeue (`recovery.py:1333`), API backpressure gate
 Every optional-backend factory (`_try_vector`, `_try_graph`, `_try_queue`,
 `get_blob_store`) catches `Exception` and returns `None`/fallback with a logged
 warning — never raises for a missing optional backend in `auto` mode
-(`runtime.py:1645`–`:1668`). The runtime must boot on a laptop with only core
+(`runtime.py:1656`–`:1679`). The runtime must boot on a laptop with only core
 dependencies installed (`AGENTS.md:60`).
 
 Degradation impact:

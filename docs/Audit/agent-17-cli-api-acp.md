@@ -99,7 +99,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Category: ux / consistency
 - Component: cli/main.py (doctor et al.) vs serve/init
 - Location: src/paa/cli/main.py:764-773 (`doctor` reaches settings through `_settings_or_refuse` at :772), src/paa/cli/main.py:1417-1432 (`_settings_or_refuse`, the only guard) and init_wizard.py:599-612; also unguarded at chat.py:155 (`_resolved_settings`), chat.py:219 (`resolve_theme_option`, the theme door), acp.py:120 (`Runtime.build`), src/paa/cli/mcp.py:141, eval.py:197, thread.py:131, skills.py:76 (`Runtime.build`).
-- Root cause: `Settings` raises `ValidationError` for bad `PAA_*` env/.env values (config.py:1478-1572 validators); only two of ~25 commands convert that into the named refusal + exit 1 the validators wrote.
+- Root cause: `Settings` raises `ValidationError` for bad `PAA_*` env/.env values (config.py:1555-1680 validators); only two of ~25 commands convert that into the named refusal + exit 1 the validators wrote.
 - Trigger: e.g. `PAA_API_HOST=0.0.0.0 paa doctor` or `PAA_POLICY__MODE=bogus paa chat`.
 - Expected: the doctor's own charter — test_doctor.py:126-140 states "the doctor's whole point is to survive a misconfigured deployment and describe it" — i.e. `invalid configuration: <field message>`, exit 1.
 - Actual: raw pydantic `ValidationError` traceback on stderr, exit 1, from the very command whose job is diagnosing misconfiguration. Same shape for chat/tui/mcp/eval/thread/skills/agent.
@@ -140,7 +140,8 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: correctness / ux
 - Component: api/app.py
-- Location: src/paa/api/app.py:70-104 (`status="ok"` hardcoded at :83); src/paa/daemon.py:133-135 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
+- Location: src/paa/api/app.py:74-108 (`status="ok"` hardcoded at :83); src/paa/daemon.py:133-135 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
+- Location: src/paa/api/app.py:82-116 (`status="ok"` hardcoded at :83); src/paa/daemon.py:133-135 (a crashed loop logs `daemon.loop_crashed` and is restarted — nothing records it anywhere the API reads).
 - Root cause: health reports static backend type names and panel data; there is no channel from the daemon's supervision state into the response.
 - Trigger: dispatch loop crash-looping (e.g. queue backend down); queued tasks pile up while `/health` returns 200 ok with a rising `open_tasks`.
 - Expected: at minimum a `degraded` status or a `daemon` field when a supervised loop is failing.
@@ -245,7 +246,8 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: consistency
 - Component: api/app.py
-- Location: src/paa/api/app.py:107-112 (`submit_task` passes `essential=False`), :354–372 (`_admit`'s docstring: "Essential control-plane traffic is always admitted").
+- Location: src/paa/api/app.py:111-116 (`submit_task` passes `essential=False`), :354–372 (`_admit`'s docstring: "Essential control-plane traffic is always admitted").
+- Location: src/paa/api/app.py:121-124 (`submit_task` passes `essential=False`), :354–372 (`_admit`'s docstring: "Essential control-plane traffic is always admitted").
 - Trigger: deep queue; a client tries to submit work that would drain it.
 - Expected per the docstring's own vocabulary: submissions (control plane) admitted; only signals/memory shed.
 - Actual: every caller passes `essential=False`; the flag is dead code and submissions can 429.
@@ -258,7 +260,7 @@ Supporting files read (targeted): `src/paa/config.py` (lines 804–1030: api_hos
 - Confidence: confirmed
 - Category: security / ux
 - Component: cli/main.py + api
-- Location: src/paa/cli/main.py:774-777 (serving banner, no warning), config.py:1408-1423 (escape hatch documented for containers), docs/interfaces/api-reference.md:169-181 ("Authentication: None … by design (single-user, loopback)").
+- Location: src/paa/cli/main.py:774-777 (serving banner, no warning), config.py:1422-1437 (escape hatch documented for containers), docs/interfaces/api-reference.md:198-210 ("Authentication: None … by design (single-user, loopback)").
 - Trigger: `PAA_ALLOW_NON_LOOPBACK=1 paa serve` (the documented container topology).
 - Expected: the posture is a documented trade-off — but the one state in which the no-auth API is network-reachable deserves an explicit warning line at startup.
 - Actual: the banner prints the same "paa serving on http://…" regardless; nothing notes that every route (submit, run-to-completion, memory write via drain, ledger read) is now unauthenticated.

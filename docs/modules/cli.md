@@ -32,7 +32,7 @@ never overstates backends or isolation (`cli/main.py:13`).
 | `doctor` | 448 | Report live backends + sandbox isolation level, plus chat model resolution, MCP token env and TUI-extra rows (SPEC 2 §3.1 C4.6) |
 | `serve` | 723 | Build Runtime + Daemon + FastAPI app; uvicorn on `api_host:api_port` |
 | `mode` | 773 | Show `PAA_POLICY__MODE=<value>` to set |
-| `tui` | 791 | Resolve `--theme <name>` (W9B-4) then run `run_tui(theme=…)`: the dashboard's every render reads the selected palette |
+| `dashboard` | 1421 | Resolve `--theme <name>` (W9B-4) then run `run_tui(theme=…)` through `_run_dashboard`: the dashboard's every render reads the selected palette; `tui` (line 1436) stays registered as a hidden compatibility alias for the same door |
 | `init` | 1526 | The onboarding wizard: the doctor's own checklist, written to `.env` with the why beside each key (W9 C9.6) |
 
 Sub-apps registered on the root app (same one-shot `Runtime` discipline unless
@@ -86,7 +86,7 @@ and writes nothing (`cli/init_wizard.py:429`). Exit codes: 0 configured,
 
 - `submit` default `run=True` (`cli/main.py:161`).
 - `serve` binds loopback only; `api_host` validator enforced at `Settings`
-  construction (`config.py:1474`).
+  construction (`config.py:1507`).
 - Every command closes the `Runtime` in `finally` (`cli/main.py:267`, `:280`, etc.).
 
 ## Failure behavior

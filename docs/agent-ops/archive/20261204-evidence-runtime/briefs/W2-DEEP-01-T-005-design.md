@@ -8,7 +8,7 @@ You are the DEEP design agent for T-005 (P0.4 policy profiles). You write the DE
 2. `.opencode/skills/paa-ledger-event/SKILL.md` ( EventType/payload/replay/golden-test rules — binding for the POLICY_* payload additions)
 3. `docs/agent-ops/archive/20261204-evidence-runtime/reports/w0r-investigation/W0R-INV-policy.md` IN FULL (your design input: the profile×15-enforcement-point map, 3 options with tradeoffs, recommendation A, the dual-taxonomy discovery, POLICY_* emitter line evidence)
 4. `NEW_PRODUCT_SPEC.md` lines 244–260 (P0.4 acceptance — quote every acceptance sentence in the record and map each to a design element)
-5. `src/paa/core/types.py` (PermissionMode, `_MODE_GRANTS`), `src/paa/agents/policy.py` (enforcement), `src/paa/pipelines/builtin.py:440-540` (POLICY_* emitters), `src/paa/pipelines/base.py` (`compute_grants`, CapabilitySet), `src/paa/coder/permissions.py` (the second taxonomy), `src/paa/recorder/` POLICY_MODES, `src/paa/cli/main.py:1400-1470` (registration block), `src/paa/config.py`
+5. `src/paa/core/types.py` (PermissionMode, `_MODE_GRANTS`), `src/paa/agents/policy.py` (enforcement), `src/paa/pipelines/builtin.py:441-540` (POLICY_* emitters), `src/paa/pipelines/base.py` (`compute_grants`, CapabilitySet), `src/paa/coder/permissions.py` (the second taxonomy), `src/paa/recorder/` POLICY_MODES, `src/paa/cli/main.py:1400-1470` (registration block), `src/paa/config.py`
 6. `docs/plans/2026-12-13-evidence-runtime-implementation.md` — rows T-005 (E table), J (blast radius), L (R3 assumption)
 7. `docs/adr/README.md` (ADR conventions — your record cites the ADR the implementer will write)
 8. Report template: `templates/report-deepdive-addendum.md` (D1 design record section) + `templates/report-implementation.md` (for the digest)

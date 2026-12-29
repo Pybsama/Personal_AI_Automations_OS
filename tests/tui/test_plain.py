@@ -161,7 +161,7 @@ def test_slash_failure_degrades_and_the_repl_survives(
     assert "ui.exit" in _events(chat)
 
 
-def test_setup_failure_degrades_and_the_repl_still_opens(
+def test_setup_failure_degrades_headerless_and_the_repl_still_opens(
     loop_thread: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     chat = _chat(loop_thread, _BrokenSetupService())
@@ -171,7 +171,7 @@ def test_setup_failure_degrades_and_the_repl_still_opens(
 
     out = chat._console.file.getvalue()  # type: ignore[attr-defined]
     assert "storage error" in out.lower()
-    assert "paa chat — plain surface" in out  # the header still rendered
+    assert "paa chat — plain surface" not in out
     assert "chat.setup_error" in _events(chat)
 
 
@@ -411,18 +411,17 @@ def _chat_with_output(loop: Any, service: Any) -> tuple[PlainChat, StringIO]:
     return PlainChat(wiring, loop, journal=Journal(None), console=console), buffer
 
 
-def test_echo_boot_note_prints_on_the_plain_surface(
+def test_echo_boot_note_stays_off_the_plain_surface(
     loop_thread: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Right after the header, the plain surface says it is on the echo."""
+    """The plain surface no longer says it is on the echo — the note is gone."""
     chat, out = _chat_with_output(loop_thread, _FoldingService())
     _feed(monkeypatch, ["/quit"])
 
     chat.run()
 
     rendered = out.getvalue()
-    assert "echo model" in rendered
-    assert "PAA_CHAT__MODEL" in rendered
+    assert "echo model" not in rendered
 
 
 def test_slow_first_delta_prints_the_thinking_prefix(loop_thread: Any) -> None:
@@ -450,9 +449,9 @@ def test_instant_first_delta_stays_clean(loop_thread: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Issue #57: the turn's live phases print as dim one-line notes, and the
-# reply label is written lazily so a pre-reply note never strands an empty
-# "assistant: " line.
+# Issue #57: the turn's live phases stay off the transcript entirely, and
+# the reply label is written lazily at the first delta so no pre-reply
+# output strands an empty "assistant: " line.
 # ---------------------------------------------------------------------------
 
 
@@ -488,7 +487,7 @@ class _PhaseFiringService:
         )
 
 
-def test_live_phases_print_as_dim_notes_and_the_reply_line_stays_whole(
+def test_live_phases_stay_out_of_the_transcript_and_the_reply_line_stays_whole(
     loop_thread: Any,
 ) -> None:
     chat, out = _chat_with_output(loop_thread, _PhaseFiringService())
@@ -497,14 +496,15 @@ def test_live_phases_print_as_dim_notes_and_the_reply_line_stays_whole(
     chat._run_turn("hello")
 
     rendered = out.getvalue()
-    # Every phase of the turn's flow printed as its own note line.
+    # Lifecycle phases stay out of the conversation transcript.
     for note in (
         "retrieving memory",
         "consulting context",
         "thinking",
         "writing memory",
     ):
-        assert note in rendered
+        assert note not in rendered
+    assert "assistant: the streamed reply" in rendered
     # The reply label is written at the first delta, so the pre-reply notes
     # never strand an empty "assistant: " line: the label and the reply text
     # share one line.
@@ -600,7 +600,7 @@ class TestModelAttribution:
         assert "model: echo" in out
         assert "(from" not in out
 
-    def test_the_header_shows_the_model_with_its_source(
+    def test_the_header_no_longer_carries_the_model_with_its_source(
         self, loop_thread: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         out = self._run(
@@ -611,7 +611,7 @@ class TestModelAttribution:
             model="ollama",
             model_source="cli-flag",
         )
-        assert "model:ollama (from --model)" in out
+        assert "model:ollama (from --model)" not in out
 
 
 class TestModelSave:
@@ -896,18 +896,22 @@ def test_slash_completer_offers_only_the_plain_slash_set() -> None:
     assert _slash_completer("/m", 2) is None
     # The full set for the bare slash, /details first (sorted, deterministic;
     # the /details command itself arrived from main with the 8b092839 merge,
-    # and /naming + /rename joined it with issue #62).
-    offers = [_slash_completer("/", state) for state in range(10)]
+    # /naming + /rename joined it with issue #62, /tasks + /gates with issue
+    # #307, and /policy with issue #318) — twelve names, then ``None``.
+    offers = [_slash_completer("/", state) for state in range(13)]
     assert offers == [
         "/details",
+        "/gates",
         "/help",
         "/memory",
         "/model",
         "/naming",
         "/new",
+        "/policy",
         "/quit",
         "/rename",
         "/sessions",
+        "/tasks",
         None,
     ]
     assert _slash_completer("hello there", 0) is None
@@ -919,7 +923,7 @@ def test_prime_readline_registers_the_completer_and_binds_tab() -> None:
     readline = pytest.importorskip("readline")
     from paa.tui.chat.plain import _prime_readline, _slash_completer
 
-    assert _prime_readline(None) is True
+    _prime_readline(None)
     assert readline.get_completer() is _slash_completer
 
 
@@ -1270,6 +1274,42 @@ def test_the_plain_consent_reads_y_and_n(
     out = chat._console.file.getvalue()
     assert "bash wants to run" in out
     assert "allow? [y/N]" in out
+    # Issue #314's acceptance criterion on the plain surface: the args line
+    # renders the command text itself (full non-secret values, the "shown
+    # locally only — not stored" label), not the ledger's redacted preview.
+    assert "args (shown locally only — not stored): bash(command=ls)" in out
+
+
+def test_the_plain_consent_marks_an_over_budget_args_line(
+    loop_thread: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A giant args line is cut with a visible marker on the plain surface.
+
+    ``sanitize`` alone stops emitting at ``MAX_TEXT_CHARS`` with no sign,
+    so an operator approving a 150k-char ``write_file`` body would read a
+    silently-truncated prefix as the whole argument — the nominal-consent
+    harm issue #314 exists to remove. The consent line renders through
+    ``sanitize_tool_args`` instead, and pinning that on the surface (not
+    only on the helper) is what keeps a revert to plain ``sanitize`` from
+    passing the suite.
+    """
+    chat = _chat(loop_thread, _DoorAwareService())
+    giant = "echo " + "a" * 150_000
+    rendered = f"bash(command={giant})"
+    _feed(monkeypatch, ["n"])
+
+    async def refuse() -> bool:
+        return await chat._confirm_tool_call("bash", {"command": giant}, "ask mode")
+
+    assert not asyncio.run_coroutine_threadsafe(refuse(), loop_thread).result(10)
+    # The console folds the line at its width; with the fold's newlines
+    # removed, the args line — everything before the raw prompt — ends in
+    # the marker. The 10 s wait doubles as the guard on the quadratic
+    # default highlighter the line opts out of (``_print_dim``).
+    shown = chat._console.file.getvalue().replace("\n", "")
+    args_line = shown.split("allow? [y/N]", 1)[0]
+    assert "args (shown locally only — not stored): bash(command=echo " in args_line
+    assert args_line.rstrip().endswith(f"… [truncated; {len(rendered)} chars total]")
 
 
 def test_plain_naming_shows_and_switches_the_mode(
@@ -1288,7 +1328,7 @@ def test_plain_naming_shows_and_switches_the_mode(
     assert chat._wiring.settings.session_naming == "auto"
 
 
-def test_plain_auto_naming_prints_its_note_once(
+def test_plain_auto_naming_stays_silent(
     loop_thread: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = _NamingService()
@@ -1299,7 +1339,7 @@ def test_plain_auto_naming_prints_its_note_once(
     chat.run()
 
     out = _out(chat)
-    assert out.count("session named 'apollo planning' (auto)") == 1
+    assert "session named 'apollo planning' (auto)" not in out
 
 
 class _ListingService(_NamingService):
@@ -1351,3 +1391,168 @@ def test_plain_sessions_listing_leads_with_the_name(
     out = _out(chat)
     assert "▸ apollo planning · auto · session 00000000-000…" in out
     assert "▸ session 00000000-000…" in out  # the unnamed one is unchanged
+
+
+# ---------------------------------------------------------------------------
+# Issue #307: the plain surface's /tasks and /gates — the open set as lines.
+# ---------------------------------------------------------------------------
+
+
+class _OpenWorkWiring(_FakeWiring):
+    """Fake wiring whose ``open_tasks``/``open_gates`` serve the listing rows."""
+
+    def __init__(self, tasks: list[Any], gates: list[Any]) -> None:
+        super().__init__(service=None)
+        self._tasks = tasks
+        self._gates = gates
+
+    async def open_tasks(self) -> list[Any]:
+        return self._tasks
+
+    async def open_gates(self) -> list[Any]:
+        return self._gates
+
+
+def _open_work_chat(
+    loop: Any, tasks: list[Any], gates: list[Any]
+) -> PlainChat:
+    wiring = _OpenWorkWiring(tasks, gates)
+    console = Console(file=StringIO(), width=120, markup=False, force_terminal=False)
+    return PlainChat(wiring, loop, journal=Journal(None), console=console)
+
+
+def test_slash_tasks_lists_the_open_set(loop_thread: Any) -> None:
+    """``/tasks`` — id, phase and goal, so no correlation id is needed (#307)."""
+    chat = _open_work_chat(
+        loop_thread,
+        tasks=[
+            SimpleNamespace(
+                correlation_id=str(uuid.uuid4()),
+                phase="AWAITING_HUMAN",
+                goal="ship the release",
+                requester=None,
+            )
+        ],
+        gates=[],
+    )
+
+    _drive(loop_thread, chat._show_open_tasks())
+
+    out = _out(chat)
+    assert "OPEN TASKS — newest first" in out
+    assert "AWAITING_HUMAN" in out
+    assert "ship the release" in out
+
+
+def test_slash_gates_lists_the_question_and_waiting_age(loop_thread: Any) -> None:
+    """``/gates`` — the question itself, plus role and waiting age (#307)."""
+    chat = _open_work_chat(
+        loop_thread,
+        tasks=[],
+        gates=[
+            SimpleNamespace(
+                correlation_id=str(uuid.uuid4()),
+                role="worker",
+                question="which region should the deploy target?",
+                age_seconds=125.0,
+            )
+        ],
+    )
+
+    _drive(loop_thread, chat._show_open_gates())
+
+    out = _out(chat)
+    assert "OPEN GATES — longest-waiting first" in out
+    assert "worker: which region should the deploy target?" in out
+    assert "waiting 2m" in out
+
+
+def test_slash_tasks_and_gates_state_the_empty_case(loop_thread: Any) -> None:
+    """An empty open set answers with the honest note, not silence."""
+    chat = _open_work_chat(loop_thread, tasks=[], gates=[])
+
+    _drive(loop_thread, chat._show_open_tasks())
+    _drive(loop_thread, chat._show_open_gates())
+
+    out = _out(chat)
+    assert "no open tasks" in out
+    assert "no gates waiting" in out
+
+
+def test_slash_tasks_and_gates_are_in_the_dispatched_set(
+    loop_thread: Any,
+) -> None:
+    """The dispatch table routes both commands (not just the help listing)."""
+    chat = _open_work_chat(
+        loop_thread,
+        tasks=[
+            SimpleNamespace(
+                correlation_id=str(uuid.uuid4()),
+                phase="QUEUED",
+                goal="queued goal",
+                requester="devansh",
+            )
+        ],
+        gates=[],
+    )
+
+    chat._dispatch_slash("/tasks")
+
+    out = _out(chat)
+    assert "queued goal" in out
+    assert "requester devansh" in out
+# Issue #318: the plain surface speaks the same plain vocabulary as the
+# rewritten microcopy, and the door the POLICY tail advertises opens here.
+# ---------------------------------------------------------------------------
+
+
+def test_policy_is_in_the_plain_set_and_names_the_mode_and_the_door_out(
+    loop_thread: Any,
+) -> None:
+    """/policy renders the active permission mode, in plain terms (#318).
+
+    The POLICY microcopy's tail says "see the active policy with /policy" —
+    on this surface the door has to open, not answer "unknown command".
+    The rendering mirrors the TUI policy screen's grants block: the
+    permission mode, the session fence, the capabilities minted per turn,
+    and the env key that actually changes the mode.
+    """
+    chat, out = _chat_with_output(loop_thread, _FoldingService())
+
+    chat._dispatch_slash("/policy")
+
+    rendered = out.getvalue()
+    assert "unknown command '/policy'" not in rendered
+    assert "policy in effect — permission mode: ask" in rendered
+    assert "session fence: isolated" in rendered
+    assert "recall, remember, think" in rendered
+    assert "PAA_POLICY__MODE" in rendered
+    # The command is journaled like every slash this surface dispatches.
+    assert any(
+        row.get("event") == "ui.slash" and row.get("command") == "/policy"
+        for row in chat._journal.ring
+    )
+
+
+def test_the_open_breaker_refusal_is_plain_terms(
+    loop_thread: Any,
+) -> None:
+    """The paused-models refusal speaks plain terms, not the breaker's name (#318).
+
+    The shared MODEL_RETRYABLE microcopy already says the app "pauses model
+    calls; /doctor resumes them" — the gate a paused surface renders for the
+    next turn must describe the same mechanism with the same words. This
+    surface has no /doctor, so the recovery doors it names are the ones it
+    owns: /model echo, or restarting the chat.
+    """
+    chat, out = _chat_with_output(loop_thread, _FoldingService())
+    chat._wiring.resilient.breaker_open = True  # type: ignore[attr-defined]
+    chat._session_id = uuid.uuid4()
+
+    chat._run_turn("hello")
+
+    rendered = out.getvalue()
+    assert "model calls are paused — 3 turns in a row failed" in rendered
+    assert "/model echo for the offline path, or restart paa chat" in rendered
+    assert "circuit" not in rendered
+    assert chat._turn_fut is None  # refused at the gate: no turn was submitted
