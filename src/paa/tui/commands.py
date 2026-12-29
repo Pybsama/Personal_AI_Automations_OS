@@ -226,6 +226,12 @@ COMMANDS: Final[tuple[CommandEntry, ...]] = (
         surfaces=_CHAT_ONLY,
     ),
     CommandEntry(
+        canonical="agent",
+        usage="<task>",
+        summary="run one bounded coder-agent turn over this session (requires --workspace)",
+        surfaces=_CHAT_ONLY,
+    ),
+    CommandEntry(
         canonical="model",
         usage="[<name>|save]",
         summary="show or set the model; save persists it (opt-in)",
