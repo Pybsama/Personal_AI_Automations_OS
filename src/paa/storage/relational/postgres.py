@@ -1045,10 +1045,11 @@ def _report_lifecycle(event: str, **details: Any) -> None:
     (Unlike SQLite's aiosqlite workers, psycopg_pool's async pool runs no
     thread, so this door orphans a pool rather than blocking interpreter
     exit — the ownership violation is the same one.) Raised from the tail of
-    ``close()`` it replaces the error a failed ``_connect()`` is handling
-    through ``close()``, and ``Runtime.close()`` reports a close that
-    succeeded as one that failed. The report is made — but reporting must
-    never become the thing that breaks a connect or a close that worked.
+    ``close()`` it escapes a close that succeeded: through ``__aexit__`` it
+    replaces the exception the ``with`` block is handling, and
+    ``Runtime.close()`` reports it as a close that failed. The report is
+    made — but reporting must never become the thing that breaks a connect
+    or a close that worked.
     """
     try:
         log.info(event, **details)
@@ -1062,7 +1063,7 @@ async def _release_failed_pool(db: PostgresDatabase) -> None:
 
     A pool whose ``open()`` failed is still a pool this object opened, so
     it is this object's to close before the error is raised — the same rule
-    the schema-failure path below it follows. On the locked psycopg_pool a
+    the schema-failure path in ``_connect()`` follows. On the locked psycopg_pool a
     ``PoolTimeout`` has closed the pool itself and this close is a no-op;
     any other failure out of ``open()`` leaves it open with its connection
     tasks running, and nothing else would ever close it. The close is

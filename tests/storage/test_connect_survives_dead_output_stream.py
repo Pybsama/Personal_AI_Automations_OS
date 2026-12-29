@@ -147,12 +147,17 @@ async def test_connect_completes_when_the_stream_is_already_dead(
         # every later test's log capture.
         configure_logging()
 
-    assert database._write_conn is not None
-    assert len(database._all_reads) == database._read_pool_size
-
-    # The pool the connect opened is still releasable — the property whose
-    # loss (an exception escaping with the pool held) was the hang.
-    await database.close()
+    try:
+        assert database._write_conn is not None
+        assert len(database._all_reads) == database._read_pool_size
+        # The pool the connect opened is still releasable — the property whose
+        # loss (an exception escaping with the pool held) was the hang.
+        await database.close()
+    finally:
+        # An assertion above failing must not orphan the pool either
+        # (``Database.close`` is idempotent, so the double close is free).
+        with suppress(Exception):
+            await database.close()
     assert database._write_conn is None
     assert database._all_reads == []
 
@@ -191,9 +196,13 @@ async def test_connect_report_survives_a_raising_logger(
             await database.close()
         raise
 
-    assert database._write_conn is not None
-    assert len(database._all_reads) == database._read_pool_size
-    await database.close()
+    try:
+        assert database._write_conn is not None
+        assert len(database._all_reads) == database._read_pool_size
+        await database.close()
+    finally:
+        with suppress(Exception):
+            await database.close()
     assert database._write_conn is None
     assert database._all_reads == []
 

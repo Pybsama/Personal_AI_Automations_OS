@@ -149,9 +149,9 @@ async def test_close_completes_when_the_report_stream_is_dead(
     """The close report's write failing cannot turn a close that worked into a raise.
 
     ``postgres.closed`` is logged after the pool is closed, so nothing leaks
-    when it raises — but in ``_connect()``'s own failure path the raise
-    replaces the error being handled, and ``Runtime.close()`` then reports
-    the ``db`` component as having failed a close that succeeded.
+    when it raises — but through ``__aexit__`` the raise replaces the
+    exception the ``with`` block is handling, and ``Runtime.close()`` then
+    reports the ``db`` component as having failed a close that succeeded.
     """
     pool_class, pools = _fake_pool()
     monkeypatch.setattr(postgres_module, "_require_psycopg", lambda: (None, None, pool_class))
