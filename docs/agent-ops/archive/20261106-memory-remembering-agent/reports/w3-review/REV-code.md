@@ -33,7 +33,7 @@ T-006: explicitness via `model_fields_set` is sound on env var, `.env`, kwargs a
 | T-005: `Ikea`/`Weave` do not map | YES | [RAN] both stay full-word entities @0.5 |
 | T-005: `non_storable` disjoint from extractor counters (no double-count) | YES | [VERIFIED] extractor never emits noise-object candidates on triple path; creator adds the count; test pins disjointness |
 | T-005: LLM counters only for malformed skips; protocol-compat zero fallback | YES | [VERIFIED] code + `test_extractor_without_drop_counts_yields_zero` |
-| T-005: "no concurrent `process_signal` caller exists / drains are sequential" | PARTIAL | `run_batch`, CLI, daemon loops are sequential, but `POST /memory/drain` can be invoked concurrently against the shared `runtime.memory_creator` (api/app.py:273-285). Rule path is await-free so safe; LLM path can interleave the shared `self._drops`. Counters-only impact, but the claim as stated is overstated. See R-W3-004 |
+| T-005: "no concurrent `process_signal` caller exists / drains are sequential" | PARTIAL | `run_batch`, CLI, daemon loops are sequential, but `POST /memory/drain` can be invoked concurrently against the shared `runtime.memory_creator` (api/app.py:279-291). Rule path is await-free so safe; LLM path can interleave the shared `self._drops`. Counters-only impact, but the claim as stated is overstated. See R-W3-004 |
 | T-005: reversal 17/18 fail without fix | NOT RE-RUN | Read-only review; not re-executed. Code+tests consistent (failures described match entity/counter names). Reasoned only (§9) |
 | T-005: ruff clean; mypy baseline 3 | PARTIAL | Scoped ruff [RAN] clean; full mypy NOT run by reviewer (scoped rule), implementer-reported baseline |
 | T-006: 16 tests; 53/53 decay pass | YES | [RAN] 53 passed; 4+7+5 test classes match |
@@ -59,7 +59,7 @@ Claims checked: 20 (10 T-005 + 10 T-006) / unsupported-or-partial: 3 (1 FALSE, 2
 
 ## 4. Findings
 ### R-W3-001 [MINOR] Deprecation warning is silent in production AND below the error filter (stacklevel attribution)
-- Location: `src/paa/config.py:310-317`. Evidence [RAN]: `warnings.warn(..., stacklevel=2)` inside `@model_validator(mode="after")` fires from pydantic's validation machinery; recorded warning filename is `pydantic\main.py, 280`, not `paa.*`. Replicating `error::DeprecationWarning:paa\..*` → NO error; Python default filters → warning ignored (count 0).
+- Location: `src/paa/config.py:311-318`. Evidence [RAN]: `warnings.warn(..., stacklevel=2)` inside `@model_validator(mode="after")` fires from pydantic's validation machinery; recorded warning filename is `pydantic\main.py, 280`, not `paa.*`. Replicating `error::DeprecationWarning:paa\..*` → NO error; Python default filters → warning ignored (count 0).
 - Why: T07's warn-on-use was meant to be visible. Operators with stale `PAA_MEMORY__DECAY_LAMBDA` in `.env` never learn the value is ignored; the coverage the gate gets is `pytest.warns` only, and explicit use without asserting the warning would NOT fail the `error::paa.*` gate. The implementer's §4 claim ("fails loudly in tests") is false; §8/§13 partially concede visibility but misattribute the cause to default filters only.
 - Recommended fix (root cause): make the warning actually visible — replace/augment the bare `warnings.warn` with a structlog `log.warning` at validation (surfaced at INFO in production, greppable) and either raise `stacklevel` so the warning lands on user code (verify per ingress: kwargs, `Settings()` from env) or emit under a category `paa` owns so the gate matches. Add a regression test asserting `warning.filename` is inside `src/paa/` (or that the recorded warning survives `simplefilter("error", DeprecationWarning)`).
 
@@ -74,7 +74,7 @@ Claims checked: 20 (10 T-005 + 10 T-006) / unsupported-or-partial: 3 (1 FALSE, 2
 - Recommended fix (root cause): normalize at the `process_signal` seam — apply `_first_person_parts(candidate.entity_name)` to every candidate the creator accepts regardless of extractor (or inside `LLMFactExtractor.extract`). Test: LLM `I` triple → `user` @0.3 and the fact lands on the same entity row as a rule-path first-person fact.
 
 ### R-W3-004 [MINOR] Concurrent `/memory/drain` can interleave the shared extractor's drop counters (facts unaffected)
-- Location: `src/paa/memory/creator.py:467-483,823-841,1100-1104`, `src/paa/api/app.py:273-285`. Evidence [VERIFIED]: the single-flight docstring claims no concurrent caller; the rule extractor has no `await` inside `extract()` (safe), but the LLM extractor awaits the model mid-`extract()` while holding the shared `self._drops`. Two concurrent `run_batch` calls on the shared `runtime.memory_creator` reset/snapshot each other's counters. Impact is miscounted drops only — candidates and facts are per-call locals, so nothing is written twice or lost.
+- Location: `src/paa/memory/creator.py:467-483,823-841,1100-1104`, `src/paa/api/app.py:279-291`. Evidence [VERIFIED]: the single-flight docstring claims no concurrent caller; the rule extractor has no `await` inside `extract()` (safe), but the LLM extractor awaits the model mid-`extract()` while holding the shared `self._drops`. Two concurrent `run_batch` calls on the shared `runtime.memory_creator` reset/snapshot each other's counters. Impact is miscounted drops only — candidates and facts are per-call locals, so nothing is written twice or lost.
 - Why: the in-code invariant is documented but the claim "no such caller exists" is false for the API path; operators diagnosing drops under concurrent drains would get wrong numbers.
 - Recommended fix: make the invariant true, not the claim — either serialize drains (existing backpressure gate already exists at app.py:275; extend it or lock `run_batch` per creator), or have `MemoryCreator` instantiate/use a per-call extractor copy. Do not "fix" by adding locking inside counter mutation alone (the reset/snapshot pair must become atomic across the await). At minimum, correct the docstring to the counters-only impact.
 
@@ -113,7 +113,7 @@ Claims checked: 20 (10 T-005 + 10 T-006) / unsupported-or-partial: 3 (1 FALSE, 2
 - **Migration/rollback:** PASS — no schema change; revert = two code commits; facts/counters are not persisted state.
 - **Observability:** MINOR ISSUE (R-W3-001, R-W3-005) — batch INFO aggregates and result objects are good; per-signal DEBUG-only + silent deprecation are the gaps.
 - **Maintainability/conventions:** PASS — long why-comments, `class X(str, enum.Enum)` untouched, no new `noqa`/`type: ignore`, lazy-import pattern matches curator/decay precedent, no new `if TYPE_CHECKING:` block (formatting lock untouched).
-- **Docs impact:** Gate failures R-W3-DOCS already triaged to improver per brief; no independent docs findings. `explicit_prune_floor`/deprecation field comments are thorough [VERIFIED config.py:221-248].
+- **Docs impact:** Gate failures R-W3-DOCS already triaged to improver per brief; no independent docs findings. `explicit_prune_floor`/deprecation field comments are thorough [VERIFIED config.py:222-249].
 
 ## 7. Optimizations
 | # | Location | Evidence | Impact | Effort | Risk | Verdict |

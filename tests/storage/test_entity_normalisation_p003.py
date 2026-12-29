@@ -202,11 +202,12 @@ def test_schema_version_is_six() -> None:
     value is the CURRENT version — after this file's own v6 came v7 (W8,
     C8.6: the marketplace kind vocabulary), v8 (stored fact normalisation,
     #95), v9 (the entity rowid pinned as an INTEGER PRIMARY KEY, #96) and
-    v10 (#107: the session column on the chat signal row) — so 10 is the
-    expected number now. The test's purpose (version derived from the
-    migration list, never restated) is unchanged.
+    v10 (#107: the session column on the chat signal row) and v11 (#343:
+    the partial unique index on live queue_messages correlations) — so 11
+    is the expected number now. The test's purpose (version derived from
+    the migration list, never restated) is unchanged.
     """
-    assert SCHEMA_VERSION == 10
+    assert SCHEMA_VERSION == 11
 
 
 async def test_a_fresh_database_has_the_normalised_columns(tmp_path: Path) -> None:

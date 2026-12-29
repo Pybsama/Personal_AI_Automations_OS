@@ -57,7 +57,7 @@ this report says so plainly and does not count them as real harness support.
 
 - **Evidence:**
   - The adapter contract is exactly three facts + a closed mediation vocabulary:
-    `[VERIFIED src/paa/evals/harnesses.py:59-85]` — `HarnessAdapter(harness_id, mediation,
+    `[VERIFIED src/paa/evals/harnesses.py:60-85]` — `HarnessAdapter(harness_id, mediation,
     description, command: Callable[[EvalTask, Path], tuple[str,...]], child_env)`. Mediation is
     one of `("mediated","observed")` `[VERIFIED harnesses.py:56]`, enforced at construction
     `[VERIFIED harnesses.py:69-76]`.
