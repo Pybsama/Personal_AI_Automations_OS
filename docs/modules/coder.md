@@ -71,7 +71,7 @@ runs strictly between the PRE hook and `journal.before`
 1. **File tools** (`write_file` / `edit_file` / single-file `apply_patch`):
    `plan_file_effect` (`src/paa/coder/fs_write_tools.py:197`) jails the
    target and captures the prior — bytes (`capture_prior`) or bytes **and**
-   permission mode (`capture_prior_for_delete`, `src/paa/effects/files.py:176`)
+   permission mode (`capture_prior_for_delete`, `src/paa/effects/files.py:471`)
    — into the blob store, always before the mutation. The minted `EffectSpec`
    rides the frozen ctx (`ToolCtx.effect`, `src/paa/coder/loop.py:926`), so
    PROPOSED attests the compensation before anything touches disk, and
@@ -134,7 +134,7 @@ Seven ledger-facing tools: `check_runtime`, `list_tasks`, `task_status`,
 `submit_task`, `run_task`, `read_ledger`, `verify_ledger` (`:85`). They read
 the ledger projection (not derived caches) and return JSON with errors as values.
 
-### `commands.py` — slash commands
+### `src/paa/coder/commands.py` — slash commands
 Built-ins: `/help`, `/clear`, `/model`, `/mode`, `/compact`, `/cost` (`:184`–`:189`).
 Custom commands from `.md` files with `$ARGUMENTS`/`$1`..`$9` substitution.
 

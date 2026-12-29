@@ -51,7 +51,7 @@ revocation store DDL, `ensure_tables`, `record_for_package`, `StagedTreeDigests`
 the archive writer (`storage/coldlake/artifacts.py:111-169` — one CAS ref feeds
 `sha256_checksum`, `size_bytes` and `blob_uri`), the quarantine writer
 (`memory/creator.py:2006-2037` — inline `payload_content`, `blob_uri` NULL, a content
-hash that is no CAS address), the retention census (`retention/sweeper.py:468-501`),
+hash that is no CAS address), the retention census (`retention/sweeper.py:469-501`),
 and the three improve commits (ea7f4f39, 742fd586, 961ac406).
 
 ## 1. R-FIN-002 (MAJOR) — the specialist install state now travels
@@ -76,7 +76,7 @@ review named the un-revocation-after-restore consequence explicitly).
     reader restores them. No shape change, so no `/2`.
   - `FILE_TREE_ROOTS` gains `"specialists/installed"` — the precise sub-root the
     installer's own layout constant names [VERIFIED
-    src/paa/marketplace/specialist_installer.py:227], mirroring the existing
+    src/paa/marketplace/specialist_installer.py:228], mirroring the existing
     `"skills/installed"` entry: the rows resolve *into* that tree, so carrying rows
     without bytes would restore evidence that cannot execute. (`specialists/` holds
     nothing else today — only `installed/` exists anywhere in the tree [RAN rg ->

@@ -218,7 +218,7 @@ COMMS.md:78; the report's original "22" was corrected there.
   report, which is already correct.
 
 ### R-W1-303 [MINOR] The read path and the write path answer differently about the same 404
-- **Location:** `src/paa/storage/coldlake/minio_backend.py:357-367`
+- **Location:** `src/paa/storage/coldlake/minio_backend.py:358-367`
   (`_is_ambiguous_absence`) vs `:604-656` (`_namespace_is_absent`).
 - **Evidence:** `[VERIFIED minio_backend.py:367]` the write-side predicate is
   `translated.details.get("s3_code") == _S3_STATUS_AS_CODE` — it needs the *code*; the

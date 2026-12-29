@@ -32,7 +32,7 @@ and the S3 live suite really does drive the real path.
 
 ## FINDINGS
 
-### F-1 · MAJOR · `src/paa/agents/orchestrator.py:561` (and `:445`) · a second human-gate request in one lineage is silently swallowed, and the task commits with it unanswered
+### F-1 · MAJOR · `src/paa/agents/orchestrator.py:562` (and `:445`) · a second human-gate request in one lineage is silently swallowed, and the task commits with it unanswered
 
 **What is wrong.** `AWAITING_HUMAN_ATTESTATION` carries no `discriminator` and
 no `attempt`, so the ledger's idempotency key
@@ -272,7 +272,7 @@ does not know it."* The router **does** know it in the common construction:
 (`router.py:202-227`), and `Settings.policy.mode` carries the deployment's
 mode — but the constructor narrows it to `ModelSettings` and discards it.
 `Runtime.build` likewise hands the mode to `RouterModelAdapter`
-(`src/paa/runtime.py:299`) and not to the router.
+(`src/paa/runtime.py:300`) and not to the router.
 
 There is no in-tree caller of `router.healthcheck()` today (I checked:
 `grep -rn "healthcheck" src/` finds only the providers' and the sandbox's),
