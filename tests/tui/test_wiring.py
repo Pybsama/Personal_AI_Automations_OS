@@ -575,3 +575,40 @@ class TestWithNaming:
         wiring = self._wiring(ledger, db)
         with pytest.raises(ValueError, match="unknown naming mode"):
             wiring.with_naming("banana")
+
+    async def test_the_switch_keeps_the_work_tools_door_and_confirm(
+        self, paa_home: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        """Issue #423: /naming must not drop the workspace door or confirm hook."""
+        from paa.chat.work_tools import ChatWorkTools
+        from paa.coder.permissions import ToolPermissionPolicy as CoderPolicy
+        from paa.coder.workspace import Workspace
+
+        async def _confirm(name: str, args: dict[str, Any], reason: str) -> bool:
+            return True
+
+        door = ChatWorkTools(ledger, Workspace(paa_home), policy=CoderPolicy())
+        door.bind_confirm(_confirm)
+        wiring = ChatWiring.from_parts(
+            ledger=ledger,
+            db=db,
+            creator=MemoryCreator(db),
+            settings=ChatSettings(),
+            model=EchoChatModel(),
+            work_tools=door,
+        )
+        switched = wiring.with_naming("auto")
+        assert switched.work_tools is door
+        assert switched.service.work_tools is door
+        assert switched.resilient is wiring.resilient
+        assert switched.service.work_tools._confirm is not None
+        assert await switched.service.work_tools._confirm("x", {}, "reason") is True
+
+        # Chained switches preserve identity as well.
+        switched_back = switched.with_naming("manual")
+        assert switched_back.work_tools is door
+        assert switched_back.service.work_tools is door
+        assert switched_back.resilient is wiring.resilient
+
+        # When no workspace door is bound, None stays None.
+        assert self._wiring(ledger, db).with_naming("auto").work_tools is None

@@ -389,6 +389,7 @@ class ChatWiring:
             model=self.resilient,
             signals=self.signals,
             extensions=self.extensions,
+            work_tools=self.work_tools,
         )
         return ChatWiring(
             service=service,
@@ -403,6 +404,7 @@ class ChatWiring:
             sandbox=self.sandbox,
             allow_weak_isolation=self.allow_weak_isolation,
             extensions=self.extensions,
+            work_tools=self.work_tools,
             context_settings=self.context_settings,
             model_source=self.model_source,
         )
