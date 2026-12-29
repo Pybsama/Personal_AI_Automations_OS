@@ -31,7 +31,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-16-01 | High | consistency / audit-trail | coder pipeline door (cli/pipeline.py) +  | src/paa/cli/pipeline.py:589-596; src/paa/coder/pipeline.py:174-179, 451–464; con | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-16-02 (merged alias — see canonical) | High | security / policy | coder pipeline door (cli/pipeline.py) +  | src/paa/cli/pipeline.py:587 (`ToolPermissionPolicy(mode=resolved_mode)`); src/pa | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-17-01 (merged alias — see canonical) | High | correctness / docs | cli (doctor) + models wiring (cross-ref  | src/paa/cli/main.py:670-688 (doctor key check `os.environ.get(name) or dotenv_va | confirmed | CONFIRMED (agent-27) | OPEN |
-| F-17-02 | High | correctness / reliability | cli/acp.py + acp/client.py | src/paa/cli/acp.py:198-219 (`acp.close()` only on the success path, outside any  | confirmed | CONFIRMED (agent-27) | OPEN |
+| F-17-02 | High | correctness / reliability | cli/acp.py + acp/client.py | src/paa/cli/acp.py:202-223 (`acp.close()` only on the success path, outside any  | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-18-01 | High | correctness / security | paa.tui (dashboard runner + dispatcher) | src/paa/tui/runner.py:812 (`approved: bool | None = decision == "y"` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-18-01 | High | correctness / security | paa.tui (dashboard runner + dispatcher) | src/paa/tui/runner.py:38 (`approved: bool | None = args.get("approved") == "y"` | confirmed | CONFIRMED (agent-27) | OPEN |
 | F-18-02 | High | consistency / broken core workflow | paa.tui.chat.wiring / paa.chat.service | src/paa/tui/chat/wiring.py:131-184 (`ChatWiring.from_runtime` has no `extensions` | confirmed | CONFIRMED (agent-27) | OPEN |
@@ -76,7 +76,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-05-08 | Medium | auditing/consistency | coder/pipeline.py + cli/pipeline.py | src/paa/cli/pipeline.py:589-596 (facade built with `call_journal` but no `tool_j | confirmed | not individually verified | OPEN |
 | F-06-01 | Medium | security / consistency (effective-vs-req | paa.sandbox.wsl_backend | src/paa/sandbox/wsl_backend.py:128-129 (static `isolation_level`), 310–323 (unsh | confirmed | CONFIRMED (agent-27 spot) | OPEN |
 | F-06-02 | Medium | security (shell command construction) | paa.sandbox.wsl_backend | src/paa/sandbox/wsl_backend.py:329-331 (`env_assignments = " ".join(f"{k}={_shel | confirmed | not individually verified | OPEN |
-| F-06-03 | Medium | security / resource-limit correctness | paa.sandbox.docker_backend, paa.sandbox. | src/paa/sandbox/docker_backend.py:1353 + 1549–1557 (`docker logs` read whole via | confirmed | not individually verified | OPEN |
+| F-06-03 | Medium | security / resource-limit correctness | paa.sandbox.docker_backend, paa.sandbox. | src/paa/sandbox/docker_backend.py:1453 + 1549–1557 (`docker logs` read whole via | confirmed | not individually verified | OPEN |
 | F-06-04 | Medium | security / robustness (resource-limit by | paa.skills.adapters.mcp (SandboxedMcpCli | src/paa/skills/adapters/mcp.py:351 (`self._buffer += chunk`), 336–356 (read loop | confirmed | not individually verified | OPEN |
 | F-06-10 | Medium | testing | paa.sandbox.wsl_backend, tests/sandbox | tests/sandbox/test_wsl_backend.py:1-33 (whole file asserts `describe()` only); t | confirmed | not individually verified | OPEN |
 | F-06-12 | Medium | security / consistency (wave-1 cross-ref | paa.agents.policy, paa.agents.reasoning, | src/paa/sandbox/base.py:8-12 ("The policy layer is expected to refuse high-risk  | confirmed | not individually verified | OPEN |
@@ -90,7 +90,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-08-02 | Medium | correctness / robustness | src/paa/context/budget.py, src/paa/confi | src/paa/context/budget.py:73-97 (`CharEstimator`, `math.ceil(len(text)/4.0)`), b | confirmed | not individually verified | OPEN |
 | F-08-03 | Medium | correctness / consistency (roadmap gap s | src/paa/context/gatherer.py + src/paa/pi | src/paa/context/gatherer.py:607-618 (`_route` returns the directive); src/paa/pi | confirmed | not individually verified | OPEN |
 | F-08-04 | Medium | correctness / auditability | src/paa/context/gatherer.py | src/paa/context/gatherer.py:242-278 (`_rank_key`: tier 0 = any slot resolver, ti | confirmed | not individually verified | OPEN |
-| F-08-05 | Medium | security / consistency | src/paa/agents/reasoning.py, src/paa/cha | src/paa/agents/reasoning.py:189-197 (`_prompt`: `rendered = "\n".join(f"- {e.get | confirmed | not individually verified | OPEN |
+| F-08-05 | Medium | security / consistency | src/paa/agents/reasoning.py, src/paa/cha | src/paa/agents/reasoning.py:217-225 (`_prompt`: `rendered = "\n".join(f"- {e.get | confirmed | not individually verified | OPEN |
 | F-09-03 | Medium | correctness / consistency | storage.queue (SqliteDistributedLock ove | src/paa/storage/queue/sqlite_backend.py:457 (`row["expires_at"] > now_iso`) and  | confirmed | not individually verified | OPEN |
 | F-09-04 | Medium | consistency | storage.relational (shared serializer) + | src/paa/storage/relational/database.py:657-659 (`dumps`, implicit `allow_nan=Tru | confirmed | not individually verified | OPEN |
 | F-09-05 | Medium | correctness / reliability | storage.relational.migrations | src/paa/storage/relational/migrations.py:2243-2245 (residual named in code: "The | confirmed | not individually verified | OPEN |
@@ -127,7 +127,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-17-04 | Medium | consistency / correctness | cli/main.py, cli/pipeline.py | src/paa/cli/main.py:333-338 (submit prints yellow `phase:` + error, raises nothi | confirmed | not individually verified | OPEN |
 | F-17-05 | Medium | correctness / operations | cli/main.py serve + daemon.py | src/paa/cli/main.py:1320-1341 (serve: settings → bind → build → `daemon.start()` → | confirmed | not individually verified | OPEN |
 | F-18-03 | Medium | security / ux | paa.tui.chat.screens / paa.tui.chat.cons | src/paa/tui/chat/screens.py:1485 (`await self.service.install(skill, allow_unver | confirmed | not individually verified | OPEN |
-| F-18-04 | Medium | security | paa.tui.chat.plain | src/paa/tui/chat/plain.py:331-342 (`sink` -> `self._write_raw(sanitize(delta))`  | confirmed | not individually verified | OPEN |
+| F-18-04 | Medium | security | paa.tui.chat.plain | src/paa/tui/chat/plain.py:330-341 (`sink` -> `self._write_raw(sanitize(delta))`  | confirmed | not individually verified | OPEN |
 | F-18-05 | Medium | consistency | paa.tui.chat.app | src/paa/tui/chat/app.py:777-832 (`switch_session` clears the stream without chec | confirmed | not individually verified | OPEN |
 | F-18-06 | Medium | performance | paa.tui.chat.screens | src/paa/tui/chat/screens.py:449-452 (`on_input_changed` -> `run_worker(self.refr | confirmed | not individually verified | OPEN |
 | F-18-07 (merged alias — see canonical) | Medium | performance | paa.chat.service / paa.chat.session | src/paa/chat/service.py:279 (`await self.resume_session(session_id)` at the top  | confirmed | not individually verified | OPEN |
@@ -199,7 +199,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-02-09 (merged alias — see canonical) | Low | correctness | agents/policy | src/paa/agents/policy.py:208 (`self._rule_cache: … | None = None`), 267–278 (`_l | confirmed | not individually verified | OPEN |
 | F-02-10 | Low | consistency (migration edge) | agents/orchestrator | src/paa/agents/orchestrator.py:848-863 (release emits `attempt=state.attempts`,  | likely | not individually verified | OPEN |
 | F-02-11 | Low | improvement | thread/handoff + cli/thread | src/paa/thread/handoff.py:298-323 (`read_packet`) and docstring claim at 8–11 (" | confirmed | not individually verified | OPEN |
-| F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:485-509 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |
+| F-02-12 | Low | correctness | agents/orchestrator | src/paa/agents/orchestrator.py:522-545 (`except PaaError` around the pipeline dr | likely | not individually verified | OPEN |
 | F-02-13 | Low | testing | tests/agents, tests/effects, tests/threa | tests/agents/test_orchestrator.py:1313-1327 (`TestResume` runs the task once and | confirmed | not individually verified | OPEN |
 | F-03-06 | Low | robustness / consistency | paa.ledger.store, paa.ledger.recovery | src/paa/ledger/store.py:92 (`EventType(row["latest_event_type"])` in `Correlatio | confirmed | not individually verified | OPEN |
 | F-03-07 | Low | correctness | paa.ledger.replay, paa.context.allocator | src/paa/ledger/replay.py:176-180 (`updates["modality"] = event.execution_mode`,  | confirmed | not individually verified | OPEN |
@@ -225,7 +225,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-07-12 | Low | roadmap gap | memory/facts.py | src/paa/memory/facts.py:1172-1254 (`supersede`, `supersession_chain`, `latest_vers | confirmed | not individually verified | OPEN |
 | F-07-13 | Low | consistency | memory/curator.py | src/paa/memory/curator.py:156-161 (injected `MemorySettings` forwarded to DecayS | confirmed | not individually verified | OPEN |
 | F-07-14 | Low | correctness (growth) | memory/contradiction.py | src/paa/memory/contradiction.py:130-157 (no exclusion of facts already parked in | confirmed | not individually verified | OPEN |
-| F-08-06 | Low | correctness / honesty | src/paa/agents/reasoning.py, src/paa/con | src/paa/agents/reasoning.py:184-185 (`elements[:40]`); src/paa/context/budget.py | confirmed | not individually verified | OPEN |
+| F-08-06 | Low | correctness / honesty | src/paa/agents/reasoning.py, src/paa/con | src/paa/agents/reasoning.py:212-213 (`elements[:40]`); src/paa/context/budget.py | confirmed | not individually verified | OPEN |
 | F-08-07 | Low | consistency / dead code (with a quality  | src/paa/context/compaction.py, src/paa/c | src/paa/context/compaction.py:81-325 (the only references outside itself are the | confirmed | not individually verified | OPEN |
 | F-08-08 | Low | consistency / dead code | src/paa/context/metrics.py, src/paa/memo | src/paa/context/metrics.py:385-683 (`hybrid_retrieval_score`, `memory_importance | confirmed | not individually verified | OPEN |
 | F-08-09 | Low | correctness / ux | src/paa/agents/context_agents.py | src/paa/agents/context_agents.py:89-98 (`_KeywordExpander.expand`: `slots = [t f | confirmed | not individually verified | OPEN |
@@ -272,11 +272,11 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-16-10 | Low | security | coder/git_integrity.py, coder/git_tools. | src/paa/coder/git_integrity.py:244-311 (gate runs once per call, before the verb | suspected | not individually verified | OPEN |
 | F-17-06 (merged alias — see canonical) | Low | correctness / ux | api/app.py | src/paa/api/app.py:86-120 (`status="ok"` hardcoded at :83); src/paa/daemon.py:13 | confirmed | not individually verified | OPEN |
 | F-17-07 | Low | consistency / security (defense-in-depth | cli/observe.py vs cli/record.py | src/paa/cli/observe.py:41-60 + 174–186 (`_RESERVED_CHILD_ENV` refuses PATH/LD_PR | confirmed | not individually verified | OPEN |
-| F-17-08 | Low | consistency | cli (cross-command) | refusal→2: thread.py:245-247,318–320,361–363,386–388; eval.py:73-75,132–159,192– | confirmed | not individually verified | OPEN |
+| F-17-08 | Low | consistency | cli (cross-command) | refusal→2: thread.py:270-272,318–320,361–363,386–388; eval.py:73-75,132–159,192– | confirmed | not individually verified | OPEN |
 | F-17-09 | Low | ux | cli/main.py | src/paa/cli/main.py:264 (`mod = ComplexityModality(modality.upper()) if modality else None`) | confirmed | not individually verified | OPEN |
 | F-17-11 | Low | docs / ux | README + cli/main.py | README.md:66 (`paa memory facts` offered bare) vs src/paa/cli/main.py:1633-1635 | confirmed | not individually verified | OPEN |
 | F-17-12 | Low | correctness | cli/main.py + ledger/store.py | src/paa/cli/main.py:966-971 (`events_since(..., limit=100_000)`, ascending defau | likely | not individually verified | OPEN |
-| F-17-13 | Low | correctness / reliability | acp/server.py | src/paa/acp/server.py:374-411 (`on_delta` runs inside the turn's try; a `BrokenP | likely | not individually verified | OPEN |
+| F-17-13 | Low | correctness / reliability | acp/server.py | src/paa/acp/server.py:380-417 (`on_delta` runs inside the turn's try; a `BrokenP | likely | not individually verified | OPEN |
 | F-17-15 | Low | security / ux | cli/main.py + api | src/paa/cli/main.py:774-777 (serving banner, no warning), config.py:985-1000 (esc | confirmed | not individually verified | OPEN |
 | F-17-17 | Low | correctness | cli/init_wizard.py | src/paa/cli/init_wizard.py:348-349 (`from_environment = os.environ.get(entry.key | suspected | not individually verified | OPEN |
 | F-18-09 | Low | consistency | paa.chat.context_bundle | src/paa/chat/context_bundle.py:411-413 (`floorless = gatherer_settings.model_cop | confirmed | not individually verified | OPEN |
@@ -301,7 +301,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-19-11 | Low | consistency | src/paa/observability/logging.py; src/pa | src/paa/runtime.py:438 (the sole `bind_correlation` call site in src); src/paa/c | confirmed | not individually verified | OPEN |
 | F-20-08 | Low | performance / ux | tui.chat.wiring / memory.facts | `src/paa/tui/chat/wiring.py:260` (`facts = await repo.query_facts(limit=200)` —  | confirmed | not individually verified | OPEN |
 | F-20-09 | Low | performance / storage growth | storage.relational.database / storage.qu | `src/paa/storage/relational/database.py:547-555` (`Database.vacuum()` exists; gr | confirmed | not individually verified | OPEN |
-| F-20-10 | Low | performance | daemon / storage.queue / storage.relatio | `src/paa/daemon.py:164-168` (`_dispatch_loop` → `_claim_and_run` every 0.5 s; `c | confirmed | not individually verified | OPEN |
+| F-20-10 | Low | performance | daemon / storage.queue / storage.relatio | `src/paa/daemon.py:186-190` (`_dispatch_loop` → `_claim_and_run` every 0.5 s; `c | confirmed | not individually verified | OPEN |
 | F-20-13 | Low | performance / ux | chat.session / tui.chat.screens | `src/paa/chat/session.py:690-721` (`list_sessions`: one `events_since` scan for  | confirmed | not individually verified | OPEN |
 | F-21-08 | Low | testing | src/paa/ledger/store.py | tests/ledger/test_store.py:153-172 (`asyncio.gather` — interleaving on one event | confirmed | not individually verified | OPEN |
 | F-21-09 | Low | testing | tests/conftest.py | tests/conftest.py:110-121 (`ClassVar[dict[str, bytes]]`, docstring says the shar | confirmed | not individually verified | OPEN |
@@ -375,7 +375,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-25-20 | Nit | robustness | validation/patch | src/paa/validation/patch.py:827-852 (`os.fsync(stream.fileno())` at :844; | confirmed | not individually verified | OPEN |
 | F-25-21 | Nit | correctness (cosmetic) | validation/patch | src/paa/validation/patch.py:567-568, 610 (`newline = "\r\n" if "\r\n" in text el | confirmed | not individually verified | OPEN |
 | F-01-07 | Improvement | architecture | src/paa/api, src/paa/tui | src/paa/api/app.py:86-93 (function-local `from paa.tui.runner import build_panel | confirmed | not individually verified | OPEN |
-| F-01-09 | Improvement | robustness | src/paa/runtime.py | src/paa/runtime.py:1020-1052 (`except Exception` at :1028, :1038, :1048; intent state | confirmed | not individually verified | OPEN |
+| F-01-09 | Improvement | robustness | src/paa/runtime.py | src/paa/runtime.py:1045-1077 (`except Exception` at :1028, :1038, :1048; intent state | confirmed | not individually verified | OPEN |
 | F-03-09 | Improvement | security / docs | storage schema, paa.ledger.store | src/paa/storage/relational/schema_sqlite.sql:36-74 and src/paa/storage/relationa | confirmed | not individually verified | OPEN |
 | F-04-14 | Improvement | correctness (defense-in-depth) | coder.agent vs pipelines.replay | `src/paa/coder/agent.py:378-384` (guidance strings "do not re-run" injected as a | likely | not individually verified | OPEN |
 | F-06-11 | Improvement | security / diagnostics | paa.sandbox.docker_backend | src/paa/sandbox/docker_backend.py:881-949 (`_detect_runtime` = membership in `do | confirmed | not individually verified | OPEN |
@@ -393,7 +393,7 @@ Every finding links to its complete explanation in the corresponding agent repor
 | F-23-17 | Improvement | testing (docs tooling) | tests/conventions/, scripts | docs/plans/archive/2026-11-09-next-spec-revised.md:102 (N0.1: "add `test_markdown_links. | confirmed | not individually verified | OPEN |
 | F-05-15 | Roadmap gap | consistency | pipelines/builtin.py | src/paa/pipelines/builtin.py:713-719 (`commit` docstring: the ADR-0051 "commit r | confirmed | not individually verified | OPEN |
 | F-08-15 | Roadmap gap | roadmap gap | src/paa/agents/orchestrator.py, src/paa/ | src/paa/ledger/replay.py:65-66 (AWAITING_HUMAN excluded from resumable — parks p | confirmed | not individually verified | OPEN |
-| F-11-02 | Roadmap gap | roadmap/correctness | `paa.memory.creator` / `paa.storage.graph` | `src/paa/runtime.py:1888,793-801,907-918` (creator built without `graph_store`; s | confirmed | not individually verified | OPEN |
+| F-11-02 | Roadmap gap | roadmap/correctness | `paa.memory.creator` / `paa.storage.graph` | `src/paa/runtime.py:1919,793-801,907-918` (creator built without `graph_store`; s | confirmed | not individually verified | OPEN |
 | F-24-05 | Roadmap gap | testing / roadmap | src/paa/evals | `src/paa/evals/harnesses.py:31-35` ("the two adapters shipped here are **scripte | confirmed | not individually verified | OPEN |
 | F-24-06 | Roadmap gap | roadmap | Horizon 1 exit / gate G1 | `docs/operations/2026-11-09-next-spec/g1-decision.md:3` ("Status: PENDING — oper | confirmed | not individually verified | OPEN |
 | F-24-10 | Roadmap gap | roadmap | Horizon 2 / decision gate G2 / belief B3 | H2.6 done-when `docs/ROADMAP.md:108` ("A written measurement: what share of the  | confirmed | not individually verified | OPEN |

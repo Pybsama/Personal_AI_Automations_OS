@@ -8,7 +8,7 @@ read from the current working directory.
 
 **explicit kwargs > environment (`PAA_*`) > `.env` file > defaults**
 (`config.py:7`). `get_settings()` is `lru_cache`d (`config.py:527`); callers
-that change `PAA_HOME` must call `reset_settings_cache()` (`config.py:1613`).
+that change `PAA_HOME` must call `reset_settings_cache()` (`config.py:1667`).
 
 ## Two-layer .env reading
 
@@ -65,7 +65,7 @@ scaffold door, `paa pipeline new` — offered, never run. Exit codes:
 | `mcp` | `MCPSettings()` | SPEC 2 W4 MCP server |
 
 `_propagate_home` re-roots storage paths when `home` is overridden directly
-(`config.py:1535`). `ensure_directories()` creates all state dirs
+(`config.py:1589`). `ensure_directories()` creates all state dirs
 (`config.py:1763`).
 
 ### `StorageSettings`
@@ -306,7 +306,7 @@ Provider `api_key_env` tuples are defined per row in `registry.py:_SPECS`
 
   validated too.
 - `extra="ignore"` — unknown `PAA_*` fields are ignored, not errors
-  (`config.py:1345-1354`).
+  (`config.py:1399-1408`).
 - `SettingsConfigDict(validate_default=True)` (`config.py:1590`) — defaults are
   validated too.
 - `extra="ignore"` — unknown `PAA_*` fields are ignored, not errors

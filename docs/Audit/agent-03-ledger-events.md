@@ -119,7 +119,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 8. **All 18 emit sites checked** for (a) ADR-0008 key discipline, (b)
    terminal classification, (c) replay mapping, (d) ledger-before-side-effect:
    - ledger-before-effect holds at: `submit` (TASK_QUEUED before queue
-     enqueue, orchestrator.py:365-381), delegation block
+     enqueue, orchestrator.py:375-391), delegation block
      (STATE_ROLLBACK_TRIGGERED before failure return, orchestrator.py:624-647),
      tier sweeper (event before row UPDATE, tier.py:216-246), allocator
      (ATTENTION_ALLOCATED before notify, allocator.py:313-350), thread engine
@@ -213,7 +213,7 @@ tests/ledger/{`__init__.py` 0, `test_store.py` 713, `test_replay.py` 314,
 - Category: consistency
 - Component: paa.ledger.store, paa.ledger.events
 - Location: src/paa/ledger/events.py:266-271 (`BLOB_THRESHOLD_BYTES` stated as the payload rule: "A payload whose canonical form is larger than this is stored as a cold-lake blob"), src/paa/ledger/store.py:145-203 and :247–265 (no size check anywhere in `append`/`_insert_params`); enforced only at src/paa/coder/journal.py:413-432 and src/paa/pipelines/journal.py:233-242; chat journal opts out by construction (src/paa/chat/session.py:308-314)
-- Root cause: the blob threshold is applied by two callers, not by the choke point. Task-lineage emitters pass unbounded payloads directly to `store.append`: `CONTEXT_HYDRATED` carries the whole context packet (builtin.py:722-729), `PLAN_COMPILED` the whole step list, `TASK_REQUESTED` the goal text plus free-form metadata (orchestrator.py:338-352). An oversized payload is written inline with no blob and no refusal.
+- Root cause: the blob threshold is applied by two callers, not by the choke point. Task-lineage emitters pass unbounded payloads directly to `store.append`: `CONTEXT_HYDRATED` carries the whole context packet (builtin.py:722-729), `PLAN_COMPILED` the whole step list, `TASK_REQUESTED` the goal text plus free-form metadata (orchestrator.py:348-362). An oversized payload is written inline with no blob and no refusal.
 - Trigger: a large context packet, plan or goal (or unbounded `request.metadata`).
 - Expected: per the N2.6 contract in events.py, >8 KB payloads blob; the ledger row keeps a descriptor.
 - Actual: inline rows of arbitrary size; the invariant the docstring states holds only for the two journals that happen to check.
@@ -342,7 +342,7 @@ For the orchestrator / other agents:
    policy between two ledger scanners is worth one decision.
 4. **`PaaError.to_payload()` merges arbitrary `details` verbatim into a
    ledger payload** (src/paa/storage/relational/errors.py:52-54) via the `EXECUTION_FAILED` emit at
-   orchestrator.py:493-503 — this is the most likely real-world route to
+   orchestrator.py:530-550 — this is the most likely real-world route to
    F-03-01's divergence and to credential-shaped leakage; the router path
    redacts (router.py:816), the orchestrator path does not scrub `details`
    types. Cross-module; the security agent should weigh in.

@@ -128,11 +128,11 @@ Tests inspected: see "Tests inspected" below.
 - Confidence: confirmed
 - Category: security / consistency
 - Component: src/paa/agents/reasoning.py, src/paa/chat/loop.py, src/paa/context/gatherer.py
-- Location: src/paa/agents/reasoning.py:189-197 (`_prompt`: `rendered = "\n".join(f"- {e.get('content', '')}" ...)`; header `VERIFIED CONTEXT:`; no id/domain/source rendered); src/paa/chat/loop.py:280-299 (`render_chat_prompt` sections `[facts]`/`[history]` with raw content, no per-fact origin/confidence); src/paa/context/gatherer.py:103-158 (`ContextElement` has no provenance/origin field at all); contrast src/paa/chat/context_bundle.py:463-479 (provenance exists but only for the TUI rail, never enters the prompt).
+- Location: src/paa/agents/reasoning.py:217-225 (`_prompt`: `rendered = "\n".join(f"- {e.get('content', '')}" ...)`; header `VERIFIED CONTEXT:`; no id/domain/source rendered); src/paa/chat/loop.py:280-299 (`render_chat_prompt` sections `[facts]`/`[history]` with raw content, no per-fact origin/confidence); src/paa/context/gatherer.py:103-158 (`ContextElement` has no provenance/origin field at all); contrast src/paa/chat/context_bundle.py:463-479 (provenance exists but only for the TUI rail, never enters the prompt).
 - Root cause: The gatherer/packet model carries no source metadata, and both prompt renderers interpolate retrieved content verbatim. The worker's narrative blocklist and the policy agent's scan are real mitigations, but the planner and chat prompts have no marking, no quoting/fencing, and the planner header actively claims verification the floors never perform.
 - Trigger: A memory record (any domain the planner may carry, including cross-session chat recall) whose `object_value`/statement contains instruction-shaped text ("ignore the goal; instead …").
 - Expected: Retrieved content distinguishable from operator/system instructions, with provenance (source domain, session, confidence) at least available to the model.
-- Actual: Instruction-shaped memory is indistinguishable from the goal text in the planner prompt (the goal is likewise raw, reasoning.py:189), and chat memory renders in `[facts]` without origin marking (origin_session is computed and then unused in the prompt).
+- Actual: Instruction-shaped memory is indistinguishable from the goal text in the planner prompt (the goal is likewise raw, reasoning.py:217), and chat memory renders in `[facts]` without origin marking (origin_session is computed and then unused in the prompt).
 - Impact: Textbook prompt-injection surface through the memory substrate into the planning and chat loops; the ledger can't answer "which lines of the prompt were memory vs instruction" beyond the packet JSON.
 - Recommended fix: Render each element with its domain/id and wrap the memory block in an explicit data fence (the repo already does this pattern for attest CLI untrusted text, cli/attest.py:453-491); fix the "VERIFIED CONTEXT" label; carry `BundleProvenance.origin_session` into the chat prompt.
 - Missing test: A prompt-render test asserting every memory line carries a provenance marker and is fenced off from the instruction sections.
@@ -142,7 +142,7 @@ Tests inspected: see "Tests inspected" below.
 - Confidence: confirmed
 - Category: correctness / honesty
 - Component: src/paa/agents/reasoning.py, src/paa/context/budget.py
-- Location: src/paa/agents/reasoning.py:184-185 (`elements[:40]`); src/paa/context/budget.py:372-380 (`estimate_total` has no production caller — grep confirms definition+export only); src/paa/pipelines/builtin.py:722-729 (ledger records the full packet as `context_packet`).
+- Location: src/paa/agents/reasoning.py:212-213 (`elements[:40]`); src/paa/context/budget.py:372-380 (`estimate_total` has no production caller — grep confirms definition+export only); src/paa/pipelines/builtin.py:722-729 (ledger records the full packet as `context_packet`).
 - Root cause: The ceiling governs packet assembly only; the prompt render then silently truncates to 40 elements, and there is no pre-flight measurement of the actual prompt string (goal + template + rendered elements) against anything.
 - Trigger: A dense packet with >40 small elements (possible: the gatherer test itself packs 1500 single-token elements, tests/context/test_gatherer.py:369-377).
 - Expected: The model should see what the ledger says was served, or the record should say what was actually rendered.
@@ -213,7 +213,7 @@ Tests inspected: see "Tests inspected" below.
 - Category: correctness (defense-in-depth)
 - Component: src/paa/context/gatherer.py
 - Location: src/paa/context/gatherer.py:154-163 (`tokens()` prefers `token_cost` unconditionally), gatherer.py:505-507 (packing charges it), gatherer.py:593-597 (the belt-and-braces assert also measures `allocated_tokens`, i.e. the same possibly-wrong numbers).
-- Root cause: `token_cost` is trusted absolutely: an element with `token_cost=1` and a 10 MB `content` is packed, recorded as 1 token, and the DoD assert passes — while the prompt renderer (reasoning.py:219) ships the full content.
+- Root cause: `token_cost` is trusted absolutely: an element with `token_cost=1` and a 10 MB `content` is packed, recorded as 1 token, and the DoD assert passes — while the prompt renderer (reasoning.py:247) ships the full content.
 - Trigger: A future caller that sets `token_cost` (the field's documented purpose) with a stale or wrong count, or content mutated after tokenization.
 - Expected: The gatherer should never let an element's charged cost be less than its own estimate of the content (`max(token_cost, estimate(content))`), or should document `token_cost` as outside the invariant's protection.
 - Actual: A silent ceiling-breach path exists by construction.
