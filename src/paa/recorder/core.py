@@ -88,6 +88,7 @@ __all__ = [
     "MCP_SERVERS_CONFIG_NAME",
     "OPENCODE_MCP_CONFIG_NAME",
     "POLICY_MODES",
+    "PROXY_BOOTSTRAP",
     "PolicySpec",
     "RecordOutcome",
     "RecorderCore",
@@ -291,19 +292,54 @@ def child_env_for_run(run_id: str, run_dir: Path, workspace: Path) -> dict[str, 
 MCP_SERVERS_CONFIG_NAME = "mcp-servers.json"
 OPENCODE_MCP_CONFIG_NAME = "opencode-mcp.json"
 
+#: The directory holding the ``paa`` package THIS process imported — the
+#: ``src/`` of the checkout this module is part of, or the ``site-packages``
+#: of a non-editable install. Derived from this module's own location, so it
+#: is the tree the recorder runs, never whatever tree an interpreter's install
+#: happens to resolve: a shared venv's editable install points at ONE
+#: checkout, so a worktree run on ``PYTHONPATH=<worktree>/src`` would record
+#: one tree while the sandboxed proxy grandchild imported another.
+_PROXY_IMPORT_ROOT = str(Path(__file__).resolve().parents[2])
 
-def proxy_command_argv(run_dir: Path | str) -> list[str]:
+#: The proxy grandchild's ``-c`` bootstrap when a caller names no other root.
+#:
+#: The grandchild gets no import path from its environment — ``PYTHONPATH`` is
+#: a reserved child-env name (:data:`paa.sandbox.base.RESERVED_CHILD_ENV`) no
+#: allowlist door may set (#338) — and under ``-c`` the interpreter puts the
+#: CURRENT DIRECTORY first on ``sys.path``. The grandchild's cwd is the
+#: vendor's: the workspace, which is untrusted, so a bare ``from paa.cli.main
+#: import app`` there resolves a planted ``paa/`` package ahead of the real
+#: one and hands the policy proxy's role to the workspace. The root is
+#: therefore named on the proxy's own command line, the one channel no
+#: reserved key governs — inserted at position 0, ahead of the cwd and of the
+#: interpreter's install. For a non-editable install the root is that
+#: install's own ``site-packages``, already on the path: the insert is a
+#: no-op.
+PROXY_BOOTSTRAP = (
+    f"import sys; sys.path.insert(0, {_PROXY_IMPORT_ROOT!r}); from paa.cli.main import app; app()"
+)
+
+
+def proxy_command_argv(
+    run_dir: Path | str, bootstrap: str = PROXY_BOOTSTRAP
+) -> list[str]:
     """The interpreter argv serving ``paa record proxy --run-dir <dir>``.
 
     Uses ``sys.executable`` with ``-u`` (issue #370) so the NDJSON protocol
     stream is never block-buffered, and resolves this checkout's CLI even
-    under a minimal sandbox PATH.
+    under a minimal sandbox PATH. ``bootstrap`` is the ``-c`` source the
+    grandchild runs; the default (:data:`PROXY_BOOTSTRAP`) names this
+    process's own ``paa`` import root first, so the proxy is the tree the
+    recorder runs. A caller that knows a different tree — the evals
+    launchers, whose scorer is not their own import — passes its own rooted
+    ``bootstrap``; a bare app import trusts the workspace cwd and the
+    interpreter's install, and must not come back.
     """
     return [
         sys.executable,
         "-u",
         "-c",
-        "from paa.cli.main import app; app()",
+        bootstrap,
         "record",
         "proxy",
         "--run-dir",
@@ -311,13 +347,16 @@ def proxy_command_argv(run_dir: Path | str) -> list[str]:
     ]
 
 
-def mcp_servers_config_json(run_dir: Path | str) -> str:
+def mcp_servers_config_json(
+    run_dir: Path | str, bootstrap: str = PROXY_BOOTSTRAP
+) -> str:
     """Build the ``mcpServers`` JSON config pointing at the run's proxy.
 
     Matches the shape ``claude-code`` (``--mcp-config``) and standard MCP
     clients expect. Carries no secrets — only the proxy command and argv.
+    ``bootstrap`` is forwarded to :func:`proxy_command_argv`.
     """
-    argv = proxy_command_argv(run_dir)
+    argv = proxy_command_argv(run_dir, bootstrap)
     config = {
         "mcpServers": {
             "paa-record": {
@@ -329,16 +368,19 @@ def mcp_servers_config_json(run_dir: Path | str) -> str:
     return json.dumps(config)
 
 
-def opencode_mcp_config_json(run_dir: Path | str) -> str:
+def opencode_mcp_config_json(
+    run_dir: Path | str, bootstrap: str = PROXY_BOOTSTRAP
+) -> str:
     """Build OpenCode's ``mcp`` JSON config pointing at the run's proxy.
 
     OpenCode reads this file from ``OPENCODE_CONFIG`` rather than an argv
     flag; the config lives in the run dir, never inside the workspace.
+    ``bootstrap`` is forwarded to :func:`proxy_command_argv`.
     """
     config = {
         "mcp": {
             "paa-record": {
-                "command": proxy_command_argv(run_dir),
+                "command": proxy_command_argv(run_dir, bootstrap),
                 "enabled": True,
             }
         }

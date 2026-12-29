@@ -42,6 +42,7 @@ from paa.evals.harnesses import (
 from paa.evals.runner import EvalRunner
 from paa.evals.scoring import CheckStatus
 from paa.evals.tasks import EvalError, load_tasks, task_set_root
+from paa.recorder.core import PROXY_BOOTSTRAP
 from paa.sandbox.base import RESERVED_CHILD_ENV
 from tests.evals._claude_stub import write_claude_stub
 from tests.evals.conftest import src_on_path
@@ -469,14 +470,17 @@ class TestTheLauncher:
         assert set(config) == {"mcpServers"}
         assert set(config["mcpServers"]) == {"paa-record"}
         server = config["mcpServers"]["paa-record"]
-        # The recorded_fake precedent verbatim: the run's own policy proxy,
-        # spawned through this checkout's CLI (design D1-C4), unbuffered
-        # (#370) — the proxy's stdout is the NDJSON protocol stream.
+        # The run's own policy proxy, spawned through this checkout's CLI
+        # (design D1-C4), unbuffered (#370) — the proxy's stdout is the
+        # NDJSON protocol stream. The ``-c`` names this checkout's ``src``
+        # first (the shared builder's ``PROXY_BOOTSTRAP``): the child env
+        # carries no import path, the vendor's cwd is the workspace, and
+        # the interpreter's own install may be another checkout's.
         assert server["command"] == sys.executable
         assert server["args"] == [
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            PROXY_BOOTSTRAP,
             "record",
             "proxy",
             "--run-dir",

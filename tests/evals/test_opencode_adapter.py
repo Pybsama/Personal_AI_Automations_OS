@@ -49,6 +49,7 @@ from paa.evals.runner import EvalRunner
 from paa.evals.scoring import CheckStatus
 from paa.evals.tasks import EvalError, EvalTask, load_tasks, task_set_root
 from paa.ledger.events import canonical_json
+from paa.recorder.core import PROXY_BOOTSTRAP
 from paa.recorder.record import read_summary, verify_record
 from paa.sandbox.base import RESERVED_CHILD_ENV
 from paa.sandbox.subprocess_backend import SubprocessSandbox
@@ -392,12 +393,16 @@ class TestTheLauncher:
         entry = written["mcp"]["paa-record"]
         assert set(entry) == {"command", "enabled"}
         # Unbuffered per #370: the proxy grandchild's stdout is the NDJSON
-        # protocol stream the vendor reads frame by frame.
+        # protocol stream the vendor reads frame by frame. The ``-c`` names
+        # this checkout's ``src`` first (the shared builder's
+        # ``PROXY_BOOTSTRAP``): the child env carries no import path, the
+        # vendor's cwd is the workspace, and the interpreter's own install
+        # may be another checkout's.
         assert entry["command"] == [
             sys.executable,
             "-u",
             "-c",
-            "from paa.cli.main import app; app()",
+            PROXY_BOOTSTRAP,
             "record",
             "proxy",
             "--run-dir",
