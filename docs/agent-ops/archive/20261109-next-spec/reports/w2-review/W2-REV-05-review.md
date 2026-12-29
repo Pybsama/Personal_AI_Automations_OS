@@ -29,7 +29,7 @@ All of: threshold measured on canonical bytes; boundary 8192 inline / 8193 blobb
 ### MAJOR-1 (deferred dependency, not a code defect in c2d25e3): production journal is built without a blob store — `src/paa/coder/agent.py:219`
 `CoderAgent.build` constructs `LedgerToolJournal(ledger, correlation_id)` with no `blob_store`, so an oversized journalled row **raises `ValueError` and aborts the tool call** (journal.py:426-431, correctly fail-closed) rather than blobbing. Today's journal rows are small by construction (240-char preview cap, 64-hex hashes), so this cannot fire on any current field — but N2.6 is not live in production until the composition root injects the configured store (the impl's NEED-2). Fix location is outside this task's write-set; tracked as a deferred dependency, not a blocker for c2d25e3.
 
-### MINOR-1: size enforcement lives only in the journal, not at `LedgerStore.append` — `src/paa/ledger/store.py:126`
+### MINOR-1: size enforcement lives only in the journal, not at `LedgerStore.append` — `src/paa/ledger/store.py:127`
 Any non-journal producer (orchestrator, recovery sweep) can still append a payload >8KB inline. The contract in `events.py` is opt-in per caller. This is a deliberate, disclosed scope limit (replay purity: `apply_event`/`replay` untouched and never fetch), but a future producer must remember to call `maybe_blob_payload`. A store-level guard would need a blob-store seam on `LedgerStore`, which is exactly the coupling BlobStoreLike was built to avoid — so the current shape is defensible; the risk is discoverability, not correctness.
 
 ### MINOR-2: blob preview is a raw canonical prefix, i.e. content — `src/paa/ledger/events.py:313-325`

@@ -123,7 +123,7 @@ cycle proof**. Your report should state which blocks you found load-bearing
 and why, so the deferral is on the record with evidence — and so a later
 reader does not mistake "vestigial" for "safe to convert".
 
-**One more thing to check and report:** `src/paa/storage/coldlake/__init__.py:38`
+**One more thing to check and report:** `src/paa/storage/coldlake/__init__.py:39`
 has a vestigial `TYPE_CHECKING` block (`paa.config.StorageSettings`) that you
 **may not** touch — W1-IMPL-01 owns that file in this wave. **Do not edit it.**
 Note it in your report as a deferred item.

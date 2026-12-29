@@ -76,15 +76,15 @@ Everything else in this document is plumbing around those two.
 | MCP server → `SkillContract` mapping | **works** | `src/paa/skills/adapters/mcp.py:831-885` |
 | MCP server process launch | **via `SandboxSession` — fixed in C5.3 (Wave 5)** | `src/paa/skills/adapters/mcp.py:317` — `sandbox.open(spec)` with the `SandboxSpec` env allowlist, workspace-jail cwd, memory ceiling and whole-tree kill on close; the ad-hoc `create_subprocess_exec` this row used to describe is gone, and a dispatch with no sandbox is refused. Only `SubprocessSandbox` implements `open()` today (`PROCESS`, not gVisor); Docker/WSL/dry-run refuse. |
 | The claim that this is contained | **was false; the false claim was deleted in C5.3** | the containment story is now stated honestly with the backend's own `IsolationLevel` label — `src/paa/skills/adapters/mcp.py:8-38` — and refusals at the boundary are `TOOL_CALL_DENIED` ledger rows (`manifest ∩ mandate ∩ policy`) |
-| Sandbox contract | **two contracts: `run` for one-shots, `open` for long-lived duplex children (`SandboxSession`)** | `src/paa/sandbox/base.py:895` — `Sandbox.run(spec) -> SandboxResult` — alongside `Sandbox.open(spec) -> SandboxSession` at `src/paa/sandbox/base.py:906` |
+| Sandbox contract | **two contracts: `run` for one-shots, `open` for long-lived duplex children (`SandboxSession`)** | `src/paa/sandbox/base.py:976` — `Sandbox.run(spec) -> SandboxResult` — alongside `Sandbox.open(spec) -> SandboxSession` at `src/paa/sandbox/base.py:987` |
 | Docker + gVisor backend | **one-shot `run()` implemented, honest; `open()` refused for now** | `src/paa/sandbox/docker_backend.py` — `run()` adds `--runtime runsc` only when the daemon reports it and reports `IsolationLevel.VM` only then, else `NAMESPACE`; `DockerSandbox.open()` raises `SandboxError` until a daemon-backed duplex session can be tested. |
 | gVisor container hardening | **already good** | `--read-only`, `--tmpfs /tmp`, `--memory`+`--memory-swap`, `--cpus`, `--pids-limit`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--network none` |
 | `runsc` on this host | **installed and registered** | `/usr/local/bin/runsc` → `runsc version release-20261012.0` (official release, checksum-verified); `/etc/docker/daemon.json` registers `runsc` for the worker containers with no `--host-uds` flag, and `runsc-uds` (`--host-uds=open`) for a daemon put back under gVisor (see §3.14.1). |
 | Docker daemon | **works, `runsc` and `runc`** | `docker info --format '{{json .Runtimes}}'` lists `runsc`; the runtime reports `VM` only when it is confirmed present, else `NAMESPACE`. |
-| The worker image `paa/base_worker:v4.1` | **built in Phase 0** | `deploy/worker/Dockerfile` — the image `DockerSandbox` launches for a plan step. It never existed before: it was a *string* in `src/paa/sandbox/docker_backend.py:108`, `src/paa/ledger/events.py:224` and the two SQL schemas, with no Dockerfile behind it. |
+| The worker image `paa/base_worker:v4.1` | **built in Phase 0** | `deploy/worker/Dockerfile` — the image `DockerSandbox` launches for a plan step. It never existed before: it was a *string* in `src/paa/sandbox/docker_backend.py:104`, `src/paa/ledger/events.py:224` and the two SQL schemas, with no Dockerfile behind it. |
 | The toolbox image `paa/toolbox:v1` | **built in Phase 0** | `deploy/toolbox/Dockerfile` — the image MCP servers and plugin commands run in. Carries Node 24, because most published MCP servers are npm packages started with `npx`. |
 | The `paa` daemon image | **can launch containers as of Phase 0** | the Docker client is installed (Docker's official static build, pinned by SHA-256), `/var/run/docker.sock` is mounted, and the socket's GID is added to the container user via `group_add` + `DOCKER_GID`. |
-| Skill registry (DB-backed, reliability, permissions) | **implemented and wired** | `src/paa/skills/{registry,usa}.py` — constructed by the chat extension surface (`src/paa/chat/extensions.py:479`) and read by the chat TUI's skill panel (`src/paa/tui/chat/console.py:359`); every dispatch goes through `UnifiedSkillAdapter` (`src/paa/chat/extensions.py:1108`), whose `mcp_server` arm builds `McpServerAdapter` through the adapter registry (`src/paa/chat/extensions.py:1092`) |
+| Skill registry (DB-backed, reliability, permissions) | **implemented and wired** | `src/paa/skills/{registry,usa}.py` — constructed by the chat extension surface (`src/paa/chat/extensions.py:481`) and read by the chat TUI's skill panel (`src/paa/tui/chat/console.py:359`); every dispatch goes through `UnifiedSkillAdapter` (`src/paa/chat/extensions.py:1228`), whose `mcp_server` arm builds `McpServerAdapter` through the adapter registry (`src/paa/chat/extensions.py:1212`) |
 | Coder tool protocol (`name`/`description`/`schema()`/`run(args) -> str`) | **works, live, tested** | `src/paa/coder/loop.py:125-135` |
 | Tool permission policy (allow/deny/ask globs, PLAN refuses mutating) | **works** | `src/paa/coder/permissions.py` |
 | `AgentLoop` gate order (hook → permission → confirm → execute → hook) | **works** | `src/paa/coder/loop.py:320`, `:387`, `:398`, `:407`, `:447` |
@@ -97,17 +97,17 @@ Everything else in this document is plumbing around those two.
    written, `McpServerAdapter`, `UnifiedSkillAdapter`, `SkillRegistry` were never constructed
    anywhere in `src/paa/` outside `src/paa/skills/` — dead code with no call site. They are wired
    now: `SkillRegistry` is constructed by the chat extension surface
-   (`src/paa/chat/extensions.py:479`) and by the chat TUI's skill panel
+   (`src/paa/chat/extensions.py:481`) and by the chat TUI's skill panel
    (`src/paa/tui/chat/console.py:359`), and each dispatch returns a `UnifiedSkillAdapter`
-   (`src/paa/chat/extensions.py:1108`) whose `mcp_server` arm builds `McpServerAdapter` through
-   the adapter registry (`src/paa/chat/extensions.py:1092`). What the wiring exercises is the
+   (`src/paa/chat/extensions.py:1228`) whose `mcp_server` arm builds `McpServerAdapter` through
+   the adapter registry (`src/paa/chat/extensions.py:1212`). What the wiring exercises is the
    *host boundary* this plan exists to build — the sandboxed spawn
    (`src/paa/skills/adapters/mcp.py:317`), the manifest ∩ mandate ∩ policy gate and the ledger
    trail — and the half still unbuilt is containment, not wiring: only `SubprocessSandbox`
    implements `open()` (`PROCESS`), and Docker/WSL/dry-run refuse.
 2. **The `Sandbox` ABC could not express a conversation.** `run()` returns a *total* outcome
    (`SandboxResult`) and closes stdin (`stdin=asyncio.subprocess.DEVNULL` in the Docker
-   backend, `src/paa/sandbox/docker_backend.py:1624`). An MCP stdio server is a duplex pipe held open for the
+   backend, `src/paa/sandbox/docker_backend.py:1644`). An MCP stdio server is a duplex pipe held open for the
    life of a session. This was the single hardest blocker and the reason the plan led
    with a sandbox refactor rather than with a tool registry; `open()` now supplies the
    duplex contract in the ABC (implemented today only by `SubprocessSandbox`, with Docker
@@ -169,8 +169,8 @@ Requires: `runsc` installed **and registered with the Docker daemon**
 
 `DockerSandbox` already does exactly this and already reports honestly: the runtime it
 requests comes from the configuration
-(`src/paa/sandbox/docker_backend.py:302-308`), and the isolation level it reports is
-`VM` only when that runtime is confirmed present (`src/paa/sandbox/docker_backend.py:477-487`).
+(`src/paa/sandbox/docker_backend.py:274-277`), and the isolation level it reports is
+`VM` only when that runtime is confirmed present (`src/paa/sandbox/docker_backend.py:386-397`).
 **No code change needed for L1 of the one-shot `run()` path** — it needs a host that is
 actually configured. The duplex `open()` path is the remaining gap: `DockerSandbox.open()`
 refuses until it can be tested against a daemon.
@@ -231,7 +231,7 @@ between the runtime and the tool.
 
 ### L5 — Environment & secrets
 
-`build_child_env` (`src/paa/sandbox/base.py:661-732`) builds the child env **from empty**. The host
+`build_child_env` (`src/paa/sandbox/base.py:799-909`) builds the child env **from empty**. The host
 env is never inherited. The plugin manifest declares env vars **by name**
 (`token_env = "ACME_API_KEY"`); the host resolves the *value* at spawn time from
 `os.environ` / `config.dotenv_value` and passes only the named ones.

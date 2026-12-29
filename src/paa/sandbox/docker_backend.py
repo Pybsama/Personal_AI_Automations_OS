@@ -91,6 +91,14 @@ _LOG_READ_CHUNK_BYTES = 65536
 #: up without a restart, long enough that a dashboard redraw is free.
 _IMAGE_PRESENCE_TTL_SECONDS = 60.0
 
+#: How long a :meth:`DockerSandbox.healthcheck` answer is reused before the
+#: daemon is probed again. Positive answers match
+#: :data:`_IMAGE_PRESENCE_TTL_SECONDS`; negative answers expire sooner so a
+#: transient socket blip at boot recovers without pinning the backend offline
+#: for the process lifetime.
+_HEALTHCHECK_TTL_SECONDS = 60.0
+_HEALTHCHECK_NEGATIVE_TTL_SECONDS = 10.0
+
 #: Short cooldown after an indeterminate image-presence probe failure so
 #: repeated ``run()`` calls do not re-spawn ``_probe()`` and ``docker image
 #: inspect`` on every call, while still recovering promptly after the blip.
@@ -307,6 +315,8 @@ class DockerSandbox(Sandbox):
             self._runtime == "runsc" if prefer_gvisor is None else prefer_gvisor
         )
         self._healthy: bool | None = None
+        #: Monotonic timestamp when ``_healthy`` was last probed.
+        self._healthy_checked_at: float | None = None
         #: Whether the daemon reports the *configured* runtime is registered.
         self._runtime_available: bool | None = None
         #: Why the runtime could not be determined, when it could not be.
@@ -709,26 +719,31 @@ class DockerSandbox(Sandbox):
         that then fails every run as a workload error.
 
         The image refusal is only on a **determinate absence**: a presence
-        probe that itself failed (``None`` — "could not tell") is retried
-        once only when it failed fast (not on timeout, to stay inside the
-        outer probe bound); if it is still indeterminate, the backend does
-        not refuse a daemon that just answered, logs a distinct warning,
-        leaves ``_healthy`` unset, and applies a cooldown so repeated
-        ``run()`` calls recover without spawning a probe storm. A probe that
-        timed out has just spent the whole ``_HEALTHCHECK_TIMEOUT_SECONDS``
-        budget, so its cooldown is never shorter than that budget; and an
-        indeterminate answer never overrides a determinate one that a
-        concurrent caller reached while this one awaited its probes.
+        probe that itself failed (``None`` — "could not tell") does not
+        refuse a daemon that just answered, because refusing on a guess is
+        the same lie the doctor refuses to tell, in the other direction.
+
+        The TTL is stamped when the probes *answer*, not when they start: a
+        probe that ran its whole timeout is the slow kind of "down", and a
+        stamp already older than the negative TTL would have the very next
+        call re-probe (and stall again) instead of reusing the refusal.
         """
-        latched = self._healthy
-        if latched is not None:
-            return latched
+        now = time.monotonic()
+        if self._healthy is not None and self._healthy_checked_at is not None:
+            ttl = (
+                _HEALTHCHECK_TTL_SECONDS
+                if self._healthy
+                else _HEALTHCHECK_NEGATIVE_TTL_SECONDS
+            )
+            if now - self._healthy_checked_at < ttl:
+                return self._healthy
         if self._indeterminate_until is not None:
-            if time.monotonic() < self._indeterminate_until:
+            if now < self._indeterminate_until:
                 return True
             self._indeterminate_until = None
         if not await self._probe():
             self._healthy = False
+            self._healthy_checked_at = time.monotonic()
             return self._healthy
         present, timed_out = await self._image_present_outcome()
         if present is None and not timed_out:
@@ -741,6 +756,7 @@ class DockerSandbox(Sandbox):
             )
             self._indeterminate_until = None
             self._healthy = False
+            self._healthy_checked_at = time.monotonic()
             return self._healthy
         if present is None:
             log.warning(
@@ -766,6 +782,7 @@ class DockerSandbox(Sandbox):
             return True
         self._indeterminate_until = None
         self._healthy = True
+        self._healthy_checked_at = time.monotonic()
         return self._healthy
 
     async def _probe(self) -> bool:
@@ -1081,9 +1098,12 @@ class DockerSandbox(Sandbox):
             # (drive letters, backslashes) — unusable in a Linux container
             # and a leak of the host toolchain's shape. PATH cannot join
             # the strip set above: a Linux container needs one, so the
-            # Windows-shaped value is *remapped*. A PATH the caller
-            # allowlisted deliberately (``spec.env``) is not
-            # Windows-shaped and passes through untouched.
+            # Windows-shaped value is *remapped*. Only the sandbox's own
+            # bootstrap PATH can land here: since #338, ``build_child_env``
+            # refuses a caller-supplied ``PATH`` in ``spec.env`` at the
+            # boundary, so the old "a PATH the caller allowlisted
+            # deliberately passes through untouched" case no longer exists
+            # — what reaches this remap is always the built value.
             child_env["PATH"] = _CONTAINER_DEFAULT_PATH
         # A Windows host's ``build_child_env`` takes the Windows branch, which
         # points TEMP/TMP at the workspace instead of HOME/TMPDIR (the scratch

@@ -60,7 +60,7 @@ still gets the strictness.
 
 **A host landmine, recorded so nobody re-diagnoses it:** the sandbox builds
 its child environment with `PATH=/usr/local/bin:/usr/bin:/bin`
-(`src/paa/sandbox/base.py:589`) — deliberately not the host's `PATH`. A plan step
+(`src/paa/sandbox/base.py:590`) — deliberately not the host's `PATH`. A plan step
 that runs `python -c …` therefore needs `python` in a *system* directory. This
 host has it (`/usr/bin/python → python3`). A host that does not will fail six
 assertions. **Do not widen the sandbox's `PATH`** — that is the security

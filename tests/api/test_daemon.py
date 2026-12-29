@@ -172,6 +172,77 @@ class TestDaemon:
         finally:
             await daemon.stop()
 
+    async def test_the_daemon_cannot_auto_execute_a_pending_approval_task(
+        self, runtime_full: Runtime
+    ) -> None:
+        """#306's invariant on the daemon path — the PR review's finding 3.
+
+        A pending-approval submission parks *inside* submit, before the
+        queue leg, so no ``orchestrator:core`` message ever exists for it.
+        The daemon's claim loop runs every claimed lineage unconditionally,
+        so the only thing that keeps a parked task parked is that there is
+        nothing to claim — the first shipped shape enqueued first and parked
+        after, and under ``paa serve`` the daemon claimed the task and drove
+        it to completion unimpeded. The release door — the gate route — is
+        the one path back into flight.
+        """
+        import uuid
+
+        import httpx
+
+        from paa.api.app import create_app
+        from paa.core.types import EventType
+
+        runtime = runtime_full
+        assert runtime.queue is not None
+        app = create_app(runtime)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            headers = {"Authorization": f"Bearer {app.state.api_token}"}
+            resp = await client.post(
+                "/tasks",
+                json={"goal": "parked for a human", "pending_approval": True},
+                headers=headers,
+            )
+            assert resp.status_code == 201
+            body = resp.json()
+            assert body["phase"] == "AWAITING_HUMAN"
+            assert body["queued"] is False
+            cid = uuid.UUID(body["correlation_id"])
+        # No queue message was minted — the daemon has nothing to claim.
+        assert await runtime.queue.depth(StreamName.ORCHESTRATOR_CORE) == 0
+
+        daemon = Daemon(runtime, dispatch_interval=0.02, ingestion_interval=10)
+        await daemon.start()
+        try:
+            # Real passes of the dispatch loop over the (empty) queue.
+            await asyncio.sleep(0.5)
+            proj = await runtime.project(cid)
+            assert proj.phase is TaskPhase.AWAITING_HUMAN
+            assert not proj.is_terminal
+            # Nothing executed: no stage of the pipeline ever ran.
+            events = await runtime.ledger.read_correlation(cid)
+            kinds = {e.event_type for e in events}
+            assert EventType.CONTEXT_HYDRATION_REQUESTED not in kinds
+            assert EventType.EXECUTION_STARTED not in kinds
+        finally:
+            await daemon.stop()
+
+        # The gate route is the one door back into flight: a human ruling
+        # re-admits the lineage, and the daemon — not this test — drives it.
+        await runtime.orchestrator.clear_human_gate(
+            cid, approved=True, approver={"kind": "os-user", "id": "ci"}
+        )
+        daemon = Daemon(runtime, dispatch_interval=0.02, ingestion_interval=10)
+        await daemon.start()
+        try:
+            proj = await _poll(runtime, cid, lambda p: p.is_terminal)
+            assert proj.phase is TaskPhase.COMMITTED
+        finally:
+            await daemon.stop()
+
     async def test_a_second_gate_cycle_completes_under_the_daemon(
         self, runtime_full_risky: Runtime
     ) -> None:

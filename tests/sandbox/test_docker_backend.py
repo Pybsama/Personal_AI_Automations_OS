@@ -768,6 +768,7 @@ async def test_healthcheck_indeterminate_result_does_not_un_refuse_a_determinate
         if probes == 1:
             # While this probe awaited, a concurrent healthcheck found the image absent.
             sb._healthy = False
+            sb._healthy_checked_at = docker_backend.time.monotonic()
             sb._indeterminate_until = None
         return None, False
 
@@ -1472,21 +1473,34 @@ def test_a_windows_host_path_does_not_leak_into_the_linux_container(
     assert f"PATH={docker_backend._CONTAINER_DEFAULT_PATH}" in envs
 
 
-def test_a_caller_allowlisted_linux_path_survives_the_remap(
+def test_a_caller_allowlisted_linux_path_is_refused_at_env_boundary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A ``PATH`` the spec allowlisted deliberately is not clobbered.
-
-    The remap exists for the Windows bootstrap value, not for the caller:
-    ``spec.env`` is the documented way to hand a workload a toolchain, and a
-    Linux-shaped allowlisted value must reach the container verbatim.
-    """
+    """Passing ``PATH`` through ``spec.env`` is refused at ``build_child_env`` (#338)."""
     monkeypatch.setattr(sandbox_base, "IS_WINDOWS", True)
     sb = DockerSandbox(SandboxSettings())
     spec = _spec_with(tmp_path, env={"PATH": "/opt/tools:/usr/bin:/bin"})
-    args = sb._build_args(spec, tmp_path, "paa-test")
+    with pytest.raises(SandboxError, match="PATH"):
+        sb._build_args(spec, tmp_path, "paa-test")
 
-    assert "PATH=/opt/tools:/usr/bin:/bin" in _env_assignments(args)
+
+def test_an_equals_bearing_path_name_is_refused_before_any_env_flag_is_built(
+    tmp_path: Path,
+) -> None:
+    """``{"PATH=": "/evil"}`` must never become ``--env PATH==/evil``.
+
+    The args builder serialises every entry as ``--env KEY=VALUE``, and Docker
+    splits that at the FIRST ``=`` keeping the last duplicate — so the key
+    ``"PATH="`` is ``PATH`` to the container, a reserved override the exact
+    reserved check cannot see. The boundary refuses it as malformed before
+    ``_build_args`` assembles a single flag; the key is named, not the value.
+    """
+    sb = DockerSandbox(SandboxSettings())
+    spec = _spec_with(tmp_path, env={"PATH=": "/evil"})
+    with pytest.raises(SandboxError) as exc_info:
+        sb._build_args(spec, tmp_path, "paa-test")
+    assert exc_info.value.details["keys"] == ["PATH="]
+    assert "/evil" not in str(exc_info.value)
 
 
 def test_windows_bootstrap_keys_never_reach_the_container_env(
@@ -2539,3 +2553,141 @@ def test_the_simple_profile_accommodates_the_container_fixed_cost() -> None:
     assert MODALITY_PROFILES[ComplexityModality.STANDARD].timeout_seconds == 10.0
     assert MODALITY_PROFILES[ComplexityModality.COMPLEX].timeout_seconds == 30.0
     assert MODALITY_PROFILES[ComplexityModality.MAX].timeout_seconds is None
+
+
+# ---------------------------------------------------------------------------
+# healthcheck monotonic TTL caching — Issue #341
+# ---------------------------------------------------------------------------
+
+
+async def test_healthcheck_caches_negative_then_recovers_after_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient probe failure must not pin _healthy=False for the backend lifetime."""
+    sb = DockerSandbox(SandboxSettings())
+    clock = [100.0]
+    probe_answers = [False, True]
+    probe_calls = 0
+
+    async def fake_probe() -> bool:
+        nonlocal probe_calls
+        answer = probe_answers[probe_calls]
+        probe_calls += 1
+        return answer
+
+    async def fake_image_present() -> tuple[bool, bool]:
+        return True, False
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_probe", fake_probe)
+    monkeypatch.setattr(sb, "_image_present_outcome", fake_image_present)
+
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+
+    # Inside the negative TTL window the cached refusal is reused.
+    clock[0] += docker_backend._HEALTHCHECK_NEGATIVE_TTL_SECONDS - 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+
+    # Once the negative TTL expires, the daemon is re-probed and recovers.
+    clock[0] += 1.0
+    assert await sb.healthcheck() is True
+    assert probe_calls == 2
+
+
+async def test_healthcheck_caches_positive_within_ttl_then_reprobes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive healthcheck answers are cached for the full TTL then refreshed."""
+    sb = DockerSandbox(SandboxSettings())
+    clock = [200.0]
+    probe_answers = [True, False]
+    probe_calls = 0
+
+    async def fake_probe() -> bool:
+        nonlocal probe_calls
+        answer = probe_answers[probe_calls]
+        probe_calls += 1
+        return answer
+
+    async def fake_image_present() -> tuple[bool, bool]:
+        return True, False
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_probe", fake_probe)
+    monkeypatch.setattr(sb, "_image_present_outcome", fake_image_present)
+
+    assert await sb.healthcheck() is True
+    assert probe_calls == 1
+
+    # Still within the positive TTL window: cached True, no extra probe.
+    clock[0] += docker_backend._HEALTHCHECK_TTL_SECONDS - 1.0
+    assert await sb.healthcheck() is True
+    assert probe_calls == 1
+
+    # After TTL expiry: re-probed and observes the daemon going away.
+    clock[0] += 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 2
+
+
+async def test_healthcheck_ttl_is_stamped_when_the_probe_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The TTL clock starts when the probes answer, not when they start.
+
+    A probe that runs its whole timeout is the slow kind of "down" (a wedged
+    daemon, not a refused socket). Stamping the refusal from the *start* would
+    store a timestamp already older than ``_HEALTHCHECK_NEGATIVE_TTL_SECONDS``,
+    so the very next ``run()`` gate would stall the full timeout again instead
+    of reusing the refusal — the window the negative TTL exists to provide.
+    """
+    sb = DockerSandbox(SandboxSettings())
+    clock = [300.0]
+    probe_calls = 0
+
+    async def slow_failed_probe() -> bool:
+        nonlocal probe_calls
+        probe_calls += 1
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return False
+
+    monkeypatch.setattr(docker_backend.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_probe", slow_failed_probe)
+
+    started_at = clock[0]
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+    # Stamped at the answer, a full probe budget after the call began.
+    assert sb._healthy_checked_at == started_at + docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+    assert sb._healthy_checked_at == clock[0]
+
+    # The refusal is reused for the whole negative TTL, counted from the answer.
+    clock[0] += docker_backend._HEALTHCHECK_NEGATIVE_TTL_SECONDS - 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 1
+
+    # ...and the daemon is re-probed once that window has passed.
+    clock[0] += 1.0
+    assert await sb.healthcheck() is False
+    assert probe_calls == 2
+
+    # The positive answer is stamped the same way, after both probes answer.
+    async def slow_ok_probe() -> bool:
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return True
+
+    async def slow_image_present() -> tuple[bool, bool]:
+        clock[0] += docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+        return True, False
+
+    monkeypatch.setattr(sb, "_probe", slow_ok_probe)
+    monkeypatch.setattr(sb, "_image_present_outcome", slow_image_present)
+    sb._healthy = None
+    sb._healthy_checked_at = None
+    started_at = clock[0]
+    assert await sb.healthcheck() is True
+    assert sb._healthy_checked_at == started_at + 2 * docker_backend._HEALTHCHECK_TIMEOUT_SECONDS
+    assert sb._healthy_checked_at == clock[0]
+
