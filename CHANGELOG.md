@@ -88,6 +88,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Add user-visible
   favour of the live `docs/Audit/remediation/findings-ledger.csv` (#99).
 - The redirect note left at `docs/plans-and-audits/MCP_AND_PLUGINS.md` by the #99 dedup is trimmed
   to a short pointer to the canonical `docs/MCP_AND_PLUGINS.md` (#289).
+- `paa acp serve` declares its v1 contract as chat-only: `--help` says so, and the `initialize`
+  reply carries `agentCapabilities._meta = {"mode": "chat-only", "workspaceTools": false}`. The
+  session cwd jails `fs/read_text_file` reads, but prompt turns wire no coder file-write, shell or
+  git tools (#419).
 
 ### Fixed
 
