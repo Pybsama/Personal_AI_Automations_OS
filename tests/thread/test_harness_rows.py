@@ -107,13 +107,16 @@ class TestTheRealRowsExist:
         [
             # The posture is a fact about approval, not the subcommand: the
             # two command bindings carry the CLI flag they launch with, and
-            # the one ACP-speaking binding carries its approval posture —
-            # recorded as unverified until the opt-in live check
+            # the two opencode ACP-speaking bindings carry their approval
+            # posture — recorded as unverified until the opt-in live check
             # (tests/acp/test_opencode_permission_ask_live.py) is run against
-            # the pinned build.
+            # the pinned build. ``opencode-acp`` (#302) shares ``OPENCODE``'s
+            # facts, so its row discloses the same residual on both the
+            # binding and its manifest row.
             ("claude-code", "CLI posture: --permission-mode acceptEdits"),
             ("codex", "CLI posture: -s workspace-write"),
             ("opencode", "approval posture: unverified"),
+            ("opencode-acp", "approval posture: unverified"),
         ],
     )
     def test_every_real_row_discloses_acp_write_terminal_residual(
