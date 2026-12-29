@@ -194,6 +194,7 @@ class AcpClient:
         self._write_lock = asyncio.Lock()
         self._buffer = bytearray()
         self._workspace: Path | None = None
+        self._session_id: str | None = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -321,12 +322,12 @@ class AcpClient:
         session_id = result.get("sessionId")
         if not isinstance(session_id, str) or not session_id:
             raise AcpError(INVALID_PARAMS, "session/new returned no sessionId")
+        self._session_id = session_id
         return session_id
 
     async def load_session(
         self,
         session_id: str,
-        cwd: str | Path | None = None,
         mcp_servers: list[dict[str, Any]] | None = None,
         *,
         timeout_seconds: float = _DEFAULT_TIMEOUT,
@@ -338,20 +339,22 @@ class AcpClient:
         :class:`~paa.acp.protocol.AcpError` on missing/invalid ``sessionId``
         or agent-side refusal, and :class:`TimeoutError` when the call
         exceeds ``timeout_seconds``.
+
+        The ``cwd`` is always the spawn workspace, exactly as
+        :meth:`new_session` sends it: :meth:`start` fixed the agent's cwd
+        jail and the ``fs/read_text_file`` root to one directory, and a
+        loaded session is not a door around either half — the containment
+        is not separable by an argument.
         """
         if not isinstance(session_id, str) or not session_id:
             raise AcpError(INVALID_PARAMS, "load_session requires a non-empty sessionId")
-        if cwd is None:
-            if self._workspace is None:
-                raise RuntimeError("start() before load_session()")
-            resolved_cwd = str(self._workspace)
-        else:
-            resolved_cwd = str(cwd)
+        if self._workspace is None:
+            raise RuntimeError("start() before load_session()")
         reply = await self.call(
             METHOD_SESSION_LOAD,
             {
                 "sessionId": session_id,
-                "cwd": resolved_cwd,
+                "cwd": str(self._workspace),
                 "mcpServers": list(mcp_servers) if mcp_servers is not None else [],
             },
             timeout_seconds=timeout_seconds,
@@ -359,10 +362,18 @@ class AcpClient:
         result = _result_of(reply, METHOD_SESSION_LOAD)
         returned_id = result.get("sessionId")
         if returned_id is None:
+            self._session_id = session_id
             return session_id
         if not isinstance(returned_id, str) or not returned_id:
             raise AcpError(INVALID_PARAMS, "session/load returned an invalid sessionId")
+        self._session_id = returned_id
         return returned_id
+
+    @property
+    def session_id(self) -> str | None:
+        """The agent's id for the live session — new or loaded — or ``None``
+        before one exists. The id a later :meth:`load_session` resumes."""
+        return self._session_id
 
     async def prompt(
         self,
