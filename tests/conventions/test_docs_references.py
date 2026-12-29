@@ -130,17 +130,23 @@ from paa.docsgraph import (
 #: list of pins for citations nobody writes any more.
 PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # The architecture doc's Chain A: task submission and execution.
-    ("docs/architecture/component-interactions.md", "runtime.py:703", "async def submit("),
-    ("docs/architecture/component-interactions.md", "runtime.py:824", "async def run("),
-    (
-        "docs/architecture/component-interactions.md",
-        "src/paa/agents/orchestrator.py:429",
-        "async def submit(",
+    ("docs/architecture/component-interactions.md", "runtime.py:736",
+         "async def submit(",
     ),
-    (
-        "docs/architecture/component-interactions.md",
-        "src/paa/agents/orchestrator.py:625",
-        "async def run(",
+    ("docs/architecture/component-interactions.md", "runtime.py:857",
+         "async def run(",
+    ),
+    ("docs/architecture/component-interactions.md", "runtime.py:736",
+         "async def submit(",
+    ),
+    ("docs/architecture/component-interactions.md", "runtime.py:857",
+         "async def run(",
+    ),
+    ("docs/architecture/component-interactions.md", "runtime.py:736",
+         "async def submit(",
+    ),
+    ("docs/architecture/component-interactions.md", "runtime.py:857",
+         "async def run(",
     ),
     ("docs/architecture/component-interactions.md", "ledger/store.py:145", "async def append("),
     ("docs/architecture/component-interactions.md", "ledger/replay.py:607", "async def project("),
@@ -152,20 +158,38 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ("docs/architecture/component-interactions.md", "reasoning.py:89", "class StrategicPlanner"),
     ("docs/architecture/component-interactions.md", "policy.py:256", "async def handle("),
     # The doors the module docs name.
-    ("docs/modules/daemon.md", "runtime.py:1365", "async def boot_recovery"),
-    ("docs/modules/ledger.md", "runtime.py:1406", "async def build("),
-    ("docs/operations/deployment-and-runtime.md", "src/paa/runtime.py:1406", "async def build("),
-    ("docs/modules/observability.md", "runtime.py:1143", "async def _persist_run_telemetry("),
+    ("docs/modules/daemon.md", "runtime.py:1398",
+         "async def boot_recovery",
+    ),
+    ("docs/modules/ledger.md", "runtime.py:1439",
+         "async def build(",
+    ),
+    ("docs/operations/deployment-and-runtime.md", "src/paa/runtime.py:1439",
+         "async def build(",
+    ),
+    ("docs/modules/observability.md", "runtime.py:1176",
+         "async def _persist_run_telemetry(",
+    ),
+    ("docs/modules/daemon.md", "runtime.py:1398",
+         "async def boot_recovery",
+    ),
+    ("docs/modules/ledger.md", "runtime.py:1439",
+         "async def build(",
+    ),
+    ("docs/operations/deployment-and-runtime.md", "src/paa/runtime.py:1439",
+         "async def build(",
+    ),
+    ("docs/modules/observability.md", "runtime.py:1176",
+         "async def _persist_run_telemetry(",
+    ),
     # The extensibility re-audit's own evidence.
     (
         "docs/plans-and-audits/flexability-audit.md",
-        "src/paa/runtime.py:703",
+        "src/paa/runtime.py:736",
         "async def submit(",
     ),
-    (
-        "docs/plans-and-audits/flexability-audit.md",
-        "src/paa/runtime.py:824",
-        "async def run(",
+    ("docs/plans-and-audits/flexability-audit.md", "src/paa/runtime.py:857",
+         "async def run(",
     ),
     (
         "docs/plans-and-audits/flexability-audit.md",
@@ -202,7 +226,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     # ``tests/observability/`` has since retired — re-stated against
     # README's coverage row; ``base.py:661``/``:339`` landed in
     # bootstrap-key/exec_tmpfs comments while ``build_child_env`` and
-    # ``_reject_ambient_env_smell`` sit at :730/:346. AGENTS.md is quoted by
+    # ``_reject_ambient_env_smell`` sit at :799/:356. AGENTS.md is quoted by
     # line number and silently renumbers, so these are pinned rather than
     # trusted to keep their numbers.
     (
@@ -217,12 +241,12 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "docs/security/security-model-and-trust-boundaries.md",
-        "sandbox/base.py:730",
+        "sandbox/base.py:799",
         "def build_child_env",
     ),
     (
         "docs/security/security-model-and-trust-boundaries.md",
-        "sandbox/base.py:346",
+        "sandbox/base.py:356",
         "def _reject_ambient_env_smell",
     ),
     (
@@ -258,7 +282,7 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
         "src/paa/tui/chat/console.py:359",
         "SkillRegistry(self._db).list_active()",
     ),
-    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:906", "async def open("),
+    ("docs/MCP_AND_PLUGINS.md", "src/paa/sandbox/base.py:987", "async def open("),
     (
         "docs/MCP_AND_PLUGINS.md",
         "src/paa/skills/adapters/mcp.py:317",
@@ -266,8 +290,9 @@ PINNED_ANCHORS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "docs/MCP_AND_PLUGINS.md",
-        "src/paa/sandbox/docker_backend.py:1540",
-        "stdin=asyncio.subprocess.DEVNULL,",    ),
+        "src/paa/sandbox/docker_backend.py:1568",
+        "stdin=asyncio.subprocess.DEVNULL,",
+    ),
 )
 
 

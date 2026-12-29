@@ -92,7 +92,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
    252-333, `_walk_schema_shape` 380-414). Unsupported-keyword screen lives only in
    `SchemaValidator.validate` (438-481) — **not** in `check`.
 7. **Test runner**: `PytestRunner.run` (test_runner.py:148-201) → sandbox contract
-   (sandbox/base.py:385-490: `exit_code: int | None`, `timed_out`, `killed_reason`,
+   (sandbox/base.py:395-500: `exit_code: int | None`, `timed_out`, `killed_reason`,
    `truncated_output`) → `parse` (203-287). Honest-pass invariant `ok` (82-93) requires
    pytest present ∧ collected ∧ exit 0 ∧ passed>0 — verified against the "missing pytest" and
    "no tests collected" traps.
@@ -164,7 +164,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Confidence: confirmed
 - Category: security
 - Component: validation/ast_scanner
-- Location: src/paa/validation/ast_scanner.py:665-733 (rules fire only on `Call` nodes whose
+- Location: src/paa/validation/ast_scanner.py:666 (rules fire only on `Call` nodes whose
   func is `Name`/`Attribute`; no `visit_Name` binding tracker — only import aliases at
   :546-549, :612-661); ast_scanner.py:900-936 (getattr checked only for dunder or
   **non-literal** names); ast_scanner.py:729-730
@@ -344,7 +344,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
   src/paa/validation/engine.py:212); src/paa/validation/engine.py:245-249 (`run_tests` branch), :377-398 (drift check)
 - Root cause: the adapter predates (or never grew) the two artifact fields; the engine's
   "check 5 runs the artifact" tier is therefore unreachable from the only production caller
-  (`PytestRunner` is exercised only by `evals/runner.py:750`).
+  (`PytestRunner` is exercised only by `evals/runner.py:753`).
 - Trigger: any runtime task.
 - Expected: `engine.py`'s docstring table (:13-26) presents tests as the last, expensive,
   load-bearing check of the pipeline; `docs/security` §9 repeats it.
@@ -450,7 +450,7 @@ test_test_runner.py (352), test_workspace.py (378), tests/coder/test_git_integri
 - Component: validation/test_runner
 - Location: src/paa/validation/test_runner.py:203-287 (`parse` reads `exit_code`, `stdout`,
   `stderr`, `timed_out`, `duration_ms` only; `SandboxResult.killed_reason` —
-  sandbox/base.py:437-447 `"timeout"|"start_timeout"|"memory"|"heartbeat"|…` — and
+  sandbox/base.py:447-457 `"timeout"|"start_timeout"|"memory"|"heartbeat"|…` — and
   `truncated_output` at :448-449 are never consulted or propagated to `PytestResult`)
 - Root cause: the parse layer predates/neglects the sandbox's kill taxonomy.
 - Trigger: suite OOM-killed mid-run (memory_mb=512 at :141, watchdog/cgroup kill), or a
