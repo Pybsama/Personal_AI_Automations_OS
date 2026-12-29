@@ -3027,8 +3027,8 @@ def _internal_agent_result(result: InvocationResult) -> AgentResult[Any]:
     the parent keeps receiving the ``AgentResult`` shape ``delegate`` has
     always returned: COMPLETED carries the child's bounded result text
     (and its own usage/latency accounting, which the in-process adapter
-    sees directly), a known non-completion — failed, timed out,
-    cancelled — is a structured failure naming the fate, and a genuinely
+    sees directly), a known non-completion — failed or timed
+    out — is a structured failure naming the fate, and a genuinely
     unknown outcome is a failure the caller parks, never an automatic
     retry. The mapping mirrors :func:`_child_agent_result` so both paths
     speak one failure vocabulary.
