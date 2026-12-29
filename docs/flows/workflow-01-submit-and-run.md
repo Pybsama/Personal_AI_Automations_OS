@@ -8,7 +8,7 @@ to `MUTATION_COMMITTED`. All paths verified against `src/paa/agents/orchestrator
 | Trigger | Entry | File |
 |---|---|---|
 | CLI | `paa submit "fix the login bug"` | `cli/main.py:160` → `Runtime.submit()` |
-| API | `POST /tasks?run=true` | `api/app.py:107` → `Runtime.submit()` + `Runtime.run()` |
+| API | `POST /tasks?run=true` | `api/app.py:113` → `Runtime.submit()` + `Runtime.run()` |
 | Programmatic | `rt.submit_and_run("...")` | `runtime.py:752` |
 
 ## Step-by-step execution
@@ -53,11 +53,11 @@ is durable before any work (`orchestrator.py` docstring).
    - `BoundedContextGatherer.compile()` packs within `token_ceiling` (1500).
 4. If `routing_directive == HARD_STOP_ESCALATE_TO_USER` → emit
    `AWAITING_HUMAN_ATTESTATION` (parks; `src/paa/pipelines/builtin.py:713`), return.
-5. Emit `CONTEXT_HYDRATED` with `context_packet` (`src/paa/pipelines/builtin.py:881`).
+5. Emit `CONTEXT_HYDRATED` with `context_packet` (`src/paa/pipelines/builtin.py:882`).
 
 ### 4. Plan — compile execution steps
 
-`_plan()` (`src/paa/pipelines/builtin.py:824`):
+`_plan()` (`src/paa/pipelines/builtin.py:825`):
 1. Skip if `plan_steps` already present (resume).
 2. SIMPLE: emit `PLAN_COMPILED` with one step (`{action: goal, agent: worker}`,
    `bypassed_planner: true`) (`src/paa/pipelines/builtin.py:405`).

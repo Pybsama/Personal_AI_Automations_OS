@@ -122,6 +122,7 @@ class TestExtensionSurfaceOverAcp:
             scanner=AstSecurityScanner(),
             permission_mode=PermissionMode.ASK,
             allow_unverified=True,
+            allow_weak_isolation=True,
         )
         discovered = await surface.discover(tmp_path / "hub")
         report = await surface.install(discovered[0])

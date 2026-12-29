@@ -84,10 +84,10 @@ committed version is what I audited.
 | `MalformedSchemaError` as a `PaaError` | `src/paa/models/base.py:187` | The orchestrator's `except PaaError` did not catch a `TypeError`, so no `EXECUTION_FAILED` was written and the run died unrecorded. Being a `PaaError` is what makes the run record it. |
 | `MalformedSchemaError` **not** a `StructuredOutputError` | `src/paa/models/base.py:199-206` | `StructuredOutputError` means "the provider answered, and the answer was wrong"; the router escalates on it, and the `MODEL_ESCALATED` record would then say reasoning material left the machine. A malformed schema is the *caller's* mistake and no better model can repair it. [VERIFIED `src/paa/models/router.py:500` escalates only on `StructuredOutputError` and `:502` on `ModelUnavailableError`; `MalformedSchemaError` is neither, so it propagates.] |
 | The **shared table**, read through a public entry point | `src/paa/models/base.py:76`, `:334-359` | One definition of "malformed" for three validators, so they cannot drift. The public entry point (`validate_instance`) rather than the private `_KEYWORD_SPECS` — reaching into another module's private name binds this module to that module's internals. |
-| The malformed keyword is reported at the **schema node** | `src/paa/models/base.py:326` | A schema error that points at the payload sends the author to the wrong place. `$.properties.a.minLength`. |
+| The malformed keyword is reported at the **schema node** | `src/paa/models/base.py:327` | A schema error that points at the payload sends the author to the wrong place. `$.properties.a.minLength`. |
 | The whole schema is walked, not only the branch the payload reaches | `src/paa/models/base.py:354` | A broken constraint in an untouched branch is still a broken contract. |
 | `skills/contracts.py` refuses with a **`ValueError`** | `src/paa/skills/contracts.py:205-208` | The module already refuses a bad schema *shape* with a `ValueError`; the caller (`SkillContract.validate_output`, `:537`) turns it into a `SkillContractError`. Following the existing convention rather than inventing a second one is what the brief asked for. |
-| The registration-time shape check refuses it too | `src/paa/skills/contracts.py:152-156` | A contract that parses is a contract every downstream layer may rely on; a broken one never reaches the adapter. |
+| The registration-time shape check refuses it too | `src/paa/skills/contracts.py:153-155` | A contract that parses is a contract every downstream layer may rely on; a broken one never reaches the adapter. |
 | `ModelUnavailableError` scrubs `**details` at construction | `src/paa/models/base.py:128-134` | The reason is identical to its sibling's: the details are built out of the provider's own output, and `PaaError.to_payload()` merges them into a ledger payload verbatim. |
 | The free-form policy written down once | `src/paa/models/base.py:275-308` (`redact_detail`) | "What *redacted* means for a free-form mapping" had to be decided and stated: every **string value** is scrubbed at any depth; the **keys** are not (they name a field and callers are written against them); a non-string, non-container value passes through unchanged so the details stay JSON-serialisable for the ledger. |
 
@@ -99,7 +99,7 @@ right:
 1. **The private import became a public entry point.** The draft reached into
    `paa.validation.schema_validator._KEYWORD_SPECS`. The committed code calls
    `validate_instance(None, schema)` and keeps the errors marked
-   `schema_error` [VERIFIED `src/paa/models/base.py:359`]. The cost of the
+   `schema_error` [VERIFIED `src/paa/models/base.py:362`]. The cost of the
    public route is that the instance half of the call is thrown away; the
    benefit is that the module binds to a published contract, and that the
    *same* function answers for all three validators.
@@ -224,7 +224,7 @@ Two behaviours worth naming, because they are *not* "unchanged":
 
 * `minLength: -1` and `multipleOf: 0` are now schema errors everywhere. That
   is wave 2's T-005 policy applied uniformly
-  (`src/paa/validation/schema_validator.py:128-132`: the ranges JSON Schema
+  (`src/paa/validation/schema_validator.py:130-132`: the ranges JSON Schema
   itself imposes are part of the shape), and the model layer now agrees with
   the gate instead of applying a constraint that can never fire.
 * A schema carrying a keyword the model validator does not **read**
@@ -415,7 +415,7 @@ violated.
 
 **3. The dependency *kind* is not new.** `paa.skills.contracts` and
 `paa.skills.usa` already import `paa.validation.schema_validator`
-[VERIFIED `src/paa/skills/contracts.py:45`, `src/paa/skills/usa.py:48`], and
+[VERIFIED `src/paa/skills/contracts.py:45`, `src/paa/skills/usa.py:49`], and
 `paa.validation` is the *deterministic, host-side* layer — the one the
 runtime treats as a security decision rather than an opinion
 (`src/paa/validation/__init__.py:1-13`). A validator reading a validator's

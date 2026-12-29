@@ -40,6 +40,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# ==== THE PROXY'S IMPORT ROOT — the one channel no reserved key governs ====
+#: This checkout's ``src``, derived from the launcher's own location
+#: (``<checkout>/evals/harnesses/<name>.py``): the tree the scorer loaded,
+#: never whatever tree the interpreter's editable install happens to resolve.
+#: A shared venv's editable install points at ONE checkout, so a git-worktree
+#: run would otherwise score one tree while the sandboxed proxy grandchild
+#: imported another.
+CHECKOUT_SRC = str(Path(__file__).resolve().parents[2] / "src")
+#: The proxy grandchild's ``-c`` bootstrap. ``build_child_env`` refuses
+#: ``PYTHONPATH`` in ``spec.env`` (#338), so the import path can no longer
+#: ride the child env — it rides the proxy's own command line instead.
+#: Position 0: the named root must win over the interpreter's own install,
+#: which may be another checkout's.
+PROXY_BOOTSTRAP = (
+    f"import sys; sys.path.insert(0, {CHECKOUT_SRC!r}); from paa.cli.main import app; app()"
+)
+
 #: The MCP protocol revision this harness speaks (the framing kit's own).
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -106,12 +123,14 @@ async def _run() -> int:
     # the NDJSON protocol stream this harness reads frame by frame, and a
     # reply left sitting in the interpreter's block buffer would stall the
     # next readline — frame delivery must not depend on the CLI flushing
-    # per frame on its own.
+    # per frame on its own. ``PROXY_BOOTSTRAP`` names this checkout's ``src``
+    # on the command line: the child env carries no import path (#338), and
+    # the interpreter's own install may be another checkout's.
     proxy = await asyncio.create_subprocess_exec(
         sys.executable,
         "-u",
         "-c",
-        "from paa.cli.main import app; app()",
+        PROXY_BOOTSTRAP,
         "record",
         "proxy",
         "--run-dir",

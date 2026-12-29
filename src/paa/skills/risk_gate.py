@@ -4,7 +4,7 @@
 skill at or above the threshold always demands a human decision, *regardless of
 mode*. That promise cannot be kept off the skill's own declaration alone: the
 declared ``risk_profile`` arrives from the skill's publisher (frontmatter for
-``claw_hub``/``marketplace``, a hardcoded constant for ``mcp_server``), so a
+``claw_hub``/``marketplace``, annotation-derived for ``mcp_server``), so a
 silent default or a self-serving ``0.05`` would defeat the gate exactly when it
 matters. The fix is the same one the grant matrix uses — a readable, diffable
 constant table, evaluated by a pure function, consulted by the dispatch state

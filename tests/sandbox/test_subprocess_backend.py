@@ -657,7 +657,10 @@ class TestKillTreeReachesOrphansPastTheRootsExit:
         holder = tmp_path / "holder.py"
         holder.write_text(
             "import os, sys, time\n"
-            "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
+            "tmp = sys.argv[1] + '.tmp'\n"
+            "with open(tmp, 'w', encoding='utf-8') as fh:\n"
+            "    fh.write(str(os.getpid()))\n"
+            "os.replace(tmp, sys.argv[1])\n"
             "time.sleep(60)\n",
             encoding="utf-8",
         )
@@ -687,9 +690,15 @@ class TestKillTreeReachesOrphansPastTheRootsExit:
         deadline = time.monotonic() + 10.0
         # ASYNC110: same poll shape — the file appears when the grandchild
         # gets to it, and no event exists to wait on.
-        while not pid_file.exists() and time.monotonic() < deadline:  # noqa: ASYNC110
+        pid_text = ""
+        while time.monotonic() < deadline:
+            if pid_file.exists():
+                pid_text = pid_file.read_text(encoding="utf-8").strip()
+                if pid_text:
+                    break
             await asyncio.sleep(0.02)
-        pid = int(pid_file.read_text())
+        assert pid_text, "the grandchild never wrote its pid file"
+        pid = int(pid_text)
         os.kill(pid, 0)  # sanity: the grandchild really is alive
 
         await SubprocessSandbox()._kill_tree(proc, _WindowsJobObject(256))

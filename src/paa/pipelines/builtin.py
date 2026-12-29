@@ -214,6 +214,7 @@ _BUILTIN_CAPABILITIES = frozenset(
 #: a mis-stated role cannot silently reach an arbitrary registered agent.
 _STAGE_ROLES: dict[AgentRole, str] = {
     AgentRole.CONTEXT_BUILDER_PLANNER: "context_builder",
+    AgentRole.CONTEXT_BUILDER_WORKER: "worker_context_builder",
     AgentRole.STRATEGIC_PLANNER: "planner",
     AgentRole.POLICY_RISK: "policy",
     AgentRole.WORKER: "worker",
@@ -321,6 +322,7 @@ class StageAgents:
     """
 
     context_builder: Agent | None = None
+    worker_context_builder: Agent | None = None
     planner: Agent | None = None
     policy: Agent | None = None
     worker: Agent | None = None
@@ -1086,6 +1088,10 @@ class BuiltinPlanExecuteCritique:
             if index in state.completed_steps:
                 continue  # resumed task: this step already landed
 
+            worker_packet: dict[str, Any] | None = None
+            if self.stages.worker_context_builder is not None:
+                worker_packet = await self._hydrate_worker(state, ctx, index, step)
+
             for attempt in range(self._max_step_retries + 1):
                 await self._host.emit(
                     agent_ctx.correlation_id,
@@ -1098,8 +1104,11 @@ class BuiltinPlanExecuteCritique:
                     discriminator=f"step-{index}",
                 )
 
+                worker_payload: dict[str, Any] = {"step": step, "index": index}
+                if worker_packet is not None:
+                    worker_payload["context_packet"] = worker_packet
                 message = self._host.message(
-                    state, agent_ctx, MessageType.EXECUTION_REQUEST, {"step": step, "index": index}
+                    state, agent_ctx, MessageType.EXECUTION_REQUEST, worker_payload
                 )
                 result = await ctx.call_agent(AgentRole.WORKER, message, agent_ctx.child())
 
@@ -1165,6 +1174,50 @@ class BuiltinPlanExecuteCritique:
             state = await self._host.project(agent_ctx.correlation_id)
 
         return state
+
+    async def _hydrate_worker(
+        self,
+        state: TaskProjection,
+        ctx: _FacadeProtocol,
+        index: int,
+        step: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Hydrate a bounded, narrative-free context packet for one plan step.
+
+        Enforces both hard rules of :class:`WorkerContextBuilder` before the
+        worker is dispatched: missing required primitives (``hydration_required``)
+        and any other builder failure (including the narrative-leak guard)
+        refuse the step cleanly instead of running an unhydrated worker. A
+        builder failure therefore fails the task before the retry loop starts,
+        consuming none of the step's retry budget — the planner stage's
+        fail-fast posture, a conscious asymmetry rather than an accident.
+        """
+        agent_ctx = ctx.agent_ctx
+        message = self._host.message(
+            state,
+            agent_ctx,
+            MessageType.CONTEXT_REQUEST,
+            {"step": dict(step), "index": index},
+        )
+        result = await ctx.call_agent(
+            AgentRole.CONTEXT_BUILDER_WORKER, message, agent_ctx.child()
+        )
+        if not result.ok:
+            telemetry = result.telemetry if isinstance(result.telemetry, dict) else {}
+            if telemetry.get("hydration_required"):
+                raise PaaError(
+                    "worker context hydration required",
+                    step_index=index,
+                    vacant_slots=list(telemetry.get("vacant_slots") or ()),
+                    hydration_required=True,
+                    cause=result.error or {},
+                )
+            raise PaaError(
+                "worker context hydration failed",
+                step_index=index,
+                cause=result.error or {},
+            )
+        return result.value if isinstance(result.value, dict) else {}
 
     async def _critique(
         self,

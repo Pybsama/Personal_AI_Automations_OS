@@ -121,7 +121,7 @@ def _service(ledger: LedgerStore, db: Database, home: Path | None) -> ConsoleSer
         db=db,
         home=home,
         permission_mode=PermissionMode.ASK,
-        sandbox=SubprocessSandbox(),
+        sandbox=SubprocessSandbox(), allow_weak_isolation=True,  # PROCESS fixture; #313 opt-in
     )
 
 
