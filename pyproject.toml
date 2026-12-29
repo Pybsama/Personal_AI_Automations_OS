@@ -52,7 +52,7 @@ api = ["fastapi>=0.115", "uvicorn[standard]>=0.58.0"]
 # present; the documented `dev` install therefore carries this extra.
 attest = ["cryptography>=42"]
 redis = ["redis>=5.2"]
-postgres = ["psycopg[binary,pool]>=3.2"]
+postgres = ["psycopg[binary,pool]>=3.3.11"]
 # S3-backed cold lake for the Docker deployment (ADR-0019, ADR-0026). boto3
 # speaks the S3 API; the filesystem CAS remains the laptop default.
 s3 = ["boto3>=1.35"]
