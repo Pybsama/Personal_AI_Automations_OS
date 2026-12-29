@@ -11,6 +11,7 @@ import enum
 import shlex
 from dataclasses import dataclass, field
 
+from paa.tui.commands import Surface, resolve_command
 from paa.tui.snapshot import Snapshot, parse_correlation_id
 
 __all__ = ["CommandKind", "CommandResult", "dispatch"]
@@ -77,21 +78,20 @@ def dispatch(raw: str, snapshot: Snapshot) -> CommandResult:
     # and is stored unmangled, `drive "<uuid>"` reaches the id parser bare.
     rest = [_unquote(tok) for tok in parts[1:]]
 
-    # `quit` (#145) closes the discoverability hole: the dashboard footer
-    # and help panel advertise `q`, and the natural long spelling answering
-    # "unknown command" was a trap, not a feature. It rides the same QUIT
-    # kind as every other spelling, so the runner's single quit path
-    # (its QUIT break) handles them all identically.
-    if head in {"q", ":q", ":quit", "quit", "exit", "quit!"}:
+    # Resolve both bare and single-slash spellings (plus aliases) via the
+    # shared command table (#320). Double-slash inputs remain unknown here.
+    canonical = resolve_command(head, Surface.DASHBOARD)
+
+    if canonical == "quit":
         return CommandResult(kind=CommandKind.QUIT)
-    if head in {"help", "?", "h"}:
+    if canonical == "help":
         return CommandResult(kind=CommandKind.HELP, note="type 'help' for the command list")
-    if head == "doctor":
+    if canonical == "doctor":
         return CommandResult(kind=CommandKind.DOCTOR)
-    if head in {"refresh", "r"}:
+    if canonical == "refresh":
         return CommandResult(kind=CommandKind.REFRESH)
 
-    match head:
+    match canonical:
         case "new":
             if len(rest) < 1:
                 raise ValueError("usage: new <goal>")

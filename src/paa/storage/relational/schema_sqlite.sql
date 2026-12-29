@@ -619,6 +619,9 @@ CREATE INDEX IF NOT EXISTS idx_queue_reclaim
     ON queue_messages(visible_after ASC) WHERE status = 'claimed';
 CREATE INDEX IF NOT EXISTS idx_queue_dead
     ON queue_messages(stream, enqueued_at DESC) WHERE status = 'dead';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_queue_live_correlation
+    ON queue_messages(stream, correlation_id)
+    WHERE correlation_id IS NOT NULL AND status IN ('ready', 'claimed');
 
 -- Arrival order, for the same reason as cold_lake_signals.arrival_seq: two
 -- messages enqueued inside the same clock tick must still dispatch in

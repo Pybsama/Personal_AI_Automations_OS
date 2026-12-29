@@ -27,6 +27,7 @@ lives.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import math
 import uuid
 from dataclasses import dataclass, field
@@ -292,6 +293,31 @@ def _token_usage_status(usage: dict[str, Any]) -> str:
     if unreported > 0 or partial > 0 or failed > 0:
         return "partial"
     return "complete"
+
+
+def _report_close_failure(component: str, exc: Exception) -> None:
+    """Log one component's teardown failure — and never raise doing it.
+
+    Issue #379: the log write goes to the same stream the process is
+    unwinding on, and that stream can already be gone. When the consumer of
+    the CLI's output — a black-box verification harness, a ``| head`` —
+    stops reading mid-command, the next ``print(file=stderr, flush=True)``
+    raises :class:`BrokenPipeError`. Raised from a ``close()`` handler's
+    own warning call, that exception replaces the one being handled and
+    aborts the teardown loop: every component after the failing one —
+    ``db`` last — is never closed. The relational substrate's aiosqlite
+    worker threads are non-daemon and only stop when their connection is
+    closed, so the interpreter then blocks forever in
+    ``threading._shutdown`` waiting for them, and ``paa doctor`` never
+    terminates (``timeout`` exit 124). A close failure must be reported,
+    but reporting it must never become the thing that prevents the close.
+    """
+    try:
+        log.warning("runtime.close_error", component=component, error=str(exc))
+    except Exception:
+        # The stream itself is gone — there is nowhere left to report to,
+        # and the components still queued behind this one have to close.
+        return
 
 
 class TurnUsageRecorder:
@@ -623,14 +649,16 @@ class Runtime:
 
     async def close(self) -> None:
         """Release every resource, in reverse dependency order."""
-        # The OTLP BatchSpanProcessor owns a worker thread. Close it with
-        # the runtime rather than relying on the Tracer's atexit fallback:
-        # runtimes are often released before process exit, and the fallback
-        # deliberately holds only a weak reference.
+        # Close the OTLP BatchSpanProcessor worker thread with the runtime
+        # rather than relying on the Tracer's weak-ref atexit fallback
+        # (runtimes are often released before process exit).
         try:
             self.tracer.shutdown()
         except Exception as exc:  # telemetry teardown must not mask runtime shutdown
-            log.warning("runtime.close_error", component="tracer", error=str(exc))
+            # Through the never-raising reporter, for the same reason the
+            # component loop below uses it: the tracer failure and its
+            # report both race the same dying stream (issue #379).
+            _report_close_failure("tracer", exc)
 
         for closer, name in (
             (getattr(self.graph_store, "close", None), "graph"),
@@ -638,6 +666,7 @@ class Runtime:
             (getattr(self.queue, "close", None), "queue"),
             (self._close_model_layer, "model_router"),
             (getattr(self.specialist_registry, "close", None), "specialist_registry"),
+            (lambda: _close_sandbox(self.sandbox), "sandbox"),
             (self.db.close, "db"),
         ):
             if closer is None:
@@ -645,7 +674,11 @@ class Runtime:
             try:
                 await closer()
             except Exception as exc:  # teardown must not mask the real error
-                log.warning("runtime.close_error", component=name, error=str(exc))
+                # Reported through the never-raising helper (issue #379): a
+                # warning that itself raises here would skip every component
+                # queued after the failing one — ``db`` last, whose aiosqlite
+                # worker threads never stop and hang the process at exit.
+                _report_close_failure(name, exc)
 
     async def _close_model_layer(self) -> None:
         """Release the model layer's HTTP sessions — named at every step.
@@ -2140,3 +2173,17 @@ def _bind_coding_specialist(runtime: Runtime) -> None:
         transcript_dir=runtime.settings.home / "coder" / "transcripts",
         model_router=runtime.model_router,
     )
+async def _close_sandbox(sandbox: Any) -> None:
+    """Release the sandbox backend, supporting both async and sync closers.
+
+    Prefers ``aclose`` over ``close`` when present, awaits any awaitable
+    result, and safely skips backends (or test doubles) that omit both.
+    """
+    if sandbox is None:
+        return
+    closer = getattr(sandbox, "aclose", None) or getattr(sandbox, "close", None)
+    if closer is None:
+        return
+    result = closer()
+    if inspect.isawaitable(result):
+        await result
