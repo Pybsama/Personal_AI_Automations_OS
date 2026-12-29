@@ -350,7 +350,7 @@ if self._agent_ctx.profile is not None:
     attested_clearance["profile_version"] = PROFILE_VERSION
 ```
 
-**Emitter 2 — blocked (POLICY_BLOCKED / SECURITY_VIOLATION), builtin.py:487-505** (golden row `policy_blocked.pipeline`; both event types share this builder — one golden asserts the shape for both):
+**Emitter 2 — blocked (POLICY_BLOCKED / SECURITY_VIOLATION), builtin.py:490-508** (golden row `policy_blocked.pipeline`; both event types share this builder — one golden asserts the shape for both):
 
 ```python
 payload={
@@ -368,13 +368,13 @@ payload={
 }
 ```
 
-**Emitter 3 — agent clearance, builtin.py:521-536** (golden row `policy_cleared.agent`): same additions; `"source": "deterministic_rule"`; `released_by` is **not** added on this path (the agent ruled; `source` carries determinism — do not invent a second who-field).
+**Emitter 3 — agent clearance, builtin.py:524-539** (golden row `policy_cleared.agent`): same additions; `"source": "deterministic_rule"`; `released_by` is **not** added on this path (the agent ruled; `source` carries determinism — do not invent a second who-field).
 
-**Emitter 4 — gate question (AWAITING_HUMAN_ATTESTATION), builtin.py:514-519** (golden row `gate.question`; not a POLICY_* event — stamped for evidence symmetry, phase unaffected): adds `"v": 1, "source": "deterministic_rule"` + the three profile keys iff configured. No `decision` key (the phase carries it; adding one would invite the fold to read it — it doesn't [VERIFIED replay.py:232-234 reads decision only for POLICY_CLEARED|POLICY_BLOCKED|SECURITY_VIOLATION]).
+**Emitter 4 — gate question (AWAITING_HUMAN_ATTESTATION), builtin.py:517-522** (golden row `gate.question`; not a POLICY_* event — stamped for evidence symmetry, phase unaffected): adds `"v": 1, "source": "deterministic_rule"` + the three profile keys iff configured. No `decision` key (the phase carries it; adding one would invite the fold to read it — it doesn't [VERIFIED replay.py:232-234 reads decision only for POLICY_CLEARED|POLICY_BLOCKED|SECURITY_VIOLATION]).
 
 **Emitter 5 — MCP auth refusal, mcp/server.py:703-718** (golden row `policy_blocked.mcp_auth`): existing payload unchanged + `"source": "deterministic_rule"` always + the three profile keys iff the server was constructed with `policy_profile`.
 
-**`plan_digest`:** `hashlib.sha256(canonical_json(steps).encode("utf-8")).hexdigest()` over the plan steps the stage is ruling on (`state.plan_steps` / the message payload's `steps`) — content-addresses the *decision's* subject. Rationale: ADR-0051 already demands "commit requires a `POLICY_CLEARED` covering the plan hash" [VERIFIED builtin.py:541-544 comment]; stamping the digest at the policy decision is the evidence half of that contract. `canonical_json` is imported from `paa.ledger.events` (the chain's own function [VERIFIED ledger/events.py:41-46]; no reimplementation).
+**`plan_digest`:** `hashlib.sha256(canonical_json(steps).encode("utf-8")).hexdigest()` over the plan steps the stage is ruling on (`state.plan_steps` / the message payload's `steps`) — content-addresses the *decision's* subject. Rationale: ADR-0051 already demands "commit requires a `POLICY_CLEARED` covering the plan hash" [VERIFIED builtin.py:544-547 comment]; stamping the digest at the policy decision is the evidence half of that contract. `canonical_json` is imported from `paa.ledger.events` (the chain's own function [VERIFIED ledger/events.py:41-46]; no reimplementation).
 
 **Proxy denial rows (record JSONL, not ledger)** [VERIFIED recorder/proxy.py:416-441]: `tool` already is the capability/action and `call_id` the target identity; add `"profile"` and `"profile_digest"` (from the retained summary, recomputed via `record.policy_digest` for consistency) when present. Additive keys in `/1` records follow the landed `policy_digest` precedent [VERIFIED record.py:598-605 comment "Additive key inside /1"].
 
@@ -652,7 +652,7 @@ Every ●/◐ in the table is exercised by a named test in D7 — **the table is
 ## §A Evidence appendix — commands run this session (read-only)
 
 1. `git branch --show-current` → `evrt/w1r-reconcile-harden`; `git status --short` → only the two untracked briefs (no source touched).
-2. `sed -n` reads: core/types.py:455-574; builtin.py:415-544; policy.py:240-539 + :44-115; pipelines/base.py:95-304; coder/permissions.py:30-149; recorder/core.py:80-199; recorder/proxy.py:115-150, 405-445; recorder/record.py:141-160, 595-615, 730-755; ledger/mandate.py:200-232, 270-290; ledger/events.py:30-45, 200-240; ledger/replay.py:150-240; cli/main.py:447-520, 700-745, 1400-1502; cli/record.py:108-151 (rg); config.py:411-451, 935-960; sandbox/base.py:211-250; mcp/server.py:690-720, 775-818; models/router.py:210-225; runtime.py:660-680; orchestrator.py:309-375, 462-585; compose.py:235-260.
+2. `sed -n` reads: core/types.py:455-574; builtin.py:415-547; policy.py:240-539 + :44-115; pipelines/base.py:95-304; coder/permissions.py:30-149; recorder/core.py:80-199; recorder/proxy.py:115-150, 405-445; recorder/record.py:141-160, 595-615, 730-755; ledger/mandate.py:200-232, 270-290; ledger/events.py:30-45, 200-240; ledger/replay.py:150-240; cli/main.py:447-520, 700-745, 1400-1502; cli/record.py:108-151 (rg); config.py:411-451, 935-960; sandbox/base.py:211-250; mcp/server.py:690-720, 775-818; models/router.py:210-225; runtime.py:660-680; orchestrator.py:309-375, 462-585; compose.py:235-260.
 3. `rg`: `compute_grants\(` src/ (3 hits); `CapabilitySet.mint|CapabilitySet\(` src/ (5 mint sites); `AgentContext\(` runtime/orchestrator (1 build site); `_policy_ceiling` (2 hits); `PermissionMode` conformance.py (BYPASS/ASK/AUTO uses); `TASK_REQUESTED|async def run|async def submit` orchestrator.py; `PolicySpec\(|--mode|POLICY_MODES` cli/record.py; `policy_from_summary` proxy/record; `def test.*mode|PAA_POLICY__MODE` tests/cli/test_cli.py; `_check_permissions|_MODE_GRANTS` tests/agents/test_policy.py; `class PolicySettings|mode: PermissionMode|get_settings|lru_cache` config.py; `profile|POLICY_` docs/modules/ledger.md (0 hits → section is new).
 4. `date -u` → 2026-12-13T16:51:29Z (COMMS timestamps).
 5. NOT RUN (orders): any pytest; any write outside this file + COMMS.

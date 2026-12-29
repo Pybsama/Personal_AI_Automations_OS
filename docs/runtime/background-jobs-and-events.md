@@ -42,8 +42,8 @@ interval and drains nothing (`daemon.py:204`).
 ## 2. Recovery boot sweep
 
 `RecoveryEngine.boot_sweep()` (`recovery.py:1297`), invoked by
-`ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1380`) and by `Runtime.build()`
-(`runtime.py:1263`) and `Daemon.start()` (`daemon.py:129`):
+`ChiefOrchestrator.boot()` (`src/paa/agents/orchestrator.py:1397`) and by `Runtime.build()`
+(`runtime.py:1238`) and `Daemon.start()` (`daemon.py:108`):
 
 1. `verify_all_chains()` — hash-chain integrity across all lineages; problems
    are **reported, never auto-repaired** (`recovery.py:1363-1373`).
@@ -101,6 +101,7 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
   resumes from the replayed `TaskProjection.step_attempts` (folded from the
   step-scoped rows), so a crash mid-step never reuses an attempt's idempotency
   key; a step whose budget was already spent fails on resume (#323).
+  the pipeline's `_execute_steps` (`src/paa/pipelines/builtin.py:1071`).
 - Queue `max_delivery_attempts` (default 3) governs message redelivery
   (`config.py:716`).
 - Recovery `max_attempts` (default 3, from `QueueSettings.max_delivery_attempts`)
@@ -120,10 +121,11 @@ lineages. The event vocabulary (`src/paa/core/types.py:129`):
 
 | Failure | Handling |
 |---|---|
-| Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:186`) |
-| Task run exception | Logged, message nacked (redelivery) (`daemon.py:254`) |
-| Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:477`) |
 | Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:813`) |
+| Daemon loop exception | Logged, loop restarted after 1s (`daemon.py:164`) |
+| Task run exception | Logged, message nacked (redelivery) (`daemon.py:232`) |
+| Sandbox step failure | `VALIDATION_FAILED`; retry up to budget (`src/paa/pipelines/builtin.py:1078`) |
+| Orchestrator `PaaError` | `EXECUTION_FAILED` event, re-project, return error (`src/paa/agents/orchestrator.py:487`) |
 | Recovery single lineage failure | Logged as `UNRECOVERABLE`; sweep continues (`recovery.py:1426-1437`) |
 | Hash-chain problem | Reported in `RecoveryReport.chain_problems`, never repaired (`recovery.py:1363-1373`) |
 | Queue enqueue failure in recovery | Logged, non-fatal; ledger already records the task as open (`recovery.py:2012-2017`) |

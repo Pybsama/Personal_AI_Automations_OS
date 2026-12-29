@@ -41,7 +41,7 @@ Effort: 5-6 days (highest risk; platform-dependent testing). Owns the Windows/WS
 | `src/paa/agents/policy.py:280` | traversal gate cannot see the plan shapes it is documented to scan (unquoted and single-backslash paths) | - |
 | `src/paa/agents/reasoning.py:459` | task workspace never reaches the worker sandbox; steps run in the server process's cwd | - |
 | `src/paa/agents/reasoning.py:459` | WorkerCell sandbox workspace reads a metadata key nobody ever sets; jail silently becomes the host process CWD | - |
-| `src/paa/agents/specialists/coding.py:121` | specialist's model call drops all routing context, breaking escalation policy and audit attribution | - |
+| `src/paa/agents/specialists/coding.py:148` | specialist's model call drops all routing context, breaking escalation policy and audit attribution | - |
 
 1. `context_agents.py:384` - translate FACT ids to ENTITY ids at the planner/graph
    boundary (or accept both id kinds explicitly). Contract test: planner output -> non-empty
@@ -53,7 +53,7 @@ Effort: 5-6 days (highest risk; platform-dependent testing). Owns the Windows/WS
    with the workspace as cwd.
 4. `reasoning.py:459` (metadata key) - wire the producer that sets the documented key or
    read the single shared constant. One source of truth, one test.
-5. `src/paa/agents/specialists/coding.py:121` - propagate routing context into the specialist's model call
+5. `src/paa/agents/specialists/coding.py:148` - propagate routing context into the specialist's model call
    and the audit attribution payload. Test: captured request carries the context.
 
 Effort: 4-5 days.

@@ -12,7 +12,14 @@ What these tests pin:
   (unknown section, undeclarable capability, bad ``run.resume``, bad
   ``evidence.declares_tier``, off-contract ``[evidence]`` keys, missing
   identity keys, name that does not match its directory) is *named* in
-  ``local_errors``, never silently dropped and never run;
+  ``local_errors``, never silently dropped and never run; since #411
+  the contract at load also covers **what the ask can be honoured by**:
+  a truthy ask for a capability the in-process facade does not serve
+  (``BuiltinPipelineFacade.SERVED_CAPABILITIES``) is refused at
+  registration with the capability and the manifest named — the
+  mid-run ``-32017`` failure moved to the door. The installed layout
+  is exempt: its ask is recorded for the RPC transport, which serves
+  the whole declarable set, and the sandboxed adapter mints no facade;
 * **selection is explicit and mandate-scoped, never scored** — explicit
   name validated against the registry then against the scope; a
   single-pipeline scope with no name selects it; a multi-pipeline
@@ -56,8 +63,13 @@ command = ["python", "-m", "tdd_loop"]
 resume = "journal"
 
 [capabilities]
-think = { roles = ["worker"] }
-use_skill = ["read_file", "bash"]
+# Served asks only — the registry refuses a truthy ask the in-process
+# facade does not serve at load (#411); think/use_skill belong to the
+# RPC transport's facades, so an installed package may still declare
+# them. recall/remember are served by the facade when a memory hub is
+# wired (#407), so they register here too.
+call_agent = ["planner", "critic"]
+commit = true
 
 [limits]
 max_tokens = 200000
@@ -198,8 +210,8 @@ class TestTheRegistry:
         # An undeclarable capability key, inside the existing table.
         manifest.write_text(
             original.replace(
-                'use_skill = ["read_file", "bash"]',
-                'use_skill = ["read_file", "bash"]\nteleport = true',
+                'commit = true',
+                'commit = true\nteleport = true',
             ),
             encoding="utf-8",
         )
@@ -579,6 +591,191 @@ max_sub_runs = 1
         assert (
             "collides with a built-in" in registry.local_errors["builtin.chat/1.0.0"]
         )
+
+
+class TestUnservedCapabilityAsks:
+    """#411 — an ask the facade-to-be cannot serve is refused at the door.
+
+    The local layout's run shape is host code under the manifest's
+    declared ask minting the in-process facade, so a truthy ask naming a
+    capability outside ``BuiltinPipelineFacade.SERVED_CAPABILITIES`` is
+    a grant that would pass ``require()`` and die **mid-run** with
+    ``-32017`` — the failure these pins move to registration: the row is
+    refused at load, named like every other off-contract row, with the
+    capability and the manifest named. The installed layout keeps such
+    an ask (its run holds no facade tokens; the ask is the surface the
+    capability review records for the RPC transport, which serves the
+    whole declarable set), and the built-in declarations the facade
+    actually serves pass their own check.
+    """
+
+    def _local_manifest(self, home: Path, name: str, capabilities: str) -> None:
+        d = home / "pipelines" / name
+        d.mkdir(parents=True)
+        (d / "pipeline.toml").write_text(
+            f"""
+[pipeline]
+name = "{name}"
+version = "0.1.0"
+protocol = "paa-pipeline/1"
+description = "an ask-level test manifest"
+requires_runtime = ">=4.1,<5"
+
+[run]
+resume = "journal"
+
+[capabilities]
+{capabilities}
+
+[limits]
+max_tokens = 1
+max_wall_s = 1
+max_calls = 1
+max_sub_runs = 1
+""",
+            encoding="utf-8",
+        )
+
+    def test_an_unserved_ask_is_refused_at_registration_with_the_name(
+        self, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        # A truthy ask the facade has no door for: granted, then -32017.
+        self._local_manifest(home, "wants-think", 'think = { roles = ["worker"] }')
+
+        registry = PipelineRegistry(local_dir=home / "pipelines")
+        assert registry.get("wants-think") is None
+        error = registry.local_errors["wants-think"]
+        # The refusal names the capability — in its own "asks for" list,
+        # not merely in the served set the message also carries — and the
+        # reason it is a registration refusal rather than a runtime one.
+        assert "asks for ['think']" in error
+        assert "-32017" in error
+
+    def test_every_unserved_ask_is_named_not_just_the_first(
+        self, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        self._local_manifest(
+            home,
+            "wants-many",
+            'think = { roles = ["worker"] }\nuse_skill = ["read_file"]',
+        )
+
+        registry = PipelineRegistry(local_dir=home / "pipelines")
+        error = registry.local_errors["wants-many"]
+        assert "asks for ['think', 'use_skill']" in error
+
+    def test_a_well_formed_declaration_registers_fine(self, tmp_path: Path) -> None:
+        """Every served, manifest-declarable ask registers — the check
+        refuses the *unserved* ask, not the asking."""
+        home = tmp_path / "home"
+        self._local_manifest(
+            home,
+            "asks-served",
+            'call_agent = ["planner"]\nsub_run = ["builtin.chat"]\ncommit = true',
+        )
+
+        registry = PipelineRegistry(local_dir=home / "pipelines")
+        row = registry.get("asks-served")
+        assert row is not None
+        assert row.trust == "local"
+        assert registry.local_errors == {}
+
+    def test_a_memory_ask_registers_because_the_doors_are_served(
+        self, tmp_path: Path
+    ) -> None:
+        """``recall``/``remember`` (#407) are in the served table.
+
+        The facade serves both when the host wired a :class:`MemoryHub`,
+        the same nuance ``sub_run`` carries, so a manifest asking for them
+        is not refused at load: the substrate is the run's to wire, and a
+        mint with no hub refuses at the door as unserved (-32017) — the
+        backstop, not the door. Refusing the ask here would refuse every
+        memory-asking manifest on behalf of a substrate the registry
+        cannot see at load.
+        """
+        home = tmp_path / "home"
+        self._local_manifest(
+            home, "wants-memory", "recall = true\nremember = true"
+        )
+
+        registry = PipelineRegistry(local_dir=home / "pipelines")
+        row = registry.get("wants-memory")
+        assert row is not None
+        assert row.trust == "local"
+        assert registry.local_errors == {}
+
+    def test_falsy_asks_are_not_asks(self, tmp_path: Path) -> None:
+        """``recall = false`` / ``sub_run = []`` present-but-falsy keys are
+        not asks — the same rule :func:`declared_capabilities` applies
+        when it computes grants, so the door and the mint never disagree
+        about what a declaration asked for."""
+        home = tmp_path / "home"
+        self._local_manifest(
+            home, "asks-nothing", "recall = false\nsub_run = []"
+        )
+
+        registry = PipelineRegistry(local_dir=home / "pipelines")
+        row = registry.get("asks-nothing")
+        assert row is not None
+        assert registry.local_errors == {}
+
+    def test_an_installed_package_keeps_an_unserved_ask(self, tmp_path: Path) -> None:
+        """The exemption, stated as a pin: the installed layout's ask is
+        recorded for the RPC transport, which serves every declarable
+        capability — a staged package asking ``think`` registers runnable,
+        and the registry does not refuse the ask the review already
+        recorded."""
+        home = tmp_path / "home"
+        staged = home / "pipelines" / "installed" / "wants-think" / "0.1.0"
+        staged.mkdir(parents=True)
+        (staged / "pipeline.toml").write_text(
+            """
+[pipeline]
+name = "wants-think"
+version = "0.1.0"
+protocol = "paa-pipeline/1"
+description = "a staged package whose ask belongs to the RPC transport"
+requires_runtime = ">=4.1,<5"
+
+[run]
+resume = "journal"
+
+[capabilities]
+think = { roles = ["worker"] }
+
+[limits]
+max_tokens = 1
+max_wall_s = 1
+max_calls = 1
+max_sub_runs = 1
+""",
+            encoding="utf-8",
+        )
+
+        registry = PipelineRegistry(local_dir=home / "pipelines")
+        row = registry.get("wants-think")
+        assert row is not None
+        assert row.trust == "installed"
+        assert row.runnable
+        assert registry.local_errors == {}
+
+    def test_the_builtin_itself_passes_its_own_validation(self) -> None:
+        """The two declarations the facade class actually serves — the
+        built-in's own ask (the orchestrator's default mint) and the
+        manager's (the composition driver's mint) — produce no unserved
+        ask, so the check the registry applies to third-party manifests
+        holds for the tree's own rows too."""
+        from paa.pipelines.builtin import _BUILTIN_CAPABILITIES, BuiltinPipelineFacade
+        from paa.pipelines.compose import declared_capabilities
+        from paa.pipelines.slots import BUILTIN_DECLARATIONS
+
+        # The facade's default mint (the built-in's own ask) is served.
+        assert _BUILTIN_CAPABILITIES <= BuiltinPipelineFacade.SERVED_CAPABILITIES
+        # The composition host's mint source: the manager's declaration.
+        grants = declared_capabilities(BUILTIN_DECLARATIONS["builtin.manager"])
+        assert grants <= BuiltinPipelineFacade.SERVED_CAPABILITIES
 
 
 class TestSelection:

@@ -60,10 +60,10 @@ on every new emission (ADR-0056):
 
 - `v` (1), `source` (`deterministic_rule` or `human_gate`), `action`,
   `target` (`{"kind": "plan", "digest": …}`, the plan content address —
-  `plan_digest_of()`, `src/paa/pipelines/builtin.py:82`) — always;
+  `plan_digest_of()`, `src/paa/pipelines/builtin.py:84`) — always;
 - `profile`, `profile_digest`, `profile_version` — present iff a policy
   profile is configured on the run (`_profile_evidence_keys()`,
-  `src/paa/pipelines/builtin.py:166`); absent keys mean "no profile", and
+  `src/paa/pipelines/builtin.py:168`); absent keys mean "no profile", and
   the fold reads only `decision`/`reason` for these types, so old events
   replay identically.
 
@@ -201,8 +201,8 @@ from that version.
 
 | Component | Relationship | Why it connects | Source |
 |---|---|---|---|
-| `ChiefOrchestrator` | calls `LedgerStore.append` | Emits every state transition | `src/paa/agents/orchestrator.py:420` |
-| `Runtime.build` | constructs `LedgerStore`, `RecoveryEngine` | Composition root | `runtime.py:1464` |
+| `ChiefOrchestrator` | calls `LedgerStore.append` | Emits every state transition | `src/paa/agents/orchestrator.py:430` |
+| `Runtime.build` | constructs `LedgerStore`, `RecoveryEngine` | Composition root | `runtime.py:1463` |
 | `RecoveryEngine` | uses `LedgerStore`, `Database` | Replay and reconcile | `recovery.py:1142` |
 | `replay.project` | reads `LedgerStore.read_correlation` | Build TaskProjection | `ledger/replay.py:698` |
 | `replay.project` | reads `LedgerStore.read_correlation` | Build TaskProjection | `ledger/replay.py:698` |

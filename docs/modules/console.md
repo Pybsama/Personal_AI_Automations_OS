@@ -18,7 +18,7 @@ delegates to a surface that already exists and already decides, so the
 console can only ever be a thinner or thicker view of the same rules the
 CLI verbs enforce:
 
-- **The registry panel** reads `PipelineRegistry` (`src/paa/pipelines/registry.py:394`) — rows come from `registry.list()`, never a parallel hand-maintained list, so the panel cannot disagree with `paa pipeline list`. Installed extensions merge their two sources of truth: the marketplace package row (the five-gate record) and the skills-registry row (what a chat turn can dispatch) in `skill_rows` (`src/paa/tui/chat/console.py:336`).
+- **The registry panel** reads `PipelineRegistry` (`src/paa/pipelines/registry.py:432`) — rows come from `registry.list()`, never a parallel hand-maintained list, so the panel cannot disagree with `paa pipeline list`. Installed extensions merge their two sources of truth: the marketplace package row (the five-gate record) and the skills-registry row (what a chat turn can dispatch) in `skill_rows` (`src/paa/tui/chat/console.py:336`).
 - **Install / activate** drive the C8.4 `ChatExtensionSurface` (`src/paa/chat/extensions.py:418`) whole — discovery through the Claw-Hub adapter, install through ALL five gates (the smoke gate really stages and runs the entrypoint under the sandbox), activation against the staged bytes. The surface is built per action (`src/paa/tui/chat/console.py:429`) with the operator's own opt-in for unsigned local skills, so what runs is exactly what `paa skills` runs.
 - **Fork** is pinned to the two mechanisms the kit already offers, one per kind of loop (see below).
 - **The conformance run** drives the six-check runner for the chosen pipeline on a throwaway ledger (`src/paa/tui/chat/console.py:557`); the page rendered is the standard's own `render_reports` output (`src/paa/pipelines/conformance.py:130`), so the console cannot show a verdict the standard would phrase differently.
@@ -71,8 +71,8 @@ Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:281`), and `paa ch
 
 ## Modification impact
 
-- A pipeline added to the registry without a conformance runner reads RED in the console (the runner map is locked against the registry's runnable set, `tests/tui/test_console_service.py:383`).
-- The fork seed must keep round-tripping through the loader unchanged for every registered pipeline (`tests/tui/test_console_service.py:171`); a declaration vocabulary the renderer cannot express raises rather than approximates.
+- A pipeline added to the registry without a conformance runner reads RED in the console (the runner map is locked against the registry's runnable set, `tests/tui/test_console_service.py:385`).
+- The fork seed must keep round-tripping through the loader unchanged for every registered pipeline (`tests/tui/test_console_service.py:173`); a declaration vocabulary the renderer cannot express raises rather than approximates.
 
 ## Known gaps
 
@@ -84,4 +84,4 @@ Ctrl+B and `/console` from the chat (`src/paa/tui/chat/app.py:281`), and `paa ch
 - [`modules/skills.md`](skills.md) — the skill adapter and registry the extensions panel merges.
 - [`modules/marketplace.md`](marketplace.md) — the five gates and the package rows.
 - [`../adr/0052-manifest-slots-overlays-tighten-only.md`](../adr/0052-manifest-slots-overlays-tighten-only.md) — the tighten-only overlay rule the pipeline fork rides.
-- Pilot suite: `tests/tui/test_console_app.py:181` (doors), `tests/tui/test_console_app.py:246` (install through the gates), `tests/tui/test_console_app.py:405` (fork), `tests/tui/test_console_app.py:537` (conformance); service suite: `tests/tui/test_console_service.py:398` (install/activate, zero-trace refusal).
+- Pilot suite: `tests/tui/test_console_app.py:181` (doors), `tests/tui/test_console_app.py:246` (install through the gates), `tests/tui/test_console_app.py:405` (fork), `tests/tui/test_console_app.py:537` (conformance); service suite: `tests/tui/test_console_service.py:400` (install/activate, zero-trace refusal).

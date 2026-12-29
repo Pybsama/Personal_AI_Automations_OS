@@ -89,7 +89,7 @@ The 2026-12-04 baseline was written pre-audit-campaign (PRs #8–#11). Line numb
 | four profiles nowhere in src/ | still true (§4.1) | HOLDS |
 | PermissionMode six modes at core/types.py:508-516 | unchanged [VERIFIED core/types.py:508-516] | HOLDS |
 | `_MODE_GRANTS` at :536-554 | now :531-549 [VERIFIED core/types.py:531-549] | LINE-DRIFT |
-| POLICY_* payloads at builtin.py:447-489 | now 448-464 / 493-504 / 521-536 (audit shifted +1..+47) [VERIFIED] | LINE-DRIFT, substance unchanged |
+| POLICY_* payloads at builtin.py:447-492 | now 448-464 / 493-504 / 521-536 (audit shifted +1..+47) [VERIFIED] | LINE-DRIFT, substance unchanged |
 | `paa verify` registered at cli/main.py:1323 | now the `verify` command is registered at cli/main.py:1429 (`app.command(name="verify")(verify_command)`); the attest group at 1428 [VERIFIED cli/main.py:1428-1429] | LINE-DRIFT |
 | `_check_permissions` at policy.py:193-211 | now :284-302 [VERIFIED agents/policy.py:284-302] | LINE-DRIFT |
 | `_check_lockdown` :213-230 → now :304-321; `_check_irreversible` :232-239 → now :323-336; `_check_paths` :241-251 → now :338-358; `_needs_gate` :336-370 → now :487-539 [VERIFIED] | LINE-DRIFT |
@@ -113,9 +113,9 @@ The 2026-12-04 baseline was written pre-audit-campaign (PRs #8–#11). Line numb
 
 - **Verdict: REPRODUCED; line numbers re-anchored.** Three emitters of `POLICY_*` ledger events exist; none carries profile/digest/target/capability:
   1. **Human-attested clearance** — [VERIFIED pipelines/builtin.py:448-464] payload `attested_clearance = {decision: "STATUS_APPROVED", reason: "human attestation granted", released_by: "human", gate: <discriminator>, risk_score?: <n>}` emitted as `POLICY_CLEARED` at :456-464. (The plan's cited range 448-460 covers dict+emit start; the emit completes at 464.)
-  2. **Blocked** — [VERIFIED pipelines/builtin.py:487-505] `event = SECURITY_VIOLATION if verdict.get("anti_goal_match") else POLICY_BLOCKED`; payload `{decision: "STATUS_BLOCKED", reason: ..., **result.error}` at :497-501, emit :493-504.
-  3. **Agent clearance** — [VERIFIED pipelines/builtin.py:521-536] payload `clearance = {decision: "STATUS_APPROVED", risk_score?: <n>}` (risk omitted entirely when unmeasured — "an unmeasured score is not a zero"), emit :529-536.
-  4. (Gate-open path emits `AWAITING_HUMAN_ATTESTATION` via `self.gate(...)`, payload `{reason, risk_score?}` — [VERIFIED builtin.py:507-519]; not a POLICY_* event but part of the same decision record family.)
+  2. **Blocked** — [VERIFIED pipelines/builtin.py:490-508] `event = SECURITY_VIOLATION if verdict.get("anti_goal_match") else POLICY_BLOCKED`; payload `{decision: "STATUS_BLOCKED", reason: ..., **result.error}` at :500-504, emit :496-507.
+  3. **Agent clearance** — [VERIFIED pipelines/builtin.py:524-539] payload `clearance = {decision: "STATUS_APPROVED", risk_score?: <n>}` (risk omitted entirely when unmeasured — "an unmeasured score is not a zero"), emit :532-539.
+  4. (Gate-open path emits `AWAITING_HUMAN_ATTESTATION` via `self.gate(...)`, payload `{reason, risk_score?}` — [VERIFIED builtin.py:510-522]; not a POLICY_* event but part of the same decision record family.)
 - **Missing per spec P0.4:254-260:** rule/profile version+digest — absent; capability/action — absent (not a structured field anywhere); target resource/path — absent (at best flattened into `reason` prose); deterministic-vs-human-gate — implicit only (`released_by: "human"` on one of three paths; no boolean).
 - **Present at envelope level** (so T-005 does not need to duplicate them): [VERIFIED ledger/events.py:213 `correlation_id`, :226 `attempt`, :230 `recorded_at` (tz-aware-validated :235-237)] — covers spec's "time and run correlation ID".
 - **Replay consumption is narrow and additive-safe:** [VERIFIED ledger/replay.py:156 `POLICY_CLEARED: TaskPhase.EXECUTING`, :162 `POLICY_BLOCKED: TaskPhase.BLOCKED`, :232-234 the projection match reads only `payload.get("decision")` and `payload.get("reason")`]. Adding payload fields requires **no replay change** (the fold ignores unknown keys); golden tests are the binding update.

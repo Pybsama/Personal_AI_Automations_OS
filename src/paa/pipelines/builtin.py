@@ -58,6 +58,7 @@ from paa.pipelines.base import (
     CapabilityNotGrantedError,
     CapabilitySet,
     GateQuestion,
+    InvalidCallParamsError,
     PipelineError,
     PipelineResult,
     PipelineStatus,
@@ -71,6 +72,7 @@ __all__ = [
     "BuiltinPipelineFacade",
     "BuiltinPlanExecuteCritique",
     "CapabilityNotServedError",
+    "MemoryHub",
     "PipelineHost",
     "StageAgents",
     "SubRunExecutor",
@@ -191,12 +193,18 @@ def _profile_evidence_keys(agent_ctx: AgentContext) -> dict[str, Any]:
     }
 
 
-#: What the built-in pipeline asks for. ``think``/``use_skill``/``recall``/
-#: ``remember``/``sub_run`` are absent on purpose: its agents own their models,
-#: its memory writes are the agents' own, and it never composes. The manager
-#: (``builtin.manager``, C8.2) mints its facade with a *different* grant set
-#: through the same class's ``capabilities``/``sub_runs`` parameters, so
-#: composition reuses this door instead of growing a second one.
+#: What the built-in pipeline asks for. ``think``/``use_skill``/``sub_run``
+#: are absent on purpose: its agents own their models, and it never composes —
+#: every ask here is one the facade grants, serves (``SERVED_CAPABILITIES``,
+#: pinned by test) and the stages exercise. ``recall``/``remember`` (#407)
+#: are granted iff the memory substrate is wired: the default mint below adds
+#: them when the host threaded a :class:`MemoryHub` through, so
+#: planner/worker/critic stages and any dispatched sub-agent share the memory
+#: hub rather than only the chat door. The manager (``builtin.manager``,
+#: C8.2) mints its facade with a *different* grant set — ``sub_run`` and a
+#: host-provided executor — through the same class's
+#: ``capabilities``/``sub_runs`` parameters, so composition reuses this door
+#: instead of growing a second one.
 _BUILTIN_CAPABILITIES = frozenset(
     {
         Capability.CALL_AGENT,
@@ -206,6 +214,16 @@ _BUILTIN_CAPABILITIES = frozenset(
         Capability.COMMIT,
     }
 )
+
+#: The memory capabilities the default mint adds when the hub is wired
+#: (#407) — a constant, not inline literals, so the grant the facade mints
+#: and the doors it serves are one list, stated once.
+_MEMORY_CAPABILITIES = frozenset({Capability.RECALL, Capability.REMEMBER})
+
+#: The recall bound the door honours, mirroring the coder ``recall_facts``
+#: schema's ``limit`` (1..50): a typed ``k`` the door clamps into the quota
+#: rather than passing to the substrate unbounded.
+_RECALL_K_MAX = 50
 
 #: The roles that dispatch to a stage agent. Everything else is a refusal, so
 #: a mis-stated role cannot silently reach an arbitrary registered agent.
@@ -246,8 +264,8 @@ class PipelineHost(Protocol):
     stated where it is depended on.
 
     The RPC transport (P3) replaces exactly this protocol: emit, message,
-    project, gates become host-side operations behind the wire, and the
-    pipeline stops being able to reach them directly.
+    project, gates, delegation mediation become host-side operations behind
+    the wire, and the pipeline stops being able to reach them directly.
     """
 
     @property
@@ -287,6 +305,25 @@ class PipelineHost(Protocol):
         self, questions: list[GateQuestion], role: AgentRole
     ) -> GateQuestion | None: ...
 
+    async def mediate_delegation(
+        self,
+        *,
+        sender: str,
+        target: str,
+        intent: MessageType,
+        payload: dict[str, Any],
+        ctx: AgentContext,
+    ) -> AgentResult[Any]:
+        """Run one agent on another's behalf, under the graph invariants.
+
+        Issue #403: the built-in's step-agent routing rides this member so a
+        plan step naming an agent (``coding``, or a subagent manifest id)
+        dispatches through the same sole agent→agent path ``Agent.delegate``
+        uses — never a second door that could skip the manifest capability
+        checks, the budget reservation or the recursion guard.
+        """
+        ...
+
 
 class SubRunExecutor(Protocol):
     """What a host provides to execute one composed child run (C8.2, layer 4).
@@ -304,6 +341,39 @@ class SubRunExecutor(Protocol):
 
     async def run_child(self, name: str, task_input: Mapping[str, Any]) -> PipelineResult:
         """Run one named pipeline to a terminal result (the composer's contract)."""
+        ...
+
+
+class MemoryHub(Protocol):
+    """What a host provides to serve the facade's memory doors (#407).
+
+    The seam is deliberately as narrow as ``SubRunExecutor``: the facade types
+    its ``memory`` parameter against it and delegates, the same way
+    ``sub_runs`` is typed against the executor, so the pipeline package's
+    dependency stays one-way — builtin does not import the memory layer, and
+    the shipped implementation (:class:`paa.memory.hub.MemoryHub`, composed by
+    ``Runtime.build`` over the FactRepository/MemoryCreator doors the coder
+    tools use) satisfies it structurally. A host that mints a facade without
+    one leaves it unset: the default ask then omits ``recall``/``remember``
+    and both doors refuse with the grant error, which is the same discipline
+    ``sub_run`` follows. A declaration that asks for either capability anyway
+    is granted it and refused at the door with
+    :class:`CapabilityNotServedError` — granted-but-unserved is the honest
+    word for a grant without a substrate behind it.
+
+    The behaviours are the coder tools' semantics (see
+    :mod:`paa.memory.hub`): ``recall`` is the entity-resolution → keyword →
+    vector ladder over the fact repository; ``remember`` is the ADR-0022
+    cold-lake-first write through the memory creator. The facade validates
+    the call's parameters; the hub behind the contract may assume them valid.
+    """
+
+    async def recall(self, query: str, *, k: int = 10) -> list[dict[str, Any]]:
+        """A bounded memory read over the fact store (the coder ``recall_facts`` ladder)."""
+        ...
+
+    async def remember(self, fact: Mapping[str, Any]) -> None:
+        """A memory write through the cold lake and the memory creator."""
         ...
 
 
@@ -329,15 +399,24 @@ class StageAgents:
 class CapabilityNotServedError(PipelineError):
     """A capability the grant set covers but this facade does not serve (-32017).
 
-    The facade's stub doors (``think``/``use_skill``/``recall``/
-    ``remember``) raise this after :meth:`CapabilitySet.require` passes:
-    a host may mint a facade whose declaration legitimately asks for a
-    capability this facade carries no implementation for, and that
-    refusal has to say *unserved* — not impersonate
+    The facade's stub doors (``think``/``use_skill``) raise this after
+    :meth:`CapabilitySet.require` passes, and so do the memory doors when the
+    declaration asked for ``recall``/``remember`` on a facade whose host wired
+    no :class:`MemoryHub`: a host may mint a facade whose declaration
+    legitimately asks for a capability this facade carries no implementation
+    for, and that refusal has to say *unserved* — not impersonate
     :class:`CapabilityNotGrantedError` (-32006), which would misreport a
     granted capability as an absent one. The refusal names the capability
     and the full granted set, the same shape -32006 carries, so the
     caller can adapt (or report) rather than guess.
+
+    Since #411 this is the **backstop, not the door**: the registry
+    refuses a local manifest whose truthy ask names a capability outside
+    :attr:`BuiltinPipelineFacade.SERVED_CAPABILITIES` at load, so the
+    branch below fires only for a facade minted outside that validation
+    — a host wiring its own grant set (the composition driver's
+    ``sub_run``-only mint, a test proving the wire code), where the
+    facade itself is the last line of honesty about what it serves.
     """
 
     wire_code = -32017
@@ -362,14 +441,64 @@ class BuiltinPipelineFacade:
     ``MUTATION_COMMITTED`` emission. Ungranted capabilities refuse with
     :class:`CapabilityNotGrantedError` — the built-in asks for exactly the
     five it uses, so a stage that grew a new reach would fail loudly rather
-    than silently widening.
+    than silently widening. The memory doors (#407) are the exception that
+    proves the discipline: they join the default ask only when the host
+    threaded a :class:`MemoryHub` in, so a facade that serves them is a
+    facade whose substrate is really there.
 
     In-process, the grant is correlation, not containment (ADR-0051): the
     built-in is first-party trusted code, which is also why its
     stage-transition events (``CONTEXT_HYDRATED``, ``EXECUTION_STARTED``, …)
     are emitted by the host's ``emit`` on the pipeline's behalf — an
     out-of-process pipeline gets no such method.
+
+    What this **class** serves — as opposed to what any one mint grants —
+    is stated once, statically, in :attr:`SERVED_CAPABILITIES`, because a
+    declaration has to be checkable against the facade that will be minted
+    for it *before* the run (#411): the stub doors below (``think``/
+    ``use_skill``) are refusals, so a declaration granted one of their
+    capabilities would pass ``require()`` and then die mid-run with
+    -32017. The registry consults the table for exactly that check; it is
+    capability-agnostic on purpose — when a stub door grows a real
+    implementation, the implementation and the table change in one
+    commit, and every check that consults the table widens with it (the
+    memory doors did exactly that, #407).
     """
+
+    #: The capabilities this facade class serves — the static claim the
+    #: registry checks a local manifest's truthy ask against (#411). The two
+    #: stub doors (``think``/``use_skill``) are deliberately absent: they
+    #: raise :class:`CapabilityNotServedError` after the grant check, so an
+    #: ask naming one of them is a grant that cannot be honoured in-process
+    #: — the registry refuses it at load rather than let a run fail on it.
+    #: ``sub_run`` is present with a nuance: the door's implementation is
+    #: the host-wired executor, and the mint site (``pipelines/compose.py``'s
+    #: composition driver) wires the executor whenever it grants
+    #: ``SUB_RUN`` — the class serves the door, the wiring is the mint's.
+    #: ``recall``/``remember`` (#407) carry the same shape: served when the
+    #: host wired a :class:`MemoryHub` into the mint — the orchestrator's
+    #: default mint does whenever the runtime composed one; the composition
+    #: driver's mint wires none today. A facade minted without one refuses
+    #: them as unserved at the door — the backstop rather than a
+    #: registration refusal, because the registry cannot know at load which
+    #: substrate a run's host will wire (a local manifest is not run
+    #: in-process today; the day it is, that mint wires the hub or the
+    #: backstop says so). This
+    #: table is the mechanism, not a list to keep in step by hand: a
+    #: capability implementation that lands on this facade widens the table
+    #: in the same commit.
+    SERVED_CAPABILITIES: frozenset[Capability] = frozenset(
+        {
+            Capability.CALL_AGENT,
+            Capability.GATE,
+            Capability.PLAN_SUBMIT,
+            Capability.POLICY_CHECK,
+            Capability.COMMIT,
+            Capability.SUB_RUN,
+            Capability.RECALL,
+            Capability.REMEMBER,
+        }
+    )
 
     def __init__(
         self,
@@ -379,6 +508,7 @@ class BuiltinPipelineFacade:
         *,
         capabilities: frozenset[Capability] | None = None,
         sub_runs: SubRunExecutor | None = None,
+        memory: MemoryHub | None = None,
     ) -> None:
         self._host = host
         self._stages = stages
@@ -386,7 +516,13 @@ class BuiltinPipelineFacade:
         # The default ask is the built-in's five; a composing run (the
         # manager, C8.2) passes its own set — ``sub_run`` plus whatever
         # else its declaration asked for — because the grant set is the
-        # pipeline's declaration, never the host's generosity.
+        # pipeline's declaration, never the host's generosity. The memory
+        # doors (#407) ride the *default* ask only, and only when the
+        # substrate is wired: an explicit ``capabilities`` set is a
+        # declaration and is honoured exactly as given (a declared
+        # ``recall`` over a facade with no hub is granted and then refused
+        # as unserved at the door — the honest word, not a silently widened
+        # or narrowed ask).
         # The profile leg of the intersection (T-005, ADR-0056 D1.8): a
         # ci_verify_only run's ceiling is the empty set, so every require()
         # below fails closed (tighten-only — the ceiling can only shrink).
@@ -398,9 +534,12 @@ class BuiltinPipelineFacade:
             if agent_ctx.policy_profile is not None
             else None
         )
+        default_ask = _BUILTIN_CAPABILITIES
+        if memory is not None:
+            default_ask = default_ask | _MEMORY_CAPABILITIES
         self._grants = CapabilitySet.mint(
             compute_grants(
-                capabilities if capabilities is not None else _BUILTIN_CAPABILITIES,
+                capabilities if capabilities is not None else default_ask,
                 profile_ceiling,
             )
         )
@@ -408,6 +547,12 @@ class BuiltinPipelineFacade:
         # composing facade. Absent, sub_run refuses by grant first (the
         # default path) — the door and the key are separate disciplines.
         self._sub_runs = sub_runs
+        # The memory substrate (#407): present exactly when the host wired
+        # the runtime's memory hub into this facade. The same discipline as
+        # the executor — the door (the grant) and the substrate behind it
+        # are separate facts, and a grant without a substrate refuses as
+        # unserved rather than pretending to serve.
+        self._memory = memory
         # Seeded from the run's correlation id (not a fresh uuid4, which
         # would make every minted facade — including the shim's — a different
         # "run"): a re-run of the same lineage replays the same values, which
@@ -452,7 +597,13 @@ class BuiltinPipelineFacade:
         role: str = "worker",
         budget: int | None = None,
     ) -> dict[str, Any]:
-        """The built-in asks for no model access: its agents own their models."""
+        """The built-in asks for no model access: its agents own their models.
+
+        Refusal only — this door has no implementation, so
+        :attr:`SERVED_CAPABILITIES` leaves ``think`` out and the registry
+        refuses a declaration that asks for it at load (#411); what runs
+        to this branch is a facade minted outside that validation.
+        """
         self._grants.require(Capability.THINK)
         raise CapabilityNotServedError(
             Capability.THINK.value, (capability.value for capability in self._grants)
@@ -468,24 +619,138 @@ class BuiltinPipelineFacade:
             return AgentResult.failure(f"no {role.value} stage agent is configured")
         return await agent.run(message, agent_ctx)
 
+    async def call_step_agent(
+        self, agent: str, message: AgentMessage, agent_ctx: AgentContext
+    ) -> AgentResult[Any]:
+        """Execute one plan step on the agent the step names (issue #403).
+
+        ``call_agent`` addresses the five stage slots; this door addresses
+        the agent *a plan step names*, which is not always a stage — the
+        ``coding`` specialist, any other registered Python agent, and an
+        external manifest are reachable only through the host's
+        mediation, the sole agent→agent path, so their dispatch pays the
+        manifest capability checks, the budget reservation and the
+        recursion guard instead of silently substituting the worker
+        stage (the bug's shape: a step saying ``agent: "coding"`` ran on
+        WorkerCell, and the per-agent capability checks never ran).
+
+        WORKER is the default and stays the stage path: an absent or
+        ``"worker"`` name routes to the worker stage exactly as the
+        pipeline always has. Every other name routes through
+        ``mediate_delegation``, whose own resolution refuses the
+        unresolvable ones by name — a refusal that comes back as this
+        step's failure and is recorded per attempt, never a silent
+        worker fallback. The delegation payload carries the step's
+        action as ``goal`` (the child's work order) beside the step
+        verbatim. The caller passes the *run's* context — not a child —
+        because the mediated child context is minted by the mediator
+        itself, occupying the depth the worker's own ``child()`` occupies.
+        """
+        self._grants.require(Capability.CALL_AGENT)
+        if not agent or agent == AgentRole.WORKER.value:
+            return await self.call_agent(AgentRole.WORKER, message, agent_ctx.child())
+        payload = dict(message.payload)
+        step = payload.get("step")
+        action = step.get("action") if isinstance(step, Mapping) else None
+        if isinstance(action, str) and action.strip():
+            # The child's work order: the delegation payload's own ``goal``
+            # is what the external prompt is built from and what the
+            # internal child reads, so the step's action rides under it
+            # rather than leaving the child to parse the step dict.
+            payload.setdefault("goal", action)
+        return await self._host.mediate_delegation(
+            sender=self._host.name,
+            target=agent,
+            intent=message.intent,
+            payload=payload,
+            ctx=agent_ctx,
+        )
+
     async def use_skill(self, name: str, args: Mapping[str, Any]) -> str:
-        """The built-in asks for no skills: its worker's tools are the worker's own."""
+        """The built-in asks for no skills: its worker's tools are the worker's own.
+
+        Refusal only — unserved here, and refused at registration for the
+        same reason ``think`` is (the :attr:`SERVED_CAPABILITIES` rule, #411).
+        """
         self._grants.require(Capability.USE_SKILL)
         raise CapabilityNotServedError(
             Capability.USE_SKILL.value, (capability.value for capability in self._grants)
         )
 
     async def recall(self, query: str, *, k: int = 10) -> list[dict[str, Any]]:
+        """Read the memory hub — the coder ``recall_facts`` ladder, served (#407).
+
+        The grant is the door; the hub behind it is the runtime's
+        FactRepository over the same substrate the coder tool reads.
+        Parameters are validated here (the typed-door convention): a blank
+        query or one carrying a NUL — which would truncate the LIKE pattern
+        the keyword tier builds into a pattern that matches every row — is
+        refused as a bad call, exactly as the coder tool refuses it; ``k``
+        is clamped into the quota that tool's schema declares (1..50)
+        rather than passed to the substrate unbounded; and a non-int ``k``
+        — the float a JSON hand-off produces — is refused as a bad call
+        here rather than slicing the repository with a ``TypeError``, the
+        way the coder tool's ``_clamp_int`` meets the same hazard by
+        int-coercing before the repository sees the value.
+
+        Served (#411's :attr:`SERVED_CAPABILITIES` carries the capability
+        for that reason): the registry admits a manifest that asks for
+        ``recall``; the substrate is the host's to wire, and a mint whose
+        host wired no hub refuses below as unserved — the backstop, not
+        the door.
+        """
         self._grants.require(Capability.RECALL)
-        raise CapabilityNotServedError(
-            Capability.RECALL.value, (capability.value for capability in self._grants)
-        )
+        if self._memory is None:
+            raise CapabilityNotServedError(
+                Capability.RECALL.value, (capability.value for capability in self._grants)
+            )
+        if not isinstance(query, str) or not query.strip():
+            raise InvalidCallParamsError("recall requires a non-empty 'query' string")
+        if "\x00" in query:
+            # The coder tool's half of the NUL rule (AGENTS.md's split): a
+            # model-supplied argument is refused, not dropped — the query
+            # reaches this door from stage or sub-agent code, the same way
+            # the tool's reaches it from the model.
+            raise InvalidCallParamsError("query must not contain a NUL byte")
+        if isinstance(k, bool) or not isinstance(k, int):
+            # The typed-door convention's half for ``k``: the value classes
+            # JSON deserialization produces (float, and bool, which Python
+            # counts as an int) must fail as a bad call at the door — not
+            # as a slice ``TypeError`` deep inside FactRepository, whose
+            # keyword tiers slice ``facts[: max(0, limit)]``. The coder
+            # ``recall_facts`` tool this door mirrors meets the same hazard
+            # with ``_clamp_int``'s int coercion; this door is typed, so a
+            # non-int ``k`` is refused outright.
+            raise InvalidCallParamsError("recall 'k' must be an integer")
+        return await self._memory.recall(query, k=max(1, min(_RECALL_K_MAX, k)))
 
     async def remember(self, fact: Mapping[str, Any]) -> None:
+        """Write one assertion into the memory hub — ADR-0022's path, served (#407).
+
+        The mapping is the coder ``remember_fact`` shape: a required
+        non-empty ``"text"`` string, extracted by deterministic rules — no
+        model call — and quarantined for a human rather than overwriting when
+        it contradicts an incumbent belief. ``None`` is the protocol's shape;
+        the outcome is the durable record the substrate keeps (the
+        cold-lake row and, when the rules extracted, the facts), and a
+        quarantined or ignored assertion is a value the hub logs, not an
+        exception this door raises.
+
+        Served (#411's :attr:`SERVED_CAPABILITIES` carries the capability
+        for that reason): the registry admits a manifest that asks for
+        ``remember``; the substrate is the host's to wire, and a mint whose
+        host wired no hub refuses below as unserved — the backstop, not
+        the door.
+        """
         self._grants.require(Capability.REMEMBER)
-        raise CapabilityNotServedError(
-            Capability.REMEMBER.value, (capability.value for capability in self._grants)
-        )
+        if self._memory is None:
+            raise CapabilityNotServedError(
+                Capability.REMEMBER.value, (capability.value for capability in self._grants)
+            )
+        text = fact.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise InvalidCallParamsError("remember requires a non-empty 'text' string")
+        await self._memory.remember(fact)
 
     async def gate(self, role: AgentRole, payload: Mapping[str, Any]) -> TaskProjection:
         """Ask a human; parks the run and returns the parked projection."""
@@ -1026,10 +1291,49 @@ class BuiltinPlanExecuteCritique:
         if self.stages.worker is None:
             return state
 
+        # The step door lives on the facade the host mints, not on the
+        # frozen protocol: a foreign facade is a host wiring bug worth
+        # naming, not a duck type to tolerate (the chat and coder
+        # pipelines' narrowing rule, restated).
+        if not isinstance(ctx, BuiltinPipelineFacade):
+            raise PaaError(
+                "builtin.plan-execute-critique requires the host-minted "
+                "BuiltinPipelineFacade",
+                actual=type(ctx).__name__,
+            )
+
         for index, step in enumerate(state.plan_steps):
             if index in state.completed_steps:
                 continue  # resumed task: this step already landed
 
+            # Issue #403: the step's ``agent`` names the agent that executes
+            # it. The facade's step door keeps the worker stage for the
+            # default and dispatches every other name through the host's
+            # mediation, so a step saying ``agent: "coding"`` runs the
+            # coding specialist — manifest capability checks included —
+            # instead of WorkerCell, and a name that resolves to nothing
+            # fails with the mediator's named refusal. Never a silent
+            # worker substitution, which was the bug's shape. The name is
+            # read and validated before anything is dispatched for the
+            # step, so a malformed plan is refused as that, not as a
+            # hydration or execution failure of a step that never ran.
+            step_agent = step.get("agent")
+            if step_agent is not None and not isinstance(step_agent, str):
+                raise PaaError(
+                    "plan step 'agent' must name an agent",
+                    step_index=index,
+                    agent=repr(step_agent)[:_MAX_FINDING_CHARS],
+                )
+            if not step_agent:
+                step_agent = AgentRole.WORKER.value
+
+            # The worker packet (#413) hydrates before the retry loop for
+            # every step, whoever the step names (#403): the builder's two
+            # hard rules — no narrative domains, no vacant required
+            # primitives — gate the step's declared context before anything
+            # is dispatched for it. The packet is read by the worker stage
+            # alone; a step routed to a named agent still pays the gate and
+            # carries the packet in its delegation payload unread.
             worker_packet: dict[str, Any] | None = None
             if self.stages.worker_context_builder is not None:
                 worker_packet = await self._hydrate_worker(state, ctx, index, step)
@@ -1060,7 +1364,7 @@ class BuiltinPlanExecuteCritique:
                 message = self._host.message(
                     state, agent_ctx, MessageType.EXECUTION_REQUEST, worker_payload
                 )
-                result = await ctx.call_agent(AgentRole.WORKER, message, agent_ctx.child())
+                result = await ctx.call_step_agent(step_agent, message, agent_ctx)
 
                 # The critique runs only for a worker that succeeded; a
                 # failed worker's own error is the reason worth recording, and

@@ -247,6 +247,14 @@ class CoderLoopFacade:
         self.tool_calls = 0
         self.executed_calls = 0
         self.served_calls = 0
+        # What became of each gated call, in call order (#410): the
+        # counters above say how many, this says which and why —
+        # ``outcome`` is ``executed`` / ``denied`` / ``failed`` (``served``
+        # for a replayed call whose recorded result stands), ``result`` the
+        # string the model reads back. The coding specialist folds this
+        # into its ``AgentResult`` as ``tool_results``; the loop's own
+        # control flow reads nothing here.
+        self.outcomes: list[dict[str, Any]] = []
 
     # -- run scope -----------------------------------------------------------
 
@@ -483,12 +491,15 @@ class CoderLoopFacade:
             if served is not None:
                 self._session.tool_result(name, served)
                 self.served_calls += 1
+                self._record_outcome("served", name, dict(args), served)
                 return served
 
         tool = self._tools.get(name)
         if tool is None:
-            self._session.tool_result(name, f"error: no such tool '{name}'")
-            return f"error: no such tool '{name}'"
+            result = f"error: no such tool '{name}'"
+            self._session.tool_result(name, result)
+            self._record_outcome("denied", name, args, result)
+            return result
 
         # 1. PRE hook — may modify args or block.
         ctx = HookContext(
@@ -510,6 +521,7 @@ class CoderLoopFacade:
                 )
             result = f"blocked by hook: {hook_result.reason}"
             self._session.tool_result(name, result)
+            self._record_outcome("denied", name, arguments, result)
             return result
 
         # 2. Journal PROPOSED, before any permission decision or execution.
@@ -528,6 +540,7 @@ class CoderLoopFacade:
                     )
                 result = f"permission denied: {decision.reason}"
                 self._session.tool_result(name, result)
+                self._record_outcome("denied", name, arguments, result)
                 return result
 
             if decision.outcome is PermissionOutcome.ASK:
@@ -536,6 +549,7 @@ class CoderLoopFacade:
                     if self._tool_journal is not None and journal_ctx is not None:
                         await self._tool_journal.denied(journal_ctx, "declined by user")
                     self._session.tool_result(name, "declined by user")
+                    self._record_outcome("denied", name, arguments, "declined by user")
                     return "declined by user"
 
             try:
@@ -545,6 +559,7 @@ class CoderLoopFacade:
                     await self._tool_journal.after(journal_ctx, False, None)
                 error = f"error: {exc}"
                 self._session.tool_result(name, error)
+                self._record_outcome("failed", name, arguments, error)
                 return error
         except asyncio.CancelledError:
             if self._tool_journal is not None and journal_ctx is not None:
@@ -559,6 +574,7 @@ class CoderLoopFacade:
             )
         self._session.tool_result(name, result)
         self.executed_calls += 1
+        self._record_outcome("executed", name, arguments, result)
 
         await self._hooks.fire(
             HookContext(
@@ -570,6 +586,14 @@ class CoderLoopFacade:
             )
         )
         return result
+
+    def _record_outcome(
+        self, outcome: str, name: str, arguments: Mapping[str, Any], result: str
+    ) -> None:
+        """Append one call's fate to :attr:`outcomes` (no effect on the loop)."""
+        self.outcomes.append(
+            {"tool": name, "arguments": dict(arguments), "outcome": outcome, "result": result}
+        )
 
     # -- refused capabilities (protocol shape; the grant set refuses first) ----
 

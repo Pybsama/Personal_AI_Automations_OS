@@ -8,7 +8,7 @@ and what happens on failure. All paths are verified against source where cited.
 
 ### Creation
 A task originates from a caller (CLI, API, daemon, or coder agent tool).
-`ChiefOrchestrator.submit()` (`src/paa/agents/orchestrator.py:310`) mints a `CorrelationId`
+`ChiefOrchestrator.submit()` (`src/paa/agents/orchestrator.py:320`) mints a `CorrelationId`
 and writes `TASK_REQUESTED` then `TASK_QUEUED` to `system_state_ledger` before
 enqueuing to `queue_messages` (`StreamName.ORCHESTRATOR_CORE`). Submission is
 deliberately cheap and always succeeds so the request is durable before any
@@ -163,7 +163,7 @@ Hard guarantee: `allocated_tokens <= ceiling` (assertion, `gatherer.py:565`).
 
 ### Consumption
 Orchestrator `_hydrate()` reads `routing_directive`; on HARD_STOP it parks the
-task on `AWAITING_HUMAN_ATTESTATION` (`src/paa/agents/orchestrator.py:801`).
+task on `AWAITING_HUMAN_ATTESTATION` (`src/paa/agents/orchestrator.py:854`).
 
 ### Worker packet
 `WorkerContextBuilder.handle()` (`context_agents.py:529`) drops all narrative
@@ -198,7 +198,7 @@ rename) with in-memory rollback journal (`src/paa/validation/patch.py:707`).
 
 ### Commit
 On `CRITIQUE_CONCLUDED` verdict `PASS`, orchestrator emits `EXECUTION_COMPLETED`;
-after all steps, `MUTATION_COMMITTED` (`src/paa/pipelines/builtin.py:712`). The worker never
+after all steps, `MUTATION_COMMITTED` (`src/paa/pipelines/builtin.py:977`). The worker never
 applies its own patch — the host validates and commits (`reasoning.py` docstring,
 RFC §14.3).
 
@@ -223,7 +223,7 @@ tracks `unprocessed`/`processing`/`processed`/`malformed`/`quarantined`
 
 ### Creation
 Orchestrator `submit()` enqueues `{correlation_id, goal}` to
-`StreamName.ORCHESTRATOR_CORE` (`src/paa/agents/orchestrator.py:344`). Recovery `_requeue()`
+`StreamName.ORCHESTRATOR_CORE` (`src/paa/agents/orchestrator.py:354`). Recovery `_requeue()`
 re-enqueues recovered lineages (`recovery.py:1333`).
 
 ### Consumption

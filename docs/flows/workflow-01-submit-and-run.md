@@ -15,33 +15,33 @@ to `MUTATION_COMMITTED`. All paths verified against `src/paa/agents/orchestrator
 
 ### 1. Submit — durable intake
 
-`ChiefOrchestrator.submit()` (`src/paa/agents/orchestrator.py:310`):
+`ChiefOrchestrator.submit()` (`src/paa/agents/orchestrator.py:320`):
 1. Mint `CorrelationId` (`new_correlation_id()`, `core/types.py:50`).
-2. Classify modality (`_classify()`, `src/paa/agents/orchestrator.py:398`) — heuristic: keywords
+2. Classify modality (`_classify()`, `src/paa/agents/orchestrator.py:418`) — heuristic: keywords
    (`refactor`, `implement`, `build`, `debug`, `fix`) → `COMPLEX`; `migrate`/`redesign`
    → `MAX`; target agent + short goal → `SIMPLE`; else `STANDARD`.
-3. Emit `TASK_REQUESTED` (`emit()`, `src/paa/agents/orchestrator.py:275`) → `LedgerStore.append()`
+3. Emit `TASK_REQUESTED` (`emit()`, `src/paa/agents/orchestrator.py:276`) → `LedgerStore.append()`
    (`ledger/store.py:143`) → row in `system_state_ledger`, head projection upserted.
 4. Apply backpressure (`_apply_backpressure()` — may degrade modality if queue
-   deep, `src/paa/agents/orchestrator.py:416`; `backpressure.py:77`).
+   deep, `src/paa/agents/orchestrator.py:426`; `backpressure.py:77`).
 5. Emit `TASK_QUEUED`.
 6. If queue configured: `queue.enqueue(StreamName.ORCHESTRATOR_CORE,
-   {correlation_id, goal})` (`src/paa/agents/orchestrator.py:344`) → `queue_messages`.
+   {correlation_id, goal})` (`src/paa/agents/orchestrator.py:354`) → `queue_messages`.
 
 Return `correlation_id` to caller. Submission does **not** execute — the request
 is durable before any work (`orchestrator.py` docstring).
 
 ### 2. Run — project existing state
 
-`ChiefOrchestrator.run(cid)` (`src/paa/agents/orchestrator.py:437`):
-1. `project(ledger, cid)` (`ledger/replay.py:634`) → `TaskProjection`.
-2. If `state.is_terminal`, return immediately (`src/paa/agents/orchestrator.py:437`).
+`ChiefOrchestrator.run(cid)` (`src/paa/agents/orchestrator.py:447`):
+1. `project(ledger, cid)` (`ledger/replay.py:543`) → `TaskProjection`.
+2. If `state.is_terminal`, return immediately (`src/paa/agents/orchestrator.py:447`).
 3. Build `AgentContext` from `MODALITY_PROFILES[state.modality]` (`_context_for`,
-   `src/paa/agents/orchestrator.py:522`) — token budget, permission mode, recursion depth.
+   `src/paa/agents/orchestrator.py:557`) — token budget, permission mode, recursion depth.
 
 ### 3. Hydrate — build context packet
 
-`_hydrate()` (`src/paa/pipelines/builtin.py:656`):
+`_hydrate()` (`src/paa/pipelines/builtin.py:1177`):
 1. Skip if `context_packet` already present (resume).
 2. Emit `CONTEXT_HYDRATION_REQUESTED`.
 3. `PlannerContextBuilder.run(message, ctx)` (`context_agents.py:377`):
@@ -52,15 +52,15 @@ is durable before any work (`orchestrator.py` docstring).
    - `_graph_neighbours()` — bounded traversal by `graph_hops`.
    - `BoundedContextGatherer.compile()` packs within `token_ceiling` (1500).
 4. If `routing_directive == HARD_STOP_ESCALATE_TO_USER` → emit
-   `AWAITING_HUMAN_ATTESTATION` (parks; `src/paa/pipelines/builtin.py:713`), return.
-5. Emit `CONTEXT_HYDRATED` with `context_packet` (`src/paa/pipelines/builtin.py:881`).
+   `AWAITING_HUMAN_ATTESTATION` (parks; `src/paa/pipelines/builtin.py:978`), return.
+5. Emit `CONTEXT_HYDRATED` with `context_packet` (`src/paa/pipelines/builtin.py:1146`).
 
 ### 4. Plan — compile execution steps
 
-`_plan()` (`src/paa/pipelines/builtin.py:824`):
+`_plan()` (`src/paa/pipelines/builtin.py:1253`):
 1. Skip if `plan_steps` already present (resume).
 2. SIMPLE: emit `PLAN_COMPILED` with one step (`{action: goal, agent: worker}`,
-   `bypassed_planner: true`) (`src/paa/pipelines/builtin.py:405`).
+   `bypassed_planner: true`) (`src/paa/pipelines/builtin.py:544`).
 3. Else `StrategicPlanner.run(message, ctx)` (`reasoning.py:125`):
    - Model `complete_structured` with `_PLAN_SCHEMA` (requires `execution_steps`)
      (`reasoning.py:142`); one retry on failure (`:140`); deterministic fallback
@@ -68,12 +68,12 @@ is durable before any work (`orchestrator.py` docstring).
    - `_normalise()` preserves passthrough keys (`command`, `required_permissions`,
      `path`, `risk_profile`, ...) — security requirement (`:243`).
    - Validate `len(steps) <= max_plan_nodes()`; else `RecursionGuardError`
-     (`src/paa/pipelines/builtin.py:513-518`).
-4. Emit `PLAN_COMPILED` with `execution_steps` + `step_requirements` (`src/paa/pipelines/builtin.py:518-525`).
+     (`src/paa/pipelines/builtin.py:778-783`).
+4. Emit `PLAN_COMPILED` with `execution_steps` + `step_requirements` (`src/paa/pipelines/builtin.py:783-790`).
 
 ### 5. Policy — deterministic risk gate
 
-`_check_policy()` (`src/paa/pipelines/builtin.py:371`):
+`_check_policy()` (`src/paa/pipelines/builtin.py:802`):
 1. Skip if `policy_decision` already present (resume).
 2. `PolicyRiskAgent.run(message, ctx)` (`policy.py:161`):
    - Permissions check (:218), LOCKDOWN network (`:202`), irreversible ops
@@ -81,14 +81,16 @@ is durable before any work (`orchestrator.py` docstring).
      anti-goals (cosine ≥ 0.82 or phrase match, `:270`).
    - Risk score [0,1]; `_needs_gate()` decides human-gate need by mode (`:318`).
 3. Blocked → `POLICY_BLOCKED` (or `SECURITY_VIOLATION` on anti-goal) → phase
-   `BLOCKED` (terminal) (`src/paa/pipelines/builtin.py:630-637`).
-4. Human gate required → `AWAITING_HUMAN_ATTESTATION` → phase parks (`src/paa/pipelines/builtin.py:652-671`).
-5. Cleared → `POLICY_CLEARED` + `risk_score` → phase `EXECUTING` (`src/paa/pipelines/builtin.py:693`).
+   `BLOCKED` (terminal) (`src/paa/pipelines/builtin.py:895-902`).
+4. Human gate required → `AWAITING_HUMAN_ATTESTATION` → phase parks (`src/paa/pipelines/builtin.py:917-936`).
+5. Cleared → `POLICY_CLEARED` + `risk_score` → phase `EXECUTING` (`src/paa/pipelines/builtin.py:958`).
 
 ### 6. Execute steps — per step in sandbox
 
-`_execute_steps()` (`src/paa/pipelines/builtin.py:806`). For each step not in
-`completed_steps`:
+`_execute_steps()` (`src/paa/pipelines/builtin.py:1287`). For each step not in
+`completed_steps` — an unnamed step runs on the worker below, while a step naming
+an agent dispatches through the host's delegation mediation (`call_step_agent`,
+`src/paa/pipelines/builtin.py:622`):
 
 ```
 for attempt in 0..max_step_retries (default 2):
@@ -108,12 +110,12 @@ on budget exhausted: raise PaaError → EXECUTION_FAILED (terminal)
 ```
 
 `EXECUTION_COMPLETED` fires **per step**, not per task; phase stays `EXECUTING`
-until all steps done (`ledger/replay.py:267`, ADR-0010). Re-project after each step
-(`src/paa/pipelines/builtin.py:1080`).
+until all steps done (`ledger/replay.py:240`, ADR-0010). Re-project after each step
+(`src/paa/pipelines/builtin.py:1390`).
 
 ### 7. Commit — terminal
 
-`_commit()` (`src/paa/pipelines/builtin.py:712`): emit `MUTATION_COMMITTED`
+`_commit()` (`src/paa/pipelines/builtin.py:977`): emit `MUTATION_COMMITTED`
 {steps_completed, tokens_consumed}; phase `COMMITTED` (terminal).
 
 ## Sequence diagram
