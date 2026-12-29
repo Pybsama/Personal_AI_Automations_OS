@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 from paa.evals.harnesses import DROID, _harness_script, get_adapter
-from tests.evals.conftest import src_dir, src_on_path
+from tests.evals.conftest import src_dir
 
 _PY = sys.executable
 
@@ -116,7 +116,7 @@ def _launch(
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "PAA_EVAL_HARNESS_BIN": str(stub),
-        "PYTHONPATH": src_on_path()["PYTHONPATH"],
+        "PYTHONPATH": src_dir(),
     }
     if run_dir is not None:
         env["PAA_RECORD_RUN_DIR"] = str(run_dir)
@@ -193,7 +193,7 @@ class TestTheLauncherContract:
         env = {
             "PATH": "/nonexistent",
             "PAA_EVAL_HARNESS_BIN": str(tmp_path / "absent-droid"),
-            "PYTHONPATH": src_on_path()["PYTHONPATH"],
+            "PYTHONPATH": src_dir(),
         }
         proc = subprocess.run(
             [_PY, "-u", str(_harness_script("droid.py"))],
