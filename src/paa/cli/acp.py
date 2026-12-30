@@ -394,6 +394,11 @@ def opencode(
         "--unattended",
         help="Refuse if the selected sandbox degrades to advisory process containment.",
     ),
+    session_id: str = typer.Option(
+        "",
+        "--session-id",
+        help="Resume an existing ACP session via session/load instead of starting a new one.",
+    ),
 ) -> None:
     """Drive the verified OpenCode ACP server through PAA's T2 mediator.
 
@@ -433,6 +438,7 @@ def opencode(
         ask=ask,
         pass_env=pass_env,
         unattended=unattended,
+        session_id=session_id,
     )
 
 
