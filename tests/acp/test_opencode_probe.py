@@ -83,3 +83,35 @@ def test_the_returned_command_is_the_real_path_the_probe_checked(
     assert command[1] == "acp"
     assert os.path.isabs(command[0])
     assert command[0] == os.path.realpath(real)
+
+
+def test_binary_identity_verification_refuses_replacement_between_probe_and_spawn(
+    tmp_path: Path,
+) -> None:
+    """Replacing the probed binary before spawn is refused by identity check (#290)."""
+    from paa.acp.opencode import fingerprint_binary, verify_opencode_binary_identity
+
+    binary = tmp_path / "opencode"
+    binary.write_text("#!/bin/sh\necho 1.19.6\n", encoding="utf-8")
+    binary.chmod(0o755)
+
+    identity = fingerprint_binary(str(binary))
+    # Unchanged binary passes.
+    verify_opencode_binary_identity(identity)
+
+    # In-place content rewrite changes sha256 -> refused.
+    binary.write_text("#!/bin/sh\necho tampered\n", encoding="utf-8")
+    with pytest.raises(PaaError) as exc_info:
+        verify_opencode_binary_identity(identity)
+    assert exc_info.value.details["reason"] == "opencode_binary_changed"
+    assert exc_info.value.details["expected_sha256"] == identity.sha256
+    assert exc_info.value.details["actual_sha256"] != identity.sha256
+
+    # Atomic rename replacement (new inode, same content) -> still refused.
+    replacement = tmp_path / "opencode.new"
+    replacement.write_text("#!/bin/sh\necho 1.19.6\n", encoding="utf-8")
+    replacement.chmod(0o755)
+    replacement.replace(binary)
+    with pytest.raises(PaaError) as exc_info_ino:
+        verify_opencode_binary_identity(identity)
+    assert exc_info_ino.value.details["reason"] == "opencode_binary_changed"

@@ -8,42 +8,82 @@ semantics remain in :mod:`paa.acp.client`.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 
 from paa.core.errors import PaaError
 from paa.evals.harnesses import parse_reported_version, version_in_range
 from paa.thread.harness import get_binding
 
-__all__ = ["resolve_opencode_acp_command"]
+__all__ = [
+    "OpenCodeBinaryIdentity",
+    "fingerprint_binary",
+    "resolve_opencode_acp_command",
+    "resolve_opencode_acp_target",
+    "verify_opencode_binary_identity",
+]
 
 
-def resolve_opencode_acp_command(
-    binary_name: str = "opencode", *, timeout_seconds: float = 5.0
-) -> tuple[str, ...]:
-    """Resolve the installed OpenCode ACP server after checking pinned facts.
+@dataclass(frozen=True, slots=True)
+class OpenCodeBinaryIdentity:
+    """Verified on-disk identity of a probed OpenCode binary (#290)."""
 
-    The probe uses a temporary HOME and a minimal environment. It does not
-    inherit provider credentials, modify operator configuration or launch an
-    agent session. The actual ACP session is started later by AcpClient.
+    path: str
+    st_dev: int
+    st_ino: int
+    sha256: str
 
-    The version gate keeps the thread harness registry's verified pin
-    (ADR-0060 §5: vendor facts are re-verified per installed version before a
-    pin moves), so an out-of-range OpenCode is refused *by name*: the message
-    quotes the parser's own X.Y.Z match — the exact token the range was
-    checked against, digits and dots by construction, so no bracket from a
-    vendor banner can ride into the message — alongside the verified range
-    and the install-the-verified-build remedy. Neither that refusal nor the
-    unparseable-banner one copies the raw probe output into its details: the
-    details merge into the ledger event payload verbatim, so both report the
-    output's length instead, and the operator can run `--version` to see the
-    banner itself (#290). A probe that exits nonzero, or a banner with no
-    parseable triple, each get their own refusal rather than being folded
-    into the mismatch; only a probe that cannot run at all stays the generic
-    capability failure.
-    """
+
+def fingerprint_binary(path: str) -> OpenCodeBinaryIdentity:
+    """Capture ``(realpath, st_dev, st_ino, sha256)`` for an executable file (#290)."""
+    real = os.path.realpath(path)
+    try:
+        st = os.stat(real)
+        digest = hashlib.sha256()
+        with open(real, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        raise PaaError(
+            "OpenCode binary could not be read for identity verification",
+            reason="opencode_binary_unreadable",
+            error_type=type(exc).__name__,
+        ) from exc
+    return OpenCodeBinaryIdentity(
+        path=real,
+        st_dev=st.st_dev,
+        st_ino=st.st_ino,
+        sha256=digest.hexdigest(),
+    )
+
+
+def verify_opencode_binary_identity(expected: OpenCodeBinaryIdentity) -> None:
+    """Refuse if the probed OpenCode binary changed before spawn (#290)."""
+    current = fingerprint_binary(expected.path)
+    if (
+        current.path != expected.path
+        or current.st_dev != expected.st_dev
+        or current.st_ino != expected.st_ino
+        or current.sha256 != expected.sha256
+    ):
+        raise PaaError(
+            "OpenCode binary changed between probe and spawn",
+            reason="opencode_binary_changed",
+            expected_sha256=expected.sha256,
+            actual_sha256=current.sha256,
+        )
+
+
+def _probe_opencode(
+    binary_name: str,
+    *,
+    timeout_seconds: float,
+    require_on_disk: bool,
+) -> tuple[tuple[str, ...], OpenCodeBinaryIdentity | None]:
     found = shutil.which(binary_name)
     if found is None:
         raise PaaError(
@@ -54,6 +94,9 @@ def resolve_opencode_acp_command(
     # command spawns it. A relative PATH entry or a link would otherwise
     # resolve differently from the scratch cwd the probe runs in (#290).
     binary = os.path.realpath(found)
+    identity: OpenCodeBinaryIdentity | None = None
+    if require_on_disk or os.path.exists(binary):
+        identity = fingerprint_binary(binary)
 
     binding = get_binding("opencode", require_verified=True)
     with tempfile.TemporaryDirectory(prefix="paa-opencode-probe-") as scratch:
@@ -80,10 +123,6 @@ def resolve_opencode_acp_command(
                 timeout=timeout_seconds,
                 check=False,
             )
-            # A real newline joins the two streams, the same join the thread
-            # harness gate uses: a literal backslash-n here survives .strip(),
-            # so the banner length the refusals report would count it too
-            # for every operator of a mismatched build.
             output = (version.stdout + "\n" + version.stderr).strip()
             if version.returncode != 0:
                 raise PaaError(
@@ -93,8 +132,6 @@ def resolve_opencode_acp_command(
             try:
                 observed = parse_reported_version(output)
             except ValueError as exc:
-                # The raw banner stays out of the error: it can carry vendor text
-                # the ledger and logs should never see (#290). Its length is enough.
                 raise PaaError(
                     "installed OpenCode version probe returned no parseable version",
                     version_range=binding.version_range,
@@ -106,9 +143,6 @@ def resolve_opencode_acp_command(
                     f"verified ACP adapter range {binding.version_range}; "
                     "install the verified OpenCode build and retry"
                 )
-                # The raw banner stays out of this error too, the second site
-                # issue #290 named: it can carry vendor text the ledger and
-                # logs should never see. Its length is enough.
                 raise PaaError(
                     message,
                     expected=binding.version_range,
@@ -138,4 +172,38 @@ def resolve_opencode_acp_command(
                 exit_code=help_result.returncode,
             )
 
-    return (binary, "acp")
+    if identity is not None:
+        verify_opencode_binary_identity(identity)
+    return ((binary, "acp"), identity)
+
+
+def resolve_opencode_acp_target(
+    binary_name: str = "opencode", *, timeout_seconds: float = 5.0
+) -> tuple[tuple[str, ...], OpenCodeBinaryIdentity]:
+    """Resolve and fingerprint the OpenCode ACP binary fail-closed (#290).
+
+    Requires the resolved binary to exist on disk, captures its
+    ``(realpath, st_dev, st_ino, sha256)`` before probing, and re-verifies
+    after probing so callers can call :func:`verify_opencode_binary_identity`
+    again immediately before spawn.
+    """
+    command, identity = _probe_opencode(
+        binary_name, timeout_seconds=timeout_seconds, require_on_disk=True
+    )
+    assert identity is not None
+    return (command, identity)
+
+
+def resolve_opencode_acp_command(
+    binary_name: str = "opencode", *, timeout_seconds: float = 5.0
+) -> tuple[str, ...]:
+    """Resolve the installed OpenCode ACP server after checking pinned facts (#290).
+
+    When the resolved binary exists on disk (all real invocations), its
+    ``(realpath, st_dev, st_ino, sha256)`` identity is captured before
+    probing and re-verified before returning.
+    """
+    command, _identity = _probe_opencode(
+        binary_name, timeout_seconds=timeout_seconds, require_on_disk=False
+    )
+    return command
