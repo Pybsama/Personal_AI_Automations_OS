@@ -179,12 +179,10 @@ class TestSkillsInstall:
 
 class TestSkillsList:
     def test_list_on_an_empty_home_shows_no_capabilities(self) -> None:
-        result = runner.invoke(app, ["skills", "list"])
+        result = runner.invoke(app, ["skills", "list"], env={"COLUMNS": "80"})
         assert result.exit_code == 0
-        # The catalogue renders (rich wraps its title at the pinned terminal
-        # width, so the assertion is on the words, not the layout) with
-        # nothing live, and no package table follows: nothing is installed.
-        assert "capability" in result.stdout
+        # The title fits on one line even when no rows widen the table.
+        assert "chat capability catalogue (0 live, policy-filtered)" in result.stdout
         assert "greeter" not in result.stdout
         assert "installed packages" not in result.stdout
 

@@ -222,11 +222,8 @@ def list_skills() -> None:
             surface = _surface(runtime, allow_unverified=False)
             contracts = await surface.capability_catalogue()
             lines = render_capability_lines(contracts)
-            table = Table(
-                "capability",
-                title=f"chat capability catalogue ({len(lines)} live, "
-                f"policy-filtered)",
-            )
+            title = f"chat capability catalogue ({len(lines)} live, policy-filtered)"
+            table = Table("capability", title=title, min_width=len(title))
             for line in lines:
                 table.add_row(line)
             console.print(table)
