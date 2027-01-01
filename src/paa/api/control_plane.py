@@ -15,11 +15,12 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 import structlog
+from pydantic import Field
 
 from paa import __version__
 from paa.api.listing import list_open_gates, list_open_tasks
@@ -74,7 +75,7 @@ from paa.ledger.inbox import list_inbox_items
 from paa.ledger.replay import project as project_task
 from paa.models.base import redact
 
-__all__ = ["create_control_plane_router"]
+__all__ = ["SendTurnRequest", "SendTurnResponse", "create_control_plane_router"]
 
 log = structlog.get_logger(__name__)
 
@@ -83,6 +84,23 @@ _CLI_BLOCKED_FLAGS: frozenset[str] = frozenset({"--interactive", "--help-interac
 _CLI_MAX_OUTPUT_BYTES = 65_536
 _WS_QUEUE_MAXSIZE = 256
 _WS_UNAUTHORIZED_CODE = 4401
+_ATTACHMENT_MAX_FILE_BYTES = 16 * 1024
+_ATTACHMENT_MAX_TOTAL_BYTES = 48 * 1024
+_STREAM_CHUNK_CHARS = 64
+
+
+class SendTurnRequest(ChatTurnRequest):
+    """Chat turn request supporting bounded workspace file attachments."""
+
+    attachments: list[str] = Field(default_factory=list, max_length=16)
+
+
+class SendTurnResponse(ChatTurnResponse):
+    """Chat turn response enriched with timing and attachment diagnostics."""
+
+    duration_ms: float | None = None
+    attachments_applied: list[str] = Field(default_factory=list)
+    attachment_warnings: list[str] = Field(default_factory=list)
 
 _SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -121,6 +139,7 @@ async def _detect_git_branch(repo_root: Path) -> str | None:
     git_bin = shutil.which("git")
     if git_bin is None:
         return None
+    proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
             git_bin,
@@ -132,9 +151,16 @@ async def _detect_git_branch(repo_root: Path) -> str | None:
             stderr=asyncio.subprocess.PIPE,
         )
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
-    except (OSError, TimeoutError):
+    except TimeoutError:
+        if proc is not None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(OSError, ProcessLookupError):
+                await proc.communicate()
         return None
-    if proc.returncode != 0:
+    except OSError:
+        return None
+    if proc is None or proc.returncode != 0:
         return None
     branch = stdout.decode("utf-8", errors="replace").strip()
     return branch or None
@@ -179,6 +205,129 @@ def _decode_bounded(raw: bytes, limit: int = _CLI_MAX_OUTPUT_BYTES) -> tuple[str
     truncated = len(raw) > limit
     sliced = raw[:limit] if truncated else raw
     return sliced.decode("utf-8", errors="replace"), truncated
+
+
+def _ndjson_line(payload: dict[str, Any]) -> str:
+    """Serialize one JSON object as a newline-delimited JSON line."""
+    return json.dumps(payload, ensure_ascii=False) + "\n"
+
+
+def _resolve_turn_attachments(
+    repo_root: Path,
+    attachments: list[str],
+) -> tuple[str, list[str], list[str]]:
+    """Read and bound workspace-relative UTF-8 attachments for a chat turn.
+
+    Returns ``(context_prefix, applied_paths, warnings)``. Paths outside
+    ``repo_root``, missing paths, non-regular files, unreadable files, and
+    binary/non-UTF-8 files are skipped with a warning instead of failing.
+    """
+    if not attachments:
+        return "", [], []
+
+    resolved_root = repo_root.resolve()
+    applied: list[str] = []
+    warnings: list[str] = []
+    blocks: list[str] = []
+    total_bytes = 0
+
+    for raw_path in attachments:
+        cleaned = raw_path.strip()
+        if not cleaned:
+            continue
+        candidate = Path(cleaned)
+        try:
+            target = (
+                candidate.resolve()
+                if candidate.is_absolute()
+                else (resolved_root / candidate).resolve()
+            )
+        except (OSError, ValueError) as exc:
+            warnings.append(f"invalid attachment path {cleaned!r}: {redact(str(exc))}")
+            continue
+
+        if not target.is_relative_to(resolved_root):
+            warnings.append(f"attachment rejected (outside workspace): {cleaned}")
+            continue
+
+        rel_posix = target.relative_to(resolved_root).as_posix()
+        if not target.exists():
+            warnings.append(f"attachment missing: {rel_posix}")
+            continue
+        if not target.is_file():
+            warnings.append(f"attachment is not a regular file: {rel_posix}")
+            continue
+
+        remaining = _ATTACHMENT_MAX_TOTAL_BYTES - total_bytes
+        if remaining <= 0:
+            total_kb = _ATTACHMENT_MAX_TOTAL_BYTES // 1024
+            warnings.append(
+                f"attachment skipped (total {total_kb} KB limit reached): {rel_posix}"
+            )
+            continue
+
+        try:
+            with target.open("rb") as fh:
+                raw = fh.read(_ATTACHMENT_MAX_FILE_BYTES + 1)
+        except OSError as exc:
+            warnings.append(f"attachment unreadable ({rel_posix}): {redact(str(exc))}")
+            continue
+
+        file_truncated = len(raw) > _ATTACHMENT_MAX_FILE_BYTES
+        payload = raw[:_ATTACHMENT_MAX_FILE_BYTES] if file_truncated else raw
+        total_truncated = False
+        if len(payload) > remaining:
+            payload = payload[:remaining]
+            total_truncated = True
+
+        if b"\x00" in payload:
+            warnings.append(f"attachment skipped (binary/non-UTF-8): {rel_posix}")
+            continue
+
+        truncated = file_truncated or total_truncated
+        text: str | None = None
+        if truncated:
+            for trim in range(4):
+                trimmed = payload[: len(payload) - trim] if trim else payload
+                try:
+                    text = trimmed.decode("utf-8")
+                    payload = trimmed
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            try:
+                text = payload.decode("utf-8")
+            except UnicodeDecodeError:
+                text = None
+
+        if text is None:
+            warnings.append(f"attachment skipped (binary/non-UTF-8): {rel_posix}")
+            continue
+
+        total_bytes += len(payload)
+        notes: list[str] = []
+        if file_truncated:
+            notes.append(f"truncated to {_ATTACHMENT_MAX_FILE_BYTES // 1024} KB")
+            warnings.append(
+                f"attachment truncated to {_ATTACHMENT_MAX_FILE_BYTES // 1024} KB: {rel_posix}"
+            )
+        elif total_truncated:
+            total_kb = _ATTACHMENT_MAX_TOTAL_BYTES // 1024
+            notes.append(f"truncated at {total_kb} KB total limit")
+            warnings.append(
+                f"attachment truncated at {total_kb} KB total limit: {rel_posix}"
+            )
+
+        header = f"--- Attachment: {rel_posix} ---"
+        if notes:
+            header = f"--- Attachment: {rel_posix} [{', '.join(notes)}] ---"
+            text = f"{text}\n[truncated]"
+        blocks.append(f"{header}\n{text}")
+        applied.append(rel_posix)
+
+    context_prefix = ("\n\n".join(blocks) + "\n\n") if blocks else ""
+    return context_prefix, applied, warnings
 
 
 def _session_summary(record: ChatSessionRecord) -> ChatSessionSummary:
@@ -379,6 +528,7 @@ def create_control_plane_router(
     object enforcing bearer auth on REST routes.
     """
     from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
+    from fastapi.responses import StreamingResponse
 
     router = APIRouter()
     auth_deps = [auth_dependency]
@@ -466,14 +616,24 @@ def create_control_plane_router(
             try:
                 proj = await project_task(runtime.ledger, cid)
                 phase_str = proj.phase.value
-            except Exception:
+            except Exception as exc:
+                log.debug(
+                    "control_plane.dashboard_project_failed",
+                    correlation_id=item.correlation_id,
+                    error=redact(str(exc)),
+                )
                 phase_str = item.status
             sub_agent_count = 0
             try:
                 hier = await project_task_hierarchy_from_ledger(runtime.ledger, cid)
                 if hier is not None:
                     sub_agent_count = hier.child_count + hier.segment_count
-            except Exception:
+            except Exception as exc:
+                log.debug(
+                    "control_plane.dashboard_hierarchy_failed",
+                    correlation_id=item.correlation_id,
+                    error=redact(str(exc)),
+                )
                 sub_agent_count = 0
             pending_questions = list(gates_by_task.get(item.correlation_id, []))
             for question in item.open_questions:
@@ -561,10 +721,10 @@ def create_control_plane_router(
 
     @router.post(
         "/chat/sessions/{session_id}/turns",
-        response_model=ChatTurnResponse,
+        response_model=SendTurnResponse,
         dependencies=auth_deps,
     )
-    async def run_chat_turn(session_id: str, body: ChatTurnRequest) -> ChatTurnResponse:
+    async def run_chat_turn(session_id: str, body: SendTurnRequest) -> SendTurnResponse:
         runtime = app_state_getter()
         sid = _parse_session_uuid(session_id)
         from paa.chat.session import session_record
@@ -572,15 +732,22 @@ def create_control_plane_router(
         if await session_record(runtime.ledger, sid) is None:
             raise HTTPException(status_code=404, detail="no such chat session")
         svc = _build_chat_service(runtime)
+        repo_root = _resolve_repo_root(runtime)
+        context_prefix, applied, warnings = await asyncio.to_thread(
+            _resolve_turn_attachments, repo_root, body.attachments
+        )
+        prompt = f"{context_prefix}{body.message}" if context_prefix else body.message
         lock = _get_session_lock(str(sid))
+        started = time.perf_counter()
         async with lock:
             try:
-                result = await svc.send(sid, body.message)
+                result = await svc.send(sid, prompt)
             except SessionNotFoundError as exc:
                 raise HTTPException(status_code=404, detail="no such chat session") from exc
             except PaaError as exc:
                 raise HTTPException(status_code=422, detail=redact(str(exc))) from exc
-        return ChatTurnResponse(
+        duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        return SendTurnResponse(
             session_id=str(sid),
             turn_id=result.turn_id,
             status=result.status,
@@ -590,7 +757,82 @@ def create_control_plane_router(
             bundle_tokens=result.bundle_tokens,
             token_ceiling=result.token_ceiling,
             session_name=result.session_name,
+            duration_ms=duration_ms,
+            attachments_applied=applied,
+            attachment_warnings=warnings,
         )
+
+    @router.post(
+        "/chat/sessions/{session_id}/turns/stream",
+        dependencies=auth_deps,
+    )
+    async def stream_chat_turn(session_id: str, body: SendTurnRequest) -> StreamingResponse:
+        runtime = app_state_getter()
+        sid = _parse_session_uuid(session_id)
+        from paa.chat.session import session_record
+
+        if await session_record(runtime.ledger, sid) is None:
+            raise HTTPException(status_code=404, detail="no such chat session")
+        svc = _build_chat_service(runtime)
+        repo_root = _resolve_repo_root(runtime)
+        lock = _get_session_lock(str(sid))
+
+        async def _event_stream() -> AsyncIterator[str]:
+            started = time.perf_counter()
+            context_prefix, applied, warnings = await asyncio.to_thread(
+                _resolve_turn_attachments, repo_root, body.attachments
+            )
+            prompt = f"{context_prefix}{body.message}" if context_prefix else body.message
+            yield _ndjson_line(
+                {
+                    "type": "turn.started",
+                    "session_id": str(sid),
+                    "attachments_applied": applied,
+                    "attachment_warnings": warnings,
+                }
+            )
+            yield _ndjson_line(
+                {
+                    "type": "turn.state",
+                    "state": "thinking",
+                    "detail": "Processing turn...",
+                }
+            )
+            async with lock:
+                try:
+                    result = await svc.send(sid, prompt)
+                except Exception as exc:
+                    duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                    yield _ndjson_line(
+                        {
+                            "type": "turn.error",
+                            "error": redact(str(exc)),
+                            "duration_ms": duration_ms,
+                        }
+                    )
+                    return
+
+            reply = result.reply or ""
+            for idx in range(0, len(reply), _STREAM_CHUNK_CHARS):
+                yield _ndjson_line(
+                    {
+                        "type": "turn.delta",
+                        "delta": reply[idx : idx + _STREAM_CHUNK_CHARS],
+                    }
+                )
+            duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            yield _ndjson_line(
+                {
+                    "type": "turn.completed",
+                    "session_id": str(sid),
+                    "reply": reply,
+                    "duration_ms": duration_ms,
+                    "attachments_applied": applied,
+                    "attachment_warnings": warnings,
+                }
+            )
+
+        return StreamingResponse(_event_stream(), media_type="application/x-ndjson")
 
     # -- cli dispatch -----------------------------------------------------
 
@@ -720,7 +962,12 @@ def create_control_plane_router(
                 except Exception as exc:
                     log.warning("control_plane.settings_apply_failed", error=redact(str(exc)))
             return response
-        result = apply_settings_patch(body.updates, persist=True)
+        result = await asyncio.to_thread(
+            apply_settings_patch,
+            body.updates,
+            settings=runtime.settings,
+            persist=True,
+        )
         if not result.errors and result.persisted:
             _refresh_runtime_settings(runtime)
         return result
@@ -733,7 +980,7 @@ def create_control_plane_router(
     async def settings_reset(field_name: str) -> SettingsResetResponse:
         runtime = app_state_getter()
         try:
-            removed = reset_setting_key(field_name)
+            removed = await asyncio.to_thread(reset_setting_key, field_name)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -764,7 +1011,9 @@ def create_control_plane_router(
     async def providers_upsert(body: ProviderUpsertRequest) -> ProviderSummary:
         runtime = app_state_getter()
         try:
-            summary = upsert_provider(body, settings=runtime.settings)
+            summary = await asyncio.to_thread(
+                upsert_provider, body, settings=runtime.settings
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         _refresh_runtime_settings(runtime)
@@ -778,7 +1027,9 @@ def create_control_plane_router(
     async def providers_remove(provider_id: str) -> ProviderRemoveResponse:
         runtime = app_state_getter()
         try:
-            removed = remove_provider(provider_id, settings=runtime.settings)
+            removed = await asyncio.to_thread(
+                remove_provider, provider_id, settings=runtime.settings
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         _refresh_runtime_settings(runtime)
@@ -801,7 +1052,9 @@ def create_control_plane_router(
     async def providers_select_model(body: SelectModelRequest) -> SelectModelResponse:
         runtime = app_state_getter()
         try:
-            selected = select_active_model(body, settings=runtime.settings)
+            selected = await asyncio.to_thread(
+                select_active_model, body, settings=runtime.settings
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         _refresh_runtime_settings(runtime)
@@ -896,17 +1149,26 @@ def create_control_plane_router(
             for pending_task in pending:
                 pending_task.cancel()
             for done_task in done:
+                if done_task.cancelled():
+                    continue
                 exc = done_task.exception()
                 if exc is not None and not isinstance(exc, WebSocketDisconnect):
                     raise exc
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
-            for active_task in (sender_task, receiver_task):
-                if active_task is not None and not active_task.done():
-                    active_task.cancel()
             if callable(remove_listener):
                 remove_listener(_on_ledger_event)
+            to_cancel = [
+                active_task
+                for active_task in (sender_task, receiver_task)
+                if active_task is not None and not active_task.done()
+            ]
+            for active_task in to_cancel:
+                active_task.cancel()
+            if to_cancel:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.gather(*to_cancel, return_exceptions=True)
 
     ws_control_plane.__annotations__["websocket"] = WebSocket
     router.add_api_websocket_route("/ws/control-plane", ws_control_plane)

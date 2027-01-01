@@ -8,9 +8,24 @@ import {
   type Component,
 } from "solid-js";
 import type { ScrollBoxRenderable } from "@opentui/core";
-import type { DashboardTaskEntry, TranscriptMessage } from "../bridge/types";
-import { copyToClipboardOsc52, ToolCardView } from "../components/TranscriptPane";
+import type {
+  DashboardTaskEntry,
+  TranscriptMessage,
+  TranscriptVerbosity,
+} from "../bridge/types";
+import { ErrorPanel, WarningPanel } from "../components/ErrorWarningPanel";
+import {
+  copyToClipboardOsc52,
+  filterToolCardsForVerbosity,
+  formatDebugMetadata,
+  shouldShowMessage,
+  ToolCardView,
+} from "../components/TranscriptPane";
 import { THEME } from "../theme/palette";
+import {
+  collapseToSingleLine,
+  stripTerminalControls,
+} from "../utils/sanitize";
 
 export interface NewsAiViewProps {
   messages: TranscriptMessage[];
@@ -22,6 +37,8 @@ export interface NewsAiViewProps {
   autoFollow?: boolean;
   onCopyMessage?: (msg: TranscriptMessage) => void;
   scrollBoxRef?: (el: ScrollBoxRenderable) => void;
+  verbosity?: TranscriptVerbosity;
+  onRetryPrompt?: (prompt: string) => void;
 }
 
 type FeedFilterTab = "all" | "gates" | "tasks" | "chat";
@@ -47,21 +64,43 @@ const TASK_EVENT_MARKERS: ReadonlyArray<string> = [
 
 const GATE_EVENT_MARKER = "[AWAITING_HUMAN_ATTESTATION]";
 
-function matchesFeedTab(msg: TranscriptMessage, tab: FeedFilterTab): boolean {
-  switch (tab) {
-    case "all":
-      return true;
-    case "gates":
-      return msg.content.includes(GATE_EVENT_MARKER);
-    case "tasks":
-      return TASK_EVENT_MARKERS.some((marker) => msg.content.includes(marker));
-    case "chat":
-      return (
-        msg.role === "user" ||
-        msg.role === "assistant" ||
-        msg.role === "news_ai"
-      );
+interface ClassifiedMessage {
+  msg: TranscriptMessage;
+  isGate: boolean;
+  isTask: boolean;
+  isChat: boolean;
+  badge: { label: string; color: string } | null;
+}
+
+function classifyMessage(msg: TranscriptMessage): ClassifiedMessage {
+  const isGate = msg.content.includes(GATE_EVENT_MARKER);
+  const isFail = msg.content.includes("[EXECUTION_FAILED]");
+  const isCommit = msg.content.includes("[MUTATION_COMMITTED]");
+  const isPlan = msg.content.includes("[PLAN_COMPILED]");
+  const isRequested = msg.content.includes("[TASK_REQUESTED]");
+  const isTask =
+    isFail ||
+    isCommit ||
+    isPlan ||
+    isRequested ||
+    TASK_EVENT_MARKERS.some((marker) => msg.content.includes(marker));
+  const isChat =
+    msg.role === "user" || msg.role === "assistant" || msg.role === "news_ai";
+
+  let badge: { label: string; color: string } | null = null;
+  if (isGate) {
+    badge = { label: "GATE", color: THEME.error };
+  } else if (isFail) {
+    badge = { label: "FAIL", color: THEME.error };
+  } else if (isCommit) {
+    badge = { label: "COMMIT", color: THEME.success };
+  } else if (isPlan) {
+    badge = { label: "PLAN", color: THEME.warning };
+  } else if (isRequested) {
+    badge = { label: "TASK", color: THEME.accent };
   }
+
+  return { msg, isGate, isTask, isChat, badge };
 }
 
 function roleAccent(role: TranscriptMessage["role"]): string {
@@ -80,25 +119,6 @@ function roleAccent(role: TranscriptMessage["role"]): string {
   }
 }
 
-function messageBadge(msg: TranscriptMessage): { label: string; color: string } | null {
-  if (msg.content.includes(GATE_EVENT_MARKER)) {
-    return { label: "GATE", color: THEME.error };
-  }
-  if (msg.content.includes("[EXECUTION_FAILED]")) {
-    return { label: "FAIL", color: THEME.error };
-  }
-  if (msg.content.includes("[MUTATION_COMMITTED]")) {
-    return { label: "COMMIT", color: THEME.success };
-  }
-  if (msg.content.includes("[PLAN_COMPILED]")) {
-    return { label: "PLAN", color: THEME.warning };
-  }
-  if (msg.content.includes("[TASK_REQUESTED]")) {
-    return { label: "TASK", color: THEME.accent };
-  }
-  return null;
-}
-
 function shortTaskId(taskId: string): string {
   return taskId.slice(0, 8);
 }
@@ -108,6 +128,7 @@ function shortTaskId(taskId: string): string {
  */
 export const NewsAiView: Component<NewsAiViewProps> = (props) => {
   const [activeTab, setActiveTab] = createSignal<FeedFilterTab>("all");
+  const isTabActive = createSelector(activeTab);
   const [copiedId, setCopiedId] = createSignal<string | null>(null);
   const isCopied = createSelector(copiedId);
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -116,22 +137,39 @@ export const NewsAiView: Component<NewsAiViewProps> = (props) => {
     if (copyResetTimer) clearTimeout(copyResetTimer);
   });
 
+  const verbosity = () => props.verbosity ?? "normal";
+  const expandToolCards = createMemo(
+    () => verbosity() === "detailed" || verbosity() === "debug",
+  );
+
+  const classifiedMessages = createMemo<ClassifiedMessage[]>(() => {
+    const level = verbosity();
+    return props.messages
+      .filter((msg) => shouldShowMessage(msg, level))
+      .map(classifyMessage);
+  });
+
   const filteredMessages = createMemo(() => {
     const tab = activeTab();
-    return props.messages.filter((msg) => matchesFeedTab(msg, tab));
+    const all = classifiedMessages();
+    if (tab === "all") return all;
+    if (tab === "gates") return all.filter((entry) => entry.isGate);
+    if (tab === "tasks") return all.filter((entry) => entry.isTask);
+    return all.filter((entry) => entry.isChat);
   });
 
   const tabCounts = createMemo(() => {
     let gates = 0;
     let tasks = 0;
     let chat = 0;
-    for (const m of props.messages) {
-      if (matchesFeedTab(m, "gates")) gates += 1;
-      if (matchesFeedTab(m, "tasks")) tasks += 1;
-      if (matchesFeedTab(m, "chat")) chat += 1;
+    const all = classifiedMessages();
+    for (const entry of all) {
+      if (entry.isGate) gates += 1;
+      if (entry.isTask) tasks += 1;
+      if (entry.isChat) chat += 1;
     }
     return {
-      all: props.messages.length,
+      all: all.length,
       gates,
       tasks,
       chat,
@@ -187,7 +225,7 @@ export const NewsAiView: Component<NewsAiViewProps> = (props) => {
         <box flexDirection="row" gap={1} flexShrink={0}>
           <For each={FEED_TABS}>
             {(tab) => {
-              const isActive = () => activeTab() === tab.id;
+              const isActive = () => isTabActive(tab.id);
               return (
                 <box
                   paddingX={1}
@@ -224,8 +262,9 @@ export const NewsAiView: Component<NewsAiViewProps> = (props) => {
         paddingX={1}
         gap={1}
         flexShrink={0}
+        overflow="hidden"
       >
-        <box flexDirection="row" gap={1} flexShrink={1} alignItems="center">
+        <box flexDirection="row" gap={1} flexShrink={1} minWidth={0} alignItems="center">
           <Show
             when={summaryTasks().length > 0}
             fallback={
@@ -249,9 +288,7 @@ export const NewsAiView: Component<NewsAiViewProps> = (props) => {
                   >
                     <text fg={THEME.accent}>{shortTaskId(task.task_id)}</text>
                     <text fg={THEME.text} wrapMode="none">
-                      {task.goal.length > 22
-                        ? `${task.goal.slice(0, 22)}…`
-                        : task.goal}
+                      {collapseToSingleLine(task.goal, 22)}
                     </text>
                     <Show when={pendingCount() > 0}>
                       <text fg={THEME.warning}>[{pendingCount()} gate]</text>
@@ -310,66 +347,132 @@ export const NewsAiView: Component<NewsAiViewProps> = (props) => {
         >
           <box flexDirection="column" gap={1} width="100%" paddingY={1}>
             <For each={filteredMessages()}>
-              {(msg) => {
-                const badge = messageBadge(msg);
+              {(entry) => {
+                const msg = entry.msg;
+                const badge = entry.badge;
                 const accent = roleAccent(msg.role);
                 const copied = () => isCopied(msg.id);
+                const safeAuthor = () =>
+                  stripTerminalControls(msg.author || msg.role.toUpperCase());
+                const safeContent = () => stripTerminalControls(msg.content);
+                const isError = () => msg.failed === true || msg.severity === "error";
+                const isWarning = () => !isError() && msg.severity === "warning";
+                const visibleCards = () =>
+                  filterToolCardsForVerbosity(msg.tool_cards, verbosity());
+                const retryHandler = () => {
+                  const prompt = msg.retryPrompt;
+                  if (prompt && props.onRetryPrompt) {
+                    return () => props.onRetryPrompt!(prompt);
+                  }
+                  return undefined;
+                };
                 return (
-                  <box
-                    flexDirection="column"
-                    width="100%"
-                    backgroundColor={
-                      msg.role === "user" ? THEME.surface : THEME.surfaceAlt
+                  <Show
+                    when={!isError() && !isWarning()}
+                    fallback={
+                      <Show
+                        when={isError()}
+                        fallback={
+                          <WarningPanel
+                            title={safeAuthor()}
+                            message={safeContent()}
+                            timestamp={msg.timestamp}
+                            onCopy={() => handleCopy(msg)}
+                          />
+                        }
+                      >
+                        <ErrorPanel
+                          title={safeAuthor()}
+                          message={safeContent()}
+                          timestamp={msg.timestamp}
+                          onRetry={retryHandler()}
+                          onCopy={() => handleCopy(msg)}
+                        />
+                      </Show>
                     }
-                    border={true}
-                    borderStyle="rounded"
-                    borderColor={
-                      badge && badge.color === THEME.error
-                        ? THEME.error
-                        : THEME.border
-                    }
-                    paddingX={1}
-                    gap={0}
                   >
                     <box
-                      flexDirection="row"
-                      justifyContent="space-between"
+                      flexDirection="column"
                       width="100%"
-                      gap={1}
+                      backgroundColor={
+                        msg.role === "user" ? THEME.surface : THEME.surfaceAlt
+                      }
+                      border={true}
+                      borderStyle="rounded"
+                      borderColor={
+                        badge && badge.color === THEME.error
+                          ? THEME.error
+                          : THEME.border
+                      }
+                      paddingX={1}
+                      gap={0}
                     >
-                      <box flexDirection="row" gap={1} alignItems="center">
-                        <Show when={badge}>
-                          {(b) => (
-                            <text fg={b().color}>
-                              <strong>[{b().label}]</strong>
+                      <box
+                        flexDirection="row"
+                        justifyContent="space-between"
+                        width="100%"
+                        gap={1}
+                      >
+                        <box flexDirection="row" gap={1} alignItems="center">
+                          <Show when={badge}>
+                            {(b) => (
+                              <text fg={b().color}>
+                                <strong>[{b().label}]</strong>
+                              </text>
+                            )}
+                          </Show>
+                          <text fg={accent}>
+                            <strong>{safeAuthor()}</strong>
+                          </text>
+                          <Show when={msg.streaming}>
+                            <text fg={THEME.warning}>
+                              <strong>
+                                {safeContent().length > 0
+                                  ? "● STREAMING..."
+                                  : "THINKING..."}
+                              </strong>
                             </text>
-                          )}
-                        </Show>
-                        <text fg={accent}>
-                          <strong>{msg.author || msg.role.toUpperCase()}</strong>
-                        </text>
-                        <Show when={msg.timestamp}>
-                          <text fg={THEME.textMuted}>{msg.timestamp}</text>
-                        </Show>
+                          </Show>
+                          <Show when={!msg.streaming && msg.duration_ms !== undefined}>
+                            <text fg={THEME.textMuted}>{msg.duration_ms}ms</text>
+                          </Show>
+                          <Show when={msg.timestamp}>
+                            <text fg={THEME.textMuted}>{msg.timestamp}</text>
+                          </Show>
+                          <Show when={verbosity() === "debug"}>
+                            <text fg={THEME.textMuted}>
+                              {formatDebugMetadata(msg)}
+                            </text>
+                          </Show>
+                        </box>
+                        <box onMouseDown={() => handleCopy(msg)}>
+                          <text fg={copied() ? THEME.success : THEME.textMuted}>
+                            {copied() ? "[Copied]" : "[Copy]"}
+                          </text>
+                        </box>
                       </box>
-                      <box onMouseDown={() => handleCopy(msg)}>
-                        <text fg={copied() ? THEME.success : THEME.textMuted}>
-                          {copied() ? "[Copied]" : "[Copy]"}
-                        </text>
-                      </box>
-                    </box>
 
-                    <text fg={THEME.text} wrapMode="word" selectable={true}>
-                      {msg.content}
-                    </text>
-                    <Show when={msg.tool_cards && msg.tool_cards.length > 0}>
-                      <box flexDirection="column" gap={0} width="100%">
-                        <For each={msg.tool_cards}>
-                          {(card) => <ToolCardView card={card} />}
-                        </For>
-                      </box>
-                    </Show>
-                  </box>
+                      <Show when={safeContent().length > 0}>
+                        <text fg={THEME.text} wrapMode="word" selectable={true}>
+                          {safeContent()}
+                        </text>
+                      </Show>
+                      <Show when={visibleCards().length > 0}>
+                        <box flexDirection="column" gap={0} width="100%">
+                          <For each={visibleCards()}>
+                            {(card) => (
+                              <ToolCardView
+                                card={card}
+                                defaultExpanded={
+                                  expandToolCards() ? true : undefined
+                                }
+                              />
+                            )}
+                          </For>
+                        </box>
+                      </Show>
+                    </box>
+                  </Show>
                 );
               }}
             </For>

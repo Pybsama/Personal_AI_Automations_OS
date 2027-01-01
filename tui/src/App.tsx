@@ -23,9 +23,11 @@ import type {
   PlanStepItem,
   ProvidersCatalogResponse,
   ProviderUpsertRequest,
+  SendTurnResponse,
   SettingsSchemaResponse,
   SubAgentSummary,
   TranscriptMessage,
+  TranscriptVerbosity,
   ViewTier,
 } from "./bridge/types";
 import {
@@ -40,6 +42,7 @@ import {
   type ControlPlaneState,
 } from "./state/store";
 import { computeBreakpoint, THEME } from "./theme/palette";
+import { stripTerminalControls } from "./utils/sanitize";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
 import { ComposerShell, type SkillCatalogEntry } from "./components/ComposerShell";
 import { HeaderBar } from "./components/HeaderBar";
@@ -326,7 +329,7 @@ function extractSubAgentsFromLedger(
 function extractTaskMessages(events: LedgerEventView[]): TranscriptMessage[] {
   return events.map((ev, idx) => {
     const payload = ev.payload ?? {};
-    const text =
+    const rawText =
       typeof payload.summary === "string"
         ? payload.summary
         : typeof payload.message === "string"
@@ -336,6 +339,7 @@ function extractTaskMessages(events: LedgerEventView[]): TranscriptMessage[] {
             : typeof payload.goal === "string"
               ? payload.goal
               : JSON.stringify(payload);
+    const text = stripTerminalControls(rawText);
     const roleLower = (ev.agent_role ?? "").toLowerCase();
     const role: TranscriptMessage["role"] =
       roleLower === "planner"
@@ -346,7 +350,7 @@ function extractTaskMessages(events: LedgerEventView[]): TranscriptMessage[] {
     return {
       id: `task-ev-${ev.sequence_id ?? idx}`,
       role,
-      author: ev.agent_role ?? "Planner",
+      author: stripTerminalControls(ev.agent_role ?? "Planner"),
       content: `[${ev.event_type}] ${text}`,
       timestamp: ev.recorded_at,
     };
@@ -458,8 +462,8 @@ async function runShellCommand(
     ]);
     return {
       exitCode: timedOut ? 124 : exitCode,
-      stdout: truncateOutput(stdout),
-      stderr: truncateOutput(stderr),
+      stdout: truncateOutput(stripTerminalControls(stdout)),
+      stderr: truncateOutput(stripTerminalControls(stderr)),
       durationMs: Date.now() - started,
       timedOut,
     };
@@ -505,11 +509,11 @@ export const App: Component<AppProps> = (props) => {
   let settingsReqId = 0;
   let statusReqId = 0;
   let pendingSessionPromise: Promise<string> | null = null;
+  let activeTurnAbortController: AbortController | null = null;
+  let activeStreamingMsgId: string | null = null;
+  let activeTurnPrompt: string | null = null;
 
-  onCleanup(() => {
-    providersReqId += 1;
-    settingsReqId += 1;
-    statusReqId += 1;
+  const killActiveShellProcs = () => {
     for (const proc of activeShellProcs) {
       try {
         proc.kill("SIGKILL");
@@ -518,6 +522,48 @@ export const App: Component<AppProps> = (props) => {
       }
     }
     activeShellProcs.clear();
+  };
+
+  const abortActiveTurn = () => {
+    let didAbort = false;
+    if (activeTurnAbortController) {
+      const controller = activeTurnAbortController;
+      activeTurnAbortController = null;
+      controller.abort(new DOMException("Cancelled by user", "AbortError"));
+      didAbort = true;
+    }
+    if (activeShellProcs.size > 0) {
+      killActiveShellProcs();
+      didAbort = true;
+    }
+    if (didAbort) {
+      if (activeTurnPrompt) {
+        store.setLastFailedPrompt(activeTurnPrompt);
+      }
+      if (activeStreamingMsgId) {
+        const msgId = activeStreamingMsgId;
+        activeStreamingMsgId = null;
+        store.finalizeStreamingMessage(msgId, {
+          content: "Turn cancelled by user.",
+          failed: true,
+          severity: "warning",
+          retryPrompt: activeTurnPrompt ?? undefined,
+        });
+      }
+      store.setExecutionState("cancelled", "Stopped by user");
+      setState("statusMessage", "Cancelled");
+    }
+  };
+
+  onCleanup(() => {
+    providersReqId += 1;
+    settingsReqId += 1;
+    statusReqId += 1;
+    if (activeTurnAbortController) {
+      activeTurnAbortController.abort();
+      activeTurnAbortController = null;
+    }
+    killActiveShellProcs();
   });
 
   const showSidebar = createMemo(
@@ -788,13 +834,22 @@ export const App: Component<AppProps> = (props) => {
           `Applied ${res.applied.length} setting(s)${res.persisted ? " (saved)" : ""}${restartNote}`,
         );
         const statusId = ++statusReqId;
+        const seqAtStart = state.lastSeq;
         await Promise.all([
           refreshSettings(),
           props.client
             .getStatus()
             .then((status) => {
               if (statusId === statusReqId) {
-                setState("status", status);
+                if (state.lastSeq > seqAtStart) {
+                  setState("status", {
+                    ...status,
+                    active_tasks_count: state.status.active_tasks_count,
+                    pending_gates_count: state.status.pending_gates_count,
+                  });
+                } else {
+                  setState("status", status);
+                }
               }
             })
             .catch(() => {}),
@@ -853,10 +908,18 @@ export const App: Component<AppProps> = (props) => {
 
   // Global keyboard shortcuts wired through @opentui/keymap.
   useKeyboard((key) => {
+    if (key.defaultPrevented) return;
     if (key.ctrl && key.name === "c") {
       props.client?.disconnect();
       props.onExit?.();
       return;
+    }
+
+    if (key.name === "escape" && state.activeModal === "none") {
+      if (activeTurnAbortController !== null || activeShellProcs.size > 0) {
+        abortActiveTurn();
+        return;
+      }
     }
 
     const action = resolveKeyAction(
@@ -900,6 +963,8 @@ export const App: Component<AppProps> = (props) => {
         break;
       case "view_dashboard":
         store.setViewTier("dashboard");
+        setState("sessionTitle", "Dashboard");
+        setState("status", "active_agent", "Control Plane");
         setState("statusMessage", "Switched to Dashboard");
         break;
       case "view_news_ai":
@@ -954,10 +1019,19 @@ export const App: Component<AppProps> = (props) => {
       },
     );
 
+    const seqAtStart = state.lastSeq;
     void client
       .getStatus()
       .then((status) => {
-        setState("status", status);
+        if (state.lastSeq > seqAtStart) {
+          setState("status", {
+            ...status,
+            active_tasks_count: state.status.active_tasks_count,
+            pending_gates_count: state.status.pending_gates_count,
+          });
+        } else {
+          setState("status", status);
+        }
       })
       .catch(() => {
         setState("statusMessage", "Offline mode (control plane unreachable)");
@@ -1022,8 +1096,8 @@ export const App: Component<AppProps> = (props) => {
     try {
       const res = await props.client.dispatchCli(argv);
       const outputParts: string[] = [];
-      if (res.stdout?.trim()) outputParts.push(res.stdout.trimEnd());
-      if (res.stderr?.trim()) outputParts.push(`[stderr]\n${res.stderr.trimEnd()}`);
+      if (res.stdout?.trim()) outputParts.push(stripTerminalControls(res.stdout.trimEnd()));
+      if (res.stderr?.trim()) outputParts.push(`[stderr]\n${stripTerminalControls(res.stderr.trimEnd())}`);
       const body = outputParts.length > 0 ? outputParts.join("\n") : "(no output)";
       const exitLabel = `exit=${res.exit_code}`;
       const truncatedNote = res.truncated ? " [truncated]" : "";
@@ -1072,6 +1146,8 @@ export const App: Component<AppProps> = (props) => {
     switch (cmd.name) {
       case "/dashboard":
         store.setViewTier("dashboard");
+        setState("sessionTitle", "Dashboard");
+        setState("status", "active_agent", "Control Plane");
         setState("statusMessage", "Switched to Dashboard");
         void refreshDashboard();
         return;
@@ -1161,7 +1237,7 @@ export const App: Component<AppProps> = (props) => {
       case "/attach":
         if (args[0]) {
           const path = args[0];
-          const label = path.split("/").pop() ?? path;
+          const label = path.replace(/\/+$/, "").split("/").pop() || path;
           store.addAttachment({
             id: nextId("att"),
             label,
@@ -1173,6 +1249,38 @@ export const App: Component<AppProps> = (props) => {
           setState("statusMessage", "Usage: /attach <path>");
         }
         return;
+      case "/verbosity": {
+        const raw = (args[0] ?? "").toLowerCase();
+        const valid: readonly TranscriptVerbosity[] = [
+          "compact",
+          "normal",
+          "detailed",
+          "debug",
+        ];
+        if (!raw) {
+          const next = store.cycleTranscriptVerbosity();
+          setState("statusMessage", `Verbosity: ${next}`);
+        } else if (valid.includes(raw as TranscriptVerbosity)) {
+          store.setTranscriptVerbosity(raw as TranscriptVerbosity);
+          setState("statusMessage", `Verbosity: ${raw}`);
+        } else {
+          setState(
+            "statusMessage",
+            "Usage: /verbosity [compact|normal|detailed|debug]",
+          );
+        }
+        return;
+      }
+      case "/retry": {
+        const prompt = state.lastFailedPrompt;
+        if (!prompt) {
+          setState("statusMessage", "Nothing to retry");
+          return;
+        }
+        store.setExecutionState("retrying", "Retrying last prompt...");
+        await handleSubmitTurn(prompt);
+        return;
+      }
       case "/task":
         if (args[0]) {
           const matched = matchTaskByRoute(state.tasks, args[0]);
@@ -1342,6 +1450,16 @@ export const App: Component<AppProps> = (props) => {
       return;
     }
 
+    const attachments = state.attachments.map((a) => a.path);
+    const abortController = new AbortController();
+    activeTurnAbortController = abortController;
+    activeTurnPrompt = trimmed;
+    const streamingMsgId = nextId("assistant-stream");
+    activeStreamingMsgId = streamingMsgId;
+    const startedAt = Date.now();
+
+    store.setExecutionState("connecting", "Connecting to session...");
+
     try {
       let sid = state.sessionId;
       if (!sid) {
@@ -1360,23 +1478,164 @@ export const App: Component<AppProps> = (props) => {
         }
         sid = await pendingSessionPromise;
       }
-      setState("statusMessage", "Sending turn...");
-      const res = await props.client.sendTurn(sid, trimmed);
+
+      if (abortController.signal.aborted) {
+        return;
+      }
+
       store.appendMessage({
-        id: `assistant-${res.turn_id}`,
+        id: streamingMsgId,
         role: "assistant",
         author: state.status.active_agent || "PAA",
-        content: res.reply || res.error || "(empty response)",
+        content: "",
         timestamp: nowTimestamp(),
+        streaming: true,
       });
+      store.setExecutionState("thinking", "Waiting for response...");
+      setState("statusMessage", "Sending turn...");
+
+      let res: SendTurnResponse;
+      if (typeof props.client.sendTurnStream === "function") {
+        res = await props.client.sendTurnStream(sid, trimmed, {
+          attachments: attachments.length > 0 ? attachments : undefined,
+          signal: abortController.signal,
+          onEvent: (ev) => {
+            if (abortController.signal.aborted) return;
+            switch (ev.type) {
+              case "turn.started":
+                store.setExecutionState("thinking", "Model thinking...");
+                if (ev.attachment_warnings && ev.attachment_warnings.length > 0) {
+                  store.appendMessage({
+                    id: nextId("att-warn"),
+                    role: "system",
+                    author: "ATTACHMENTS",
+                    content: ev.attachment_warnings.join("\n"),
+                    timestamp: nowTimestamp(),
+                    severity: "warning",
+                  });
+                }
+                break;
+              case "turn.state":
+                store.setExecutionState(ev.state, ev.detail);
+                break;
+              case "turn.delta":
+                store.setExecutionState("executing", "Streaming response...");
+                store.appendMessageDelta(streamingMsgId, stripTerminalControls(ev.delta));
+                break;
+              case "turn.completed":
+                break;
+              case "turn.error":
+                store.setExecutionState("failed", ev.error);
+                break;
+            }
+          },
+        });
+      } else {
+        res = await props.client.sendTurn(
+          sid,
+          trimmed,
+          attachments.length > 0 ? attachments : undefined,
+          abortController.signal,
+        );
+      }
+
+      if (abortController.signal.aborted) {
+        return;
+      }
+
+      const elapsedMs = res.duration_ms ?? Date.now() - startedAt;
+      const finalContent = stripTerminalControls(
+        res.reply || res.error || "(empty response)",
+      );
+      if (res.status === "failed" || (res.error && !res.reply)) {
+        store.setLastFailedPrompt(trimmed);
+        store.finalizeStreamingMessage(streamingMsgId, {
+          id: `assistant-${res.turn_id}`,
+          content: finalContent,
+          duration_ms: elapsedMs,
+          failed: true,
+          severity: "error",
+          retryPrompt: trimmed,
+        });
+        store.setExecutionState("failed", res.error ?? "Turn failed");
+        setState("statusMessage", `Turn failed: ${res.error ?? "error"}`);
+      } else {
+        store.setLastFailedPrompt(null);
+        store.finalizeStreamingMessage(streamingMsgId, {
+          id: `assistant-${res.turn_id}`,
+          content: finalContent,
+          duration_ms: elapsedMs,
+        });
+        if (res.attachment_warnings && res.attachment_warnings.length > 0) {
+          store.appendMessage({
+            id: nextId("att-warn"),
+            role: "system",
+            author: "ATTACHMENTS",
+            content: res.attachment_warnings.join("\n"),
+            timestamp: nowTimestamp(),
+            severity: "warning",
+          });
+        }
+        store.setExecutionState("ready");
+        setState("statusMessage", "Ready");
+      }
+
       setState("status", "context_tokens_used", res.bundle_tokens);
       if (res.token_ceiling > 0) {
         setState("status", "context_tokens_limit", res.token_ceiling);
       }
-      setState("statusMessage", "Ready");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setState("statusMessage", `Turn error: ${msg}`);
+      const isAbort =
+        abortController.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError");
+      if (isAbort) {
+        store.setLastFailedPrompt(trimmed);
+        if (activeStreamingMsgId === streamingMsgId) {
+          store.finalizeStreamingMessage(streamingMsgId, {
+            content: "Turn cancelled by user.",
+            failed: true,
+            severity: "warning",
+            retryPrompt: trimmed,
+          });
+        }
+        store.setExecutionState("cancelled", "Stopped by user");
+        setState("statusMessage", "Cancelled");
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        store.setLastFailedPrompt(trimmed);
+        const existingStreaming = state.messages.some((m) => m.id === streamingMsgId);
+        if (existingStreaming) {
+          store.finalizeStreamingMessage(streamingMsgId, {
+            content: msg,
+            failed: true,
+            severity: "error",
+            retryPrompt: trimmed,
+          });
+        } else {
+          store.appendMessage({
+            id: nextId("turn-err"),
+            role: "system",
+            author: "ERROR",
+            content: msg,
+            timestamp: nowTimestamp(),
+            failed: true,
+            severity: "error",
+            retryPrompt: trimmed,
+          });
+        }
+        store.setExecutionState("failed", msg);
+        setState("statusMessage", `Turn error: ${msg}`);
+      }
+    } finally {
+      if (activeTurnAbortController === abortController) {
+        activeTurnAbortController = null;
+      }
+      if (activeStreamingMsgId === streamingMsgId) {
+        activeStreamingMsgId = null;
+      }
+      if (activeTurnPrompt === trimmed) {
+        activeTurnPrompt = null;
+      }
     }
   };
 
@@ -1394,6 +1653,8 @@ export const App: Component<AppProps> = (props) => {
       setState("status", "active_agent", "News AI");
       setState("sessionTitle", "News AI");
     } else if (tier === "dashboard") {
+      setState("sessionTitle", "Dashboard");
+      setState("status", "active_agent", "Control Plane");
       void refreshDashboard();
     }
     setState("statusMessage", `View: ${tier}`);
@@ -1437,6 +1698,11 @@ export const App: Component<AppProps> = (props) => {
                   state.activeModal === "none"
                 }
                 autoFollow={state.autoFollow}
+                verbosity={state.transcriptVerbosity}
+                onRetryPrompt={(prompt) => {
+                  store.setExecutionState("retrying", "Retrying prompt...");
+                  void handleSubmitTurn(prompt);
+                }}
                 onCopyMessage={() => setState("statusMessage", "Copied message (OSC-52)")}
                 scrollBoxRef={(el) => {
                   scrollBoxEl = el;
@@ -1563,6 +1829,14 @@ export const App: Component<AppProps> = (props) => {
         activeTasksCount={state.status.active_tasks_count}
         statusMessage={state.statusMessage}
         runtimeLabel="opentui/solid"
+        executionState={state.executionState}
+        executionDetail={state.executionDetail}
+        verbosity={state.transcriptVerbosity}
+        onStop={abortActiveTurn}
+        onCycleVerbosity={() => {
+          const next = store.cycleTranscriptVerbosity();
+          setState("statusMessage", `Verbosity: ${next}`);
+        }}
       />
 
       {/* Ctrl+K Interactive Command Palette */}
