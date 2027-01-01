@@ -214,6 +214,8 @@ def install(
 @app.command("list")
 def list_skills() -> None:
     """Show the capability catalogue a chat turn sees, and installed packages."""
+    import shutil
+
     from paa.chat.extensions import render_capability_lines
 
     async def _run() -> None:
@@ -223,10 +225,19 @@ def list_skills() -> None:
             contracts = await surface.capability_catalogue()
             lines = render_capability_lines(contracts)
             title = f"chat capability catalogue ({len(lines)} live, policy-filtered)"
-            table = Table("capability", title=title, min_width=len(title))
-            for line in lines:
-                table.add_row(line)
-            console.print(table)
+            if lines:
+                table = Table("capability", title=title)
+                for line in lines:
+                    table.add_row(line)
+                console.print(table)
+            else:
+                # An empty table would wrap the title to the column header's width.
+                console.print(
+                    title,
+                    style="table.title",
+                    highlight=False,
+                    width=shutil.get_terminal_size().columns,
+                )
 
             rows = await runtime.db.fetch_all(
                 "SELECT package_name, version, kind, publisher, signature_state "
